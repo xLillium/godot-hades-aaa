@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "ares_passive_1"
+display_name = "Open Wound"
+god_id = "ares"
+slot = "passive"
+description = "Each of your Ares boons inflicts a stronger Doom wound."
+icon_path = "res://assets/icons/crest_ares.png"
+accent_color = Color(0.937255, 0.321569, 0.364706, 1)
+base_flat_effect_value = 12.00

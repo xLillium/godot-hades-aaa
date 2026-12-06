@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "zeus_passive_1"
+display_name = "Second Thunder"
+god_id = "zeus"
+slot = "passive"
+description = "Each of your Zeus boons deals additional lightning damage."
+icon_path = "res://assets/icons/crest_zeus.png"
+accent_color = Color(1.000000, 0.811765, 0.321569, 1)
+base_flat_effect_value = 8.00

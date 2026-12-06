@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "artemis_dash"
+display_name = "Hind's Flight"
+god_id = "artemis"
+slot = "dash"
+description = "Your Dash Marks its target and releases a seeking arrow."
+icon_path = "res://assets/icons/crest_artemis.png"
+accent_color = Color(0.580392, 0.905882, 0.513725, 1)
+base_damage_bonus_pct = 0.10
+base_flat_effect_value = 8.00
+base_crit_chance = 0.10
+status_effect_id = "marked"

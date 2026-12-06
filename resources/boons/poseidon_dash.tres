@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "poseidon_dash"
+display_name = "Foamstride"
+god_id = "poseidon"
+slot = "dash"
+description = "Your Dash sends foes skidding and opens a Rupture."
+icon_path = "res://assets/icons/crest_poseidon.png"
+accent_color = Color(0.329412, 0.862745, 0.792157, 1)
+base_damage_bonus_pct = 0.16
+base_flat_effect_value = 7.00
+base_knockback_mult = 1.40
+status_effect_id = "rupture"

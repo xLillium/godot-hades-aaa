@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "duo_merciful_end"
+display_name = "Merciful End"
+god_id = "duo"
+slot = "duo"
+description = "Deflecting hits detonate an existing Doom wound immediately for 140% of its stored damage."
+icon_path = "res://assets/icons/crest_duo.png"
+accent_color = Color(0.360784, 0.949020, 0.839216, 1)
+is_duo = true
+duo_god_a = "ares"
+duo_god_b = "athena"
+duo_mechanic_tag = "merciful_end"

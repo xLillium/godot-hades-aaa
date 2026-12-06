@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "ares_call"
+display_name = "Debt of Blood"
+god_id = "ares"
+slot = "call"
+description = "Your Call inflicts a Doom wound deep enough to fell a champion."
+icon_path = "res://assets/icons/crest_ares.png"
+accent_color = Color(0.937255, 0.321569, 0.364706, 1)
+base_damage_bonus_pct = 0.46
+base_flat_effect_value = 65.00
+status_effect_id = "doom"
