@@ -6,6 +6,7 @@ extends Area2D
 @export var damage: int = 22
 var direction: Vector2 = Vector2.RIGHT
 var frenzy: bool = false
+var ceremonial: bool = false
 var state: String = "idle"
 var clock: float = 0.0
 var hits: Dictionary = {}
@@ -32,6 +33,7 @@ func arm() -> void:
 
 
 func _physics_process(dt: float) -> void:
+	var previous := state
 	clock -= dt
 	match state:
 		"idle":
@@ -64,35 +66,52 @@ func _physics_process(dt: float) -> void:
 		"cooldown":
 			if clock <= 0.0:
 				state = "idle"
-	queue_redraw()
+	if state != previous or state == "arming":
+		queue_redraw()
 
 
 func _draw() -> void:
-	var hot: bool = state in ["arming","live"]
-	var tint: Color = Color("#b27651") if not hot else Color("#ff6779").lerp(Color("#fff0be"), 0.5+0.5*cos(clock*32))
-	var rim: PackedVector2Array = ChamberBuilder.diamond(Vector2.ZERO, 0.82)
-	draw_colored_polygon(rim, Color("#181722"))
-	draw_colored_polygon(ChamberBuilder.diamond(Vector2.ZERO, 0.77), tint.darkened(0.25))
-	draw_colored_polygon(ChamberBuilder.diamond(Vector2.ZERO, 0.66), Color("#51384c") if hot else Color("#58463f"))
+	if state != "arming" and state != "live":
+		return
+	var tint := Color("#ff6779").lerp(Color("#fff0be"), 0.5 + 0.5 * cos(clock * 32))
+	var rim := ChamberBuilder.diamond(Vector2.ZERO, 0.78)
+	draw_colored_polygon(rim, Color(tint, 0.26))
+	rim.append(rim[0])
+	draw_polyline(rim, tint, 2.4, true)
 	if kind == "dart":
-		draw_set_transform(Vector2.ZERO, direction.angle(), Vector2.ONE)
-		draw_colored_polygon(PackedVector2Array([Vector2(-26, -13), Vector2(4, -17), Vector2(18, -8), Vector2(18, 9), Vector2(3, 14), Vector2(-26, 12)]), Color("#94806a"))
-		draw_rect(Rect2(7, -7, 11, 13), Color("#221d2a"))
-		if hot:
-			draw_line(Vector2(18, 0), Vector2(520, 0), Color(tint, 0.7), 2, true)
+		draw_line(direction * 18, direction * 520, Color(tint, 0.7), 2, true)
+	elif state == "live":
+		for j: int in 8:
+			var p := Vector2.from_angle(TAU*j/8.0) * Vector2(41, 20)
+			draw_colored_polygon(PackedVector2Array([p+Vector2(-5, 0), p+Vector2(2, -40), p+Vector2(6, 0)]), Color("#e8aca9"))
+			draw_line(p+Vector2(2, -40), p+Vector2(-3, 0), Color.WHITE, 1.6, true)
+
+
+func paint_plate(canvas: Node2D, center: Vector2) -> void:
+	var tint := Color("#f0afc4") if ceremonial else Color("#bc9266")
+	canvas.draw_set_transform(center, 0, Vector2.ONE)
+	var rim: PackedVector2Array = ChamberBuilder.diamond(Vector2.ZERO, 0.82)
+	canvas.draw_colored_polygon(rim, Color("#181722"))
+	canvas.draw_colored_polygon(ChamberBuilder.diamond(Vector2.ZERO, 0.77), tint.darkened(0.25))
+	canvas.draw_colored_polygon(ChamberBuilder.diamond(Vector2.ZERO, 0.66), Color("#60505b") if ceremonial else Color("#58463f"))
+	if ceremonial:
+		var trim := ChamberBuilder.diamond(Vector2.ZERO, 0.72)
+		trim.append(trim[0])
+		canvas.draw_polyline(trim, Color("#efcb87"), 1.8, true)
+	if kind == "dart":
+		canvas.draw_set_transform(center, direction.angle(), Vector2.ONE)
+		canvas.draw_colored_polygon(PackedVector2Array([Vector2(-26, -13), Vector2(4, -17), Vector2(18, -8), Vector2(18, 9), Vector2(3, 14), Vector2(-26, 12)]), Color("#94806a"))
+		canvas.draw_rect(Rect2(7, -7, 11, 13), Color("#221d2a"))
 		return
 	# Side-profile hound skull in bronze intaglio, with a split jaw and curled collar.
 	var hound: PackedVector2Array = PackedVector2Array([Vector2(-22, 5), Vector2(-19, -3), Vector2(-23, -14), Vector2(-16, -11), Vector2(-12, -8), Vector2(-15, -18), Vector2(-7, -14), Vector2(-2, -9), Vector2(7, -8), Vector2(12, -4), Vector2(22, -1), Vector2(23, 2), Vector2(18, 4), Vector2(8, 3), Vector2(4, 5), Vector2(14, 7), Vector2(20, 5), Vector2(17, 9), Vector2(9, 10), Vector2(-1, 7), Vector2(-11, 11)])
-	draw_colored_polygon(hound, tint)
-	draw_colored_polygon(PackedVector2Array([Vector2(-8, -4), Vector2(1, -5), Vector2(5, -3), Vector2(-1, 0), Vector2(-6, 0)]), Color("#322532"))
-	draw_line(Vector2(19, 0), Vector2(22, 1), Color("#322532"), 2, true)
-	draw_polyline(PackedVector2Array([Vector2(-15, 5), Vector2(-8, 2), Vector2(-4, 3), Vector2(-10, 6)]), tint.darkened(0.52), 1.5, true)
-	draw_colored_polygon(PackedVector2Array([Vector2(8, 2), Vector2(11, 2), Vector2(9, 6)]), tint.lightened(0.25))
-	draw_arc(Vector2(-4, 1), 23, 0.42, 2.77, 20, tint, 1.3, true)
+	canvas.draw_colored_polygon(hound, tint)
+	canvas.draw_colored_polygon(PackedVector2Array([Vector2(-8, -4), Vector2(1, -5), Vector2(5, -3), Vector2(-1, 0), Vector2(-6, 0)]), Color("#322532"))
+	canvas.draw_line(Vector2(19, 0), Vector2(22, 1), Color("#322532"), 2, true)
+	canvas.draw_polyline(PackedVector2Array([Vector2(-15, 5), Vector2(-8, 2), Vector2(-4, 3), Vector2(-10, 6)]), tint.darkened(0.52), 1.5, true)
+	canvas.draw_colored_polygon(PackedVector2Array([Vector2(8, 2), Vector2(11, 2), Vector2(9, 6)]), tint.lightened(0.25))
+	canvas.draw_arc(Vector2(-4, 1), 23, 0.42, 2.77, 20, tint, 1.3, true)
 	for j: int in 8:
 		var angle: float = TAU*j/8
 		var p: Vector2 = Vector2(cos(angle)*41, sin(angle)*20)
-		draw_circle(p, 4, Color("#1a1721"), true, -1, true)
-		if state == "live":
-			draw_colored_polygon(PackedVector2Array([p+Vector2(-5, 0), p+Vector2(2, -40), p+Vector2(6, 0)]), Color("#e8aca9"))
-			draw_line(p+Vector2(2, -40), p+Vector2(-3, 0), Color.WHITE, 1.6, true)
+		canvas.draw_circle(p, 4, Color("#1a1721"), true, -1, true)
