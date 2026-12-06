@@ -8,6 +8,7 @@ static var _white_tex: ImageTexture = null
 static var _dot_tex: ImageTexture = null
 static var _streak_tex: ImageTexture = null
 static var _ghost_tex: ImageTexture = null
+static var _explosion_tex: Texture2D = null
 static var _additive: CanvasItemMaterial = null
 static var _spark_ramp: Gradient = null
 static var _spark_curve: Curve = null
@@ -23,6 +24,7 @@ static func prewarm() -> void:
 	soft_dot_texture()
 	streak_texture()
 	ghost_texture()
+	explosion_texture()
 	additive_material()
 	spark_ramp()
 	spark_curve()
@@ -92,6 +94,16 @@ static func ghost_texture() -> ImageTexture:
 					img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0))
 		_ghost_tex = ImageTexture.create_from_image(img)
 	return _ghost_tex
+
+
+## Hand-painted Hades-style explosion (white-hot core -> gold billows -> scarlet spikes -> ink smoke).
+## Loaded once in prewarm(); falls back to the soft dot if the asset is missing.
+static func explosion_texture() -> Texture2D:
+	if _explosion_tex == null:
+		_explosion_tex = AssetRegistry.get_texture("sprites/vfx_explosion_painterly.png")
+		if _explosion_tex == null:
+			_explosion_tex = soft_dot_texture()
+	return _explosion_tex
 
 
 static func additive_material() -> CanvasItemMaterial:

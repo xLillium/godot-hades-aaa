@@ -12,7 +12,7 @@ uniform vec4 flash_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float hdr_boost : hint_range(1.0, 3.0) = 1.35;
 uniform float detail_keep : hint_range(0.0, 1.0) = 0.3;
 uniform float flash_cap : hint_range(0.0, 1.0) = 0.65;
-uniform float rim_strength : hint_range(0.0, 1.0) = 0.6;
+uniform float rim_strength : hint_range(0.0, 1.0) = 0.8;
 uniform vec4 rim_color : source_color = vec4(1.0, 0.52, 0.26, 1.0);
 uniform float rim_px : hint_range(0.5, 6.0) = 2.0;
 uniform float outline_amount : hint_range(0.0, 1.0) = 0.0;
@@ -47,7 +47,10 @@ void fragment() {
 		m_a = min(m_a, texture(TEXTURE, UV + vec2(px.x, -px.y)).a);
 		m_a = min(m_a, texture(TEXTURE, UV - px).a);
 		float edge = clamp(tex.a - m_a, 0.0, 1.0);
-		rgb = mix(rgb, rim_color.rgb * 1.2, edge * rim_strength * 0.9);
+		// crisp hard-stepped rim, independent of flash_amount; during a flash it warms toward the flash colour
+		float rim_mask = smoothstep(0.35, 0.65, edge) * rim_strength;
+		vec3 rim_rgb = mix(rim_color.rgb * 1.2, flash_color.rgb * hdr_boost, k * 0.5);
+		rgb = mix(rgb, rim_rgb, rim_mask);
 	}
 
 	if (outline_amount > 0.001) {

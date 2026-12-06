@@ -22,9 +22,16 @@ const DECAL_TICK: float = 0.12
 const SPARK_AMOUNT: int = 16
 const MAX_SAME_EFFECT_PER_FRAME: int = 5
 const BOLT_POINTS: int = 9
-const SLASH_FORWARD_OFFSET: float = 44.0
-const SLASH_SIZES: PackedFloat32Array = [300.0, 320.0, 380.0]
-const SLASH_ARCS: PackedFloat32Array = [130.0, 145.0, 120.0]
+## Slashes hug the weapon pivot: +6 px forward only, so the razor crescent wraps the hero's body and blade.
+const SLASH_FORWARD_OFFSET: float = 6.0
+const SLASH_SIZES: PackedFloat32Array = [225.0, 240.0, 275.0]
+const SLASH_ARCS: PackedFloat32Array = [155.0, 170.0, 185.0]
+const SLASH_LIFE: PackedFloat32Array = [0.12, 0.12, 0.14]
+## Painterly explosion sprite: Sakurai impact curve timings and the quiet spawn-rune limits.
+const EXPLOSION_LIFE: float = 0.45
+const EXPLOSION_TEX_SIZE: float = 512.0
+const PORTAL_DIAMETER: float = 115.0
+const PORTAL_MAX_ALPHA: float = 0.55
 const DECAL_SIZES: PackedFloat32Array = [200.0, 280.0, 220.0, 150.0]
 ## Cloud / pillar footprints are hard-bounded so no effect can ever become a screen-spanning beam.
 const CLOUD_RADIUS: float = 200.0
@@ -68,6 +75,12 @@ class FxSlot extends RefCounted:
 	var life: float = 0.3
 	var effect_id: String = ""
 	var ghost: bool = false
+	var painterly: bool = false
+	var paint_base_scale: float = 1.0
+	var paint_rot: float = 0.0
+	var paint_spin: float = 0.0
+	var paint_tint: Color = Color.WHITE
+	var pulse_alpha: float = 0.0
 	var bolt_timer: float = 0.0
 	var bolt_target: Vector2 = Vector2.ZERO
 
@@ -362,6 +375,8 @@ func _begin(slot: FxSlot, effect_id: String) -> void:
 	slot.life = 0.35
 	slot.effect_id = effect_id
 	slot.ghost = false
+	slot.painterly = false
+	slot.pulse_alpha = 0.0
 	slot.quad.visible = false
 	slot.quad2.visible = false
 	slot.bolt.visible = false
@@ -414,6 +429,53 @@ func _use_quad(slot: FxSlot, shader_name: String, size_px: Vector2, ground: bool
 	return mat
 
 
+## Shows the hand-painted explosion sprite (no shader material); _process drives scale / HDR flash / fade.
+func _use_painterly(slot: FxSlot, diameter_px: float, ground: bool, offset: Vector2, tint: Color) -> void:
+	slot.quad.visible = true
+	slot.quad.texture = FxMaterials.explosion_texture()
+	slot.quad.material = null
+	slot.quad.position = offset
+	slot.quad.rotation = 0.0
+	slot.quad.z_index = ground_fx_z_index if ground else air_fx_z_index
+	if ground:
+		slot.pivot.scale = Vector2(1.0, ISO_Y)
+	slot.painterly = true
+	slot.paint_base_scale = diameter_px / EXPLOSION_TEX_SIZE
+	slot.paint_rot = _rng.randf_range(-0.4, 0.4)
+	slot.paint_spin = _rng.randf_range(0.25, 0.5) * (1.0 if _rng.randf() < 0.5 else -1.0)
+	slot.paint_tint = tint
+	slot.quad.scale = Vector2.ONE * slot.paint_base_scale * 0.35
+	slot.quad.modulate = _explosion_flash(tint)
+
+
+func _explosion_flash(tint: Color) -> Color:
+	var flash: Color = Color(1.45, 1.32, 1.15, 1.0)
+	return flash.lerp(Color(tint.r * 1.7, tint.g * 1.7, tint.b * 1.7, 1.0), 0.18)
+
+
+## Sakurai impact curve: 0-0.05 s punch (0.35 -> 1.15, HDR flash), 0.05-0.28 s billow (1.15 -> 1.32,
+## drifting rotation), 0.28-0.45 s smoke-fade dissipate (alpha -> 0).
+func _tick_painterly(slot: FxSlot) -> void:
+	var t: float = slot.age
+	var k: float
+	var col: Color
+	if t < 0.05:
+		var a: float = t / 0.05
+		k = lerpf(0.35, 1.15, 1.0 - (1.0 - a) * (1.0 - a))
+		col = _explosion_flash(slot.paint_tint)
+	elif t < 0.28:
+		var b: float = (t - 0.05) / 0.23
+		k = lerpf(1.15, 1.32, b)
+		col = _explosion_flash(slot.paint_tint).lerp(Color(1.0, 1.0, 1.0, 1.0), minf(b * 2.2, 1.0))
+	else:
+		var fd: float = clampf((t - 0.28) / (EXPLOSION_LIFE - 0.28), 0.0, 1.0)
+		k = lerpf(1.32, 1.4, fd)
+		col = Color(1.0, 1.0, 1.0, 1.0 - fd * fd)
+	slot.quad.scale = Vector2.ONE * slot.paint_base_scale * k
+	slot.quad.rotation = slot.paint_rot + slot.paint_spin * t
+	slot.quad.modulate = col
+
+
 func _use_ring(slot: FxSlot, size_px: float, color: Color, ground: bool, offset: Vector2 = Vector2.ZERO) -> void:
 	slot.quad2.visible = true
 	slot.quad2.scale = Vector2(size_px / 8.0, size_px / 8.0)
@@ -457,31 +519,31 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			var idx: int = int(effect_id.substr(6, 1))
 			var sz: float = SLASH_SIZES[idx - 1]
 			mat = _use_quad(slot, "slash_smear", Vector2(sz, sz) * s, false, ang)
-			# push the crescent forward so it sweeps IN FRONT of the hero instead of over the torso
+			# anchor tightly on the weapon pivot (+6 px) so the razor crescent wraps hero body and blade
 			slot.quad.position = dir.normalized() * SLASH_FORWARD_OFFSET * s
 			if mat != null:
 				mat.set_shader_parameter("god_tint", tint)
 				mat.set_shader_parameter("arc_degrees", SLASH_ARCS[idx - 1])
 				mat.set_shader_parameter("side", _next_slash_side(idx))
-				mat.set_shader_parameter("radius", 0.6)
-				mat.set_shader_parameter("band_width", 0.26 if idx < 3 else 0.32)
-				mat.set_shader_parameter("core_intensity", 1.45)
-				mat.set_shader_parameter("core_width", 0.34 if idx < 3 else 0.42)
+				mat.set_shader_parameter("radius", 0.62)
+				mat.set_shader_parameter("band_width", 0.11 if idx < 3 else 0.13)
+				mat.set_shader_parameter("core_intensity", 1.55)
+				mat.set_shader_parameter("core_width", 0.12)
 				mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
-			slot.life = 0.26 if idx < 3 else 0.32
+			slot.life = SLASH_LIFE[idx - 1]
 		"dash_strike":
-			mat = _use_quad(slot, "slash_smear", Vector2(400.0, 400.0) * s, false, ang)
+			mat = _use_quad(slot, "slash_smear", Vector2(275.0, 275.0) * s, false, ang)
 			slot.quad.position = dir.normalized() * SLASH_FORWARD_OFFSET * s
 			if mat != null:
 				mat.set_shader_parameter("god_tint", tint)
-				mat.set_shader_parameter("arc_degrees", 72.0)
+				mat.set_shader_parameter("arc_degrees", 160.0)
 				mat.set_shader_parameter("side", 1.0)
-				mat.set_shader_parameter("radius", 0.66)
-				mat.set_shader_parameter("band_width", 0.2)
-				mat.set_shader_parameter("core_intensity", 1.45)
-				mat.set_shader_parameter("core_width", 0.4)
+				mat.set_shader_parameter("radius", 0.62)
+				mat.set_shader_parameter("band_width", 0.1)
+				mat.set_shader_parameter("core_intensity", 1.55)
+				mat.set_shader_parameter("core_width", 0.12)
 				mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
-			slot.life = 0.22
+			slot.life = 0.12
 		"hit_spark":
 			_use_ring(slot, 150.0 * s, tint.lightened(0.35), false)
 			slot.life = 0.18
@@ -491,18 +553,11 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			slot.life = 0.34
 			_burst(slot, tint.lightened(0.4), Vector2.UP, 180.0, 260.0 * s, 780.0 * s, 0.46, Vector2(0.0, 320.0), 1.0, 2.0)
 		"explosion":
-			# layered cel-shaded painterly fire cloud, hard-bounded to a 140..240 px world radius
+			# real hand-painted Supergiant explosion sprite, hard-bounded to a 140..240 px world radius
 			var er: float = CLOUD_RADIUS * clampf(s, 0.7, 1.2)
-			mat = _use_quad(slot, "fire_cloud", Vector2(er * 2.0, er * 2.0), false, 0.0)
-			slot.quad.position = Vector2(0.0, -er * 0.25)
-			if mat != null:
-				mat.set_shader_parameter("mode", 0)
-				mat.set_shader_parameter("tint", tint)
-				mat.set_shader_parameter("intensity", 1.0)
-				mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
-			_use_ring(slot, er * 1.5, tint.lightened(0.2), true)
-			slot.life = 0.6
-			_burst(slot, tint.lightened(0.35), Vector2.UP, 180.0, 260.0 * s, 640.0 * s, 0.5, Vector2(0.0, 520.0), 1.0, 2.0)
+			_use_painterly(slot, er * 1.5, false, Vector2(0.0, -er * 0.2), tint)
+			slot.life = EXPLOSION_LIFE
+			_burst(slot, tint.lightened(0.35), Vector2.UP, 180.0, 300.0 * s, 700.0 * s, 0.4, Vector2(0.0, 520.0), 1.0, 2.0)
 			spawn_decal("scorch", slot.root.global_position, _rng.randf_range(0.0, TAU), tint.darkened(0.2))
 		"doom_drop":
 			# crisp localised crimson-and-ink blade stab + a 150 px burst ring; never a tall laser
@@ -517,17 +572,12 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			slot.life = 0.7
 			_burst(slot, tint.lightened(0.2), Vector2.UP, 75.0, 140.0 * s, 380.0 * s, 0.5, Vector2(0.0, 420.0), 0.8, 1.5)
 		"nova_burst":
-			# hollow ring of painted fire puffs + shockwave, bounded to <= 240 px radius
+			# painted blast flattened onto the floor + a thin shockwave ring, bounded to <= 240 px radius
 			var nr: float = CLOUD_RADIUS * clampf(s, 0.7, 1.2)
-			mat = _use_quad(slot, "fire_cloud", Vector2(nr * 2.0, nr * 2.0), true, 0.0)
-			if mat != null:
-				mat.set_shader_parameter("mode", 1)
-				mat.set_shader_parameter("tint", tint)
-				mat.set_shader_parameter("intensity", 1.0)
-				mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
+			_use_painterly(slot, nr * 1.5, true, Vector2.ZERO, tint)
 			_use_ring(slot, nr * 1.7, tint, true)
-			slot.life = 0.6
-			_burst(slot, tint.lightened(0.3), Vector2.UP, 180.0, 220.0 * s, 560.0 * s, 0.5, Vector2(0.0, 160.0), 0.9, 1.6)
+			slot.life = EXPLOSION_LIFE
+			_burst(slot, tint.lightened(0.3), Vector2.UP, 180.0, 240.0 * s, 600.0 * s, 0.4, Vector2(0.0, 160.0), 0.9, 1.6)
 		"chain_lightning":
 			var vec: Vector2 = dir if dir.length() > 2.0 else dir.normalized() * 260.0 * s
 			slot.bolt_target = vec
@@ -583,24 +633,17 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			_burst(slot, tint, -dir, 38.0, 160.0 * s, 460.0 * s, 0.36, Vector2.ZERO, 0.9, 1.6)
 			spawn_decal("dash_trail", slot.root.global_position - dir * 90.0, ang, tint)
 		"spawn_portal":
-			mat = _use_quad(slot, "telegraph_ring", Vector2(280.0, 280.0) * s, true, 0.0)
+			# quiet 115 px dark-amethyst / gold summoning rune on the floor; no vertical beam
+			var pd: float = PORTAL_DIAMETER * clampf(s, 0.8, 1.25)
+			mat = _use_quad(slot, "telegraph_ring", Vector2(pd, pd), true, 0.0)
 			if mat != null:
 				mat.set_shader_parameter("shape", 0)
 				mat.set_shader_parameter("burst", false)
-				mat.set_shader_parameter("color", tint)
-				mat.set_shader_parameter("fill_alpha", 0.34)
+				mat.set_shader_parameter("color", Color(0.46, 0.24, 0.72).lerp(Color(1.0, 0.8, 0.35), 0.28))
+				mat.set_shader_parameter("fill_alpha", 0.16)
 				mat.set_shader_parameter("fade", 1.0)
-			slot.quad2.visible = true
-			slot.quad2.scale = Vector2(150.0 * s / 8.0, 360.0 * s / 8.0)
-			slot.quad2.position = Vector2(0.0, -180.0 * s)
-			slot.quad2.z_index = ground_fx_z_index
-			slot.quad2.material = slot.quad_mats.get("boon_light_shaft") as ShaderMaterial
-			var pm: ShaderMaterial = slot.quad2.material as ShaderMaterial
-			if pm != null:
-				pm.set_shader_parameter("tint", tint)
-				pm.set_shader_parameter("intensity", 1.1)
+			slot.pulse_alpha = PORTAL_MAX_ALPHA
 			slot.life = 0.85
-			_burst(slot, tint, Vector2.UP, 50.0, 60.0 * s, 240.0 * s, 0.8, Vector2(0.0, -30.0), 0.7, 1.3)
 		"boon_burst":
 			# clean radial shockwave ring + a soft golden aura pillar (<= 280 px, feathered to 0 alpha)
 			var bh: float = minf(PILLAR_MAX_HEIGHT, 240.0 * clampf(s, 0.8, 1.15))
@@ -690,6 +733,12 @@ func _process(delta: float) -> void:
 		var p: float = slot.age / slot.life
 		if slot.ghost:
 			slot.quad.modulate.a = 0.5 * (1.0 - p)
+		elif slot.painterly:
+			_tick_painterly(slot)
+			if slot.quad2.visible:
+				var mr: ShaderMaterial = slot.quad2.material as ShaderMaterial
+				if mr != null:
+					mr.set_shader_parameter("progress", p)
 		else:
 			var qm: ShaderMaterial = slot.quad.material as ShaderMaterial
 			if slot.quad.visible and qm != null:
@@ -698,6 +747,8 @@ func _process(delta: float) -> void:
 				var m2: ShaderMaterial = slot.quad2.material as ShaderMaterial
 				if m2 != null:
 					m2.set_shader_parameter("progress", p)
+		if slot.pulse_alpha > 0.0:
+			slot.root.modulate.a = minf(slot.pulse_alpha, PORTAL_MAX_ALPHA) * (0.78 + 0.22 * sin(slot.age * 14.0)) * _density_alpha()
 		if slot.bolt.visible:
 			slot.bolt_timer += delta
 			if slot.bolt_timer >= 0.035:
