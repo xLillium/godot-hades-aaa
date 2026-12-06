@@ -14,6 +14,7 @@ var _pattern_index: int = 0
 var _chain_left: int = 0
 var _orbs_left: int = 0
 var _nova_time: float = 0.0
+var _nova_center: Vector2
 
 
 func _ready() -> void:
@@ -64,10 +65,10 @@ func _brain(dt: float) -> void:
 		"nova":
 			var prev: float = _nova_time * nova_radius
 			_nova_time = minf(1.0, _nova_time + dt / 0.82)
-			var d: float = global_position.distance_to(hero.global_position)
+			var d: float = _nova_center.distance_to(hero.global_position)
 			if not did_hit and d >= prev - 16.0 and d <= _nova_time * nova_radius + 16.0:
 				did_hit = true
-				hero.take_damage(28, global_position.direction_to(hero.global_position)*430.0, TITLE)
+				hero.take_damage(28, _nova_center.direction_to(hero.global_position)*430.0, TITLE)
 			if _nova_time >= 1.0:
 				_recover(0.85)
 		_:
@@ -79,6 +80,8 @@ func _choose_attack() -> void:
 	var next: String = cycle[_pattern_index % cycle.size()]
 	_pattern_index += 1
 	_chain_left = 3 if next == "triple_dash" else 1
+	if next == "nova":
+		_nova_center = _floor_point(global_position)
 	_telegraph(next, 0.8 if next in ["summon", "nova"] else 0.56)
 
 
@@ -91,7 +94,7 @@ func _execute_attack() -> void:
 			_recover(0.82)
 		"summon":
 			for side: int in [-1, 1]:
-				summoned.emit("cinder_skull", global_position + Vector2(side*134, 46))
+				summoned.emit("cinder_skull", _floor_point(global_position + Vector2(side*134, 46), 18.0))
 			_recover(1.25)
 		"spiral":
 			mode = "spiral"
@@ -123,10 +126,12 @@ func get_state_snapshot() -> Dictionary:
 
 func _draw() -> void:
 	super._draw()
-	if mode == "transition":
+	if mode == "windup" and pattern == "nova":
+		_ground_ring(to_local(_nova_center), nova_radius, Color("#c878ef95"), 2)
+	elif mode == "transition":
 		draw_circle(Vector2(0, -64), 94, Color("#b46eff42"), true, -1, true)
 		draw_arc(Vector2(0, -64), 94, elapsed*3, elapsed*3+TAU-0.18, 64, Color("#edb6ff"), 4, true)
 	elif mode == "nova":
 		var r: float = maxf(2.0, _nova_time * nova_radius)
-		draw_arc(Vector2.ZERO, r, 0, TAU, 90, Color("#ad45ef77"), 14, true)
-		draw_arc(Vector2.ZERO, r, 0, TAU, 90, Color("#ffe1ff"), 3, true)
+		_ground_ring(to_local(_nova_center), r, Color("#ad45ef77"), 9)
+		_ground_ring(to_local(_nova_center), r, Color("#ffe1ff"), 2.4)

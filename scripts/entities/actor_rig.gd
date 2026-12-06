@@ -22,19 +22,53 @@ var anticipation: bool = false
 var sprite: Sprite2D
 var flash_mat: ShaderMaterial
 var stature: float = 1.0
+var height: float = 112.0
+var _rest_scale: float = 1.0
+var _rest_rim: float = 0.0
+var _rim_color := Color("#ff5c38")
 
 
 func _ready() -> void:
-	stature = 1.55 if identity == "nyxara" else (1.3 if identity == "stygian_brute" else 1.0)
+	stature = 1.75 if identity == "nyxara" else (1.3 if identity == "stygian_brute" else 1.0)
+	height = 112.0 * stature
+	match identity:
+		"kaelen":
+			height = 156.0
+			_rest_rim = 0.28
+			_rim_color = Color("#ff8844")
+		"nyxara":
+			height = 242.0
+			_rest_rim = 0.45
+			_rim_color = Color("#c852ff")
+		"cinder_skull":
+			height = 72.0
+	var radius := 44.0 if identity == "nyxara" else (30.0 if identity == "kaelen" else 24.0 * stature)
+	add_child(StyxContactShadow.new(radius))
 	var prefix: String = "hero" if identity == "kaelen" else ("boss" if identity == "nyxara" else "enemy")
 	var tex: Texture2D = AssetRegistry.get_texture("sprites/%s_%s.png" % [prefix, identity])
 	flash_mat = AssetRegistry.make_shader_material("hit_flash")
+	if flash_mat != null:
+		flash_mat.set_shader_parameter("outline_amount", _rest_rim)
+		flash_mat.set_shader_parameter("outline_color", _rim_color)
+		flash_mat.set_shader_parameter("outline_px", 2.4)
+		flash_mat.set_shader_parameter("hdr_boost", 1.0)
+		flash_mat.set_shader_parameter("detail_keep", 0.90)
+		flash_mat.set_shader_parameter("flash_color", Color("#ffe4c5"))
 	if tex != null:
 		sprite = Sprite2D.new()
-		sprite.texture = tex
-		var height: float = 148.0 if identity == "kaelen" else (72.0 if identity == "cinder_skull" else 112.0 * stature)
-		sprite.scale = Vector2.ONE * (height / tex.get_height())
-		sprite.position.y = -height * 0.46
+		# The painted hero and boss sheets include transparent headroom.
+		# Fit the visible figure to its art-directed height and anchor its feet.
+		if identity in ["kaelen", "nyxara"]:
+			var cropped := AtlasTexture.new()
+			cropped.atlas = tex
+			var top := 66.0 if identity == "kaelen" else 19.0
+			cropped.region = Rect2(0, top, tex.get_width(), tex.get_height() - top - 8)
+			sprite.texture = cropped
+		else:
+			sprite.texture = tex
+		_rest_scale = height / sprite.texture.get_height()
+		sprite.scale = Vector2.ONE * _rest_scale
+		sprite.offset.y = -sprite.texture.get_height() * 0.48
 		add_child(sprite)
 		sprite.material = flash_mat
 	else:
@@ -47,30 +81,32 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 	pace = minf(motion.length() / 360.0, 1.0)
 	gait += delta * (3.3 + pace * 11.0)
 	strike = reach
+	var changed_pose := winding != anticipation
 	anticipation = winding
-	flash = maxf(0.0, flash - delta * 9.0)
-	if flash_mat != null:
-		var glint: float = 0.21 + 0.14*cos(gait*7.0) if winding else 0.0
-		flash_mat.set_shader_parameter("flash_amount", maxf(flash, glint))
-	self_modulate = Color(1.7, 1.45, 1.2) if winding or flash > 0.45 else Color.WHITE
+	if flash > 0.0:
+		flash = maxf(0.0, flash - delta * 13.0)
+		if flash_mat != null:
+			flash_mat.set_shader_parameter("flash_amount", flash)
+	if flash_mat != null and (changed_pose or identity == "nyxara"):
+		var rim := _rest_rim + (0.055 * sin(gait * 1.6) if identity == "nyxara" else 0.0)
+		flash_mat.set_shader_parameter("outline_amount", 0.85 if winding else rim)
 	var side: float = -1.0 if facing.x < 0.0 else 1.0
 	if sprite != null:
-		sprite.flip_h = side < 0.0
-		sprite.rotation = motion.x * 0.00009
-		sprite.modulate = self_modulate
-		var height: float = sprite.texture.get_height() * absf(sprite.scale.x)
-		sprite.scale.y = sprite.scale.x * (1.0 - 0.045 * strike + 0.022 * pace * sin(gait))
-		sprite.position.y = -height * 0.46 + sin(gait) * (1.0 + pace * 2.0)
-	queue_redraw()
+		var compression := 0.14 if winding else 0.045 * strike
+		sprite.flip_h = side < 0
+		sprite.scale = Vector2(1.09 if winding else 1.0, 1.0 - compression + 0.022 * pace * sin(gait)) * _rest_scale
+		sprite.rotation = -side * 0.075 if winding else motion.x * 0.00009
+		sprite.position = Vector2(-side * 8.0 if winding else 0.0, sin(gait) * (1.0 + pace * 2.0))
+	else:
+		queue_redraw()
 
 
 func hit_flash() -> void:
-	flash = 1.0
+	flash = 0.65
 	if flash_mat != null:
-		flash_mat.set_shader_parameter("flash_amount", 1.0)
-	elif sprite != null:
-		sprite.modulate = Color(2.5, 2.5, 2.5)
-	queue_redraw()
+		flash_mat.set_shader_parameter("flash_amount", flash)
+	else:
+		queue_redraw()
 
 
 func _plate(points: PackedVector2Array, tint: Color, width: float = 2.2) -> void:
@@ -88,14 +124,15 @@ func _shape(coords: Array, tint: Color, width: float = 2.2) -> void:
 
 
 func _draw() -> void:
-	draw_set_transform(Vector2(0, 1), -0.07, Vector2(1.05, 0.37) * stature)
-	draw_circle(Vector2.ZERO, 29, Color("#08080dd9"), true, -1, true)
+	if identity == "kaelen":
+		draw_set_transform(Vector2(0, 1), -0.07, Vector2(1.0, 0.37))
+		draw_arc(Vector2.ZERO, 34.0, 0.12, PI - 0.17, 26, Color("#ffaa4466"), 2.4, true)
 	if sprite != null:
 		return
 	var sign_x: float = -1.0 if facing.x < 0.0 else 1.0
 	var bounce: float = sin(gait) * (1.0 + pace * 2.5)
-	var lean: float = sign_x * (-0.04 * pace - strike * 0.11)
-	draw_set_transform(Vector2(0, bounce), lean, Vector2(sign_x * (1.0 + strike * 0.06), 1.0 - strike * 0.04) * stature)
+	var lean: float = sign_x * (0.10 if anticipation else -0.04 * pace - strike * 0.11)
+	draw_set_transform(Vector2(0, bounce), lean, Vector2(sign_x * (1.0 + strike * 0.06), 0.86 if anticipation else 1.0 - strike * 0.04) * stature)
 	match identity:
 		"cinder_skull":
 			_skull()

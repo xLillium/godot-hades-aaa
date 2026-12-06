@@ -43,6 +43,8 @@ var dash_speed: float
 var did_hit: bool
 var _path_dir: Vector2
 var _path_refresh: float = 0.0
+var chamber: ChamberBuilder
+var _warning_length: float
 var navigation: Callable # (origin, destination) -> Vector2 direction
 
 
@@ -79,6 +81,8 @@ func _ready() -> void:
 func _physics_process(dt: float) -> void:
 	if dead:
 		return
+	var previous_mode := mode
+	var had_stones := not stones.is_empty()
 	elapsed += dt
 	_tick_effects(dt)
 	if dead:
@@ -94,6 +98,12 @@ func _physics_process(dt: float) -> void:
 	velocity += impulse
 	var initial_push: Vector2 = impulse
 	move_and_slide()
+	if is_instance_valid(chamber):
+		var inside := chamber.clamp_to_interior(chamber.to_local(global_position), body_radius)
+		var bounded := chamber.to_global(inside)
+		if global_position.distance_squared_to(bounded) > 0.01:
+			global_position = bounded
+			impulse = Vector2.ZERO
 	if initial_push.length() >= config.wall_slam_min_speed:
 		for i: int in get_slide_collision_count():
 			var contact: KinematicCollision2D = get_slide_collision(i)
@@ -111,7 +121,8 @@ func _physics_process(dt: float) -> void:
 				break
 	impulse = impulse.move_toward(Vector2.ZERO, dt * 1380.0)
 	rig.pose(velocity, facing, 1.0 if mode == "lunge" else 0.0, mode == "windup", dt)
-	queue_redraw()
+	if previous_mode != mode or mode in ["windup", "nova", "transition"] or had_stones:
+		queue_redraw()
 
 
 func _brain(dt: float) -> void:
@@ -161,14 +172,25 @@ func _telegraph(attack_id: String, seconds: float) -> void:
 	mode = "windup"
 	clock = seconds
 	duration = seconds
-	locked_point = hero.global_position
+	locked_point = _floor_point(hero.global_position)
 	locked_dir = global_position.direction_to(locked_point)
 	if locked_dir.is_zero_approx():
 		locked_dir = facing
 	facing = locked_dir
+	_warning_length = 445.0 if archetype == "nyxara" else reach + 20
+	var ray := PhysicsRayQueryParameters2D.create(global_position, global_position + locked_dir * _warning_length, 3)
+	var contact := get_world_2d().direct_space_state.intersect_ray(ray)
+	if not contact.is_empty():
+		_warning_length = maxf(1.0, global_position.distance_to(contact.position) - 5.0)
 	did_hit = false
 	EventBus.sfx_requested.emit("enemy_telegraph", global_position, 0.04)
 	EventBus.vfx_requested.emit("telegraph", global_position, locked_dir, telegraph_color(), 0.75)
+
+
+func _floor_point(at: Vector2, radius: float = 2.0) -> Vector2:
+	if not is_instance_valid(chamber):
+		return at
+	return chamber.to_global(chamber.nearest_floor(chamber.to_local(at), true, radius))
 
 
 func _execute_attack() -> void:
@@ -251,6 +273,7 @@ func _apply_damage(amount: int, crit: bool, backstab: bool, wall: bool) -> void:
 	var actual: int = mini(hp - _minimum_health(), amount - absorb)
 	hp -= actual
 	rig.hit_flash()
+	queue_redraw()
 	RunManager.total_damage_dealt += actual + absorb
 	if crit:
 		RunManager.crits_landed += 1
@@ -297,12 +320,14 @@ func apply_status(id: String, power: int) -> void:
 		return
 	var stacks: int = mini(3, int((statuses.get(id, {}) as Dictionary).get("stacks", 0)) + 1)
 	statuses[id] = {"ttl": 1.05 if id == "doom" else 4.0, "power": maxi(5, roundi(power * 0.33)) * stacks, "stacks": stacks, "pulse": 0.5}
+	queue_redraw()
 	EventBus.status_applied.emit(self, id, stacks, STATUS_COLORS[id])
 
 
 func consume_status(id: String) -> int:
 	var power: int = int((statuses.get(id, {}) as Dictionary).get("power", 0))
 	statuses.erase(id)
+	queue_redraw()
 	return power
 
 
@@ -333,19 +358,19 @@ func telegraph_color() -> Color:
 func _draw() -> void:
 	if mode == "windup":
 		_draw_warning()
-	if hp < max_hp or is_elite:
-		var y: float = -120.0 * rig.stature
-		draw_rect(Rect2(-25, y, 50, 5), Color("#100e19"))
-		draw_rect(Rect2(-24, y+1, 48.0*hp/max_hp, 3), Color("#e85d74"))
+	if archetype != "nyxara" and (hp < max_hp or is_elite):
+		var y := -rig.height - 4.0
+		draw_rect(Rect2(-19, y, 38, 5), Color("#100e19"))
+		draw_rect(Rect2(-18, y+1, 36.0*hp/max_hp, 3), Color("#e85d74"))
 		if armor > 0:
-			draw_rect(Rect2(-25, y-7, 50, 5), Color("#100e19"))
-			draw_rect(Rect2(-24, y-6, 48.0*armor/max_armor, 3), Color("#ffd172"))
+			draw_rect(Rect2(-19, y-5, 38, 4), Color("#100e19"))
+			draw_rect(Rect2(-18, y-4, 36.0*armor/max_armor, 2), Color("#ffd172"))
 	for i: int in stones.size():
 		var angle: float = elapsed * 2.4 + TAU*i/stones.size()
 		BloodstonePickup.draw_crystal(self, Vector2(cos(angle)*26, -60+sin(angle)*9), 0.65)
 	var index: int = 0
 	for id: String in statuses:
-		draw_circle(Vector2(-18 + index * 10, -105.0*rig.stature), 4, STATUS_COLORS[id], true, -1, true)
+		draw_circle(Vector2(-18 + index * 10, -rig.height - 12.0), 4, STATUS_COLORS[id], true, -1, true)
 		index += 1
 
 
@@ -354,22 +379,35 @@ func _draw_warning() -> void:
 	var progress: float = 1.0 - clampf(clock / maxf(duration, 0.01), 0.0, 1.0)
 	if pattern == "ashen_bombardier":
 		var point: Vector2 = to_local(locked_point)
-		draw_circle(point, 102, Color(tint, 0.14))
-		draw_arc(point, 102, 0, TAU, 52, tint, 2, true)
-		draw_arc(point, 102.0*(1.0-progress)+3.0, 0, TAU, 52, Color("#ffe4c5"), 2, true)
+		_ground_ring(point, 102, tint, 2)
+		_ground_ring(point, 102.0*(1.0-progress)+3.0, Color("#ffe4c5"), 2)
 	elif pattern in ["fan", "wraith_weaver", "spiral", "nova", "summon"]:
-		draw_arc(Vector2.ZERO, 34+progress*28, 0, TAU, 44, tint, 3, true)
+		_ground_ring(Vector2.ZERO, 29+progress*11, tint, 2.3)
 		if pattern in ["fan", "wraith_weaver"]:
 			for i: int in 5:
-				draw_line(Vector2.ZERO, locked_dir.rotated((i-2)*0.15)*175, tint, 1.3, true)
-		if pattern == "nova":
-			draw_arc(Vector2.ZERO, 375, 0, TAU, 80, Color(tint, 0.55), 2, true)
+				_ground_line(PackedVector2Array([Vector2.ZERO, locked_dir.rotated((i-2)*0.15)*160]), tint, 1.3)
 	else:
-		var normal: Vector2 = locked_dir.orthogonal()*21.0
-		var length_px: float = 445.0 if archetype == "nyxara" else reach + 20
-		var end: Vector2 = locked_dir * length_px
-		draw_colored_polygon(PackedVector2Array([-normal, end-normal, end+normal, normal]), Color(tint, 0.16+0.12*progress))
-		draw_line(-normal, end-normal, tint, 2, true)
-		draw_line(normal, end+normal, tint, 2, true)
-		draw_line(end-normal, end+locked_dir*12, tint, 2, true)
-		draw_line(end+normal, end+locked_dir*12, tint, 2, true)
+		var normal := locked_dir.orthogonal() * 14.0
+		var end := locked_dir * _warning_length
+		var outline := PackedVector2Array([-normal, end-normal, end+locked_dir*6, end+normal, normal])
+		_ground_line(outline, tint, 2.0)
+
+
+func _ground_ring(center: Vector2, radius: float, tint: Color, width: float) -> void:
+	var points := PackedVector2Array()
+	var steps := clampi(ceili(radius * 0.24), 24, 90)
+	for i: int in range(steps + 1):
+		points.append(center + Vector2.from_angle(TAU * i / steps) * radius)
+	_ground_line(points, tint, width)
+
+
+func _ground_line(points: PackedVector2Array, tint: Color, width: float) -> void:
+	if not is_instance_valid(chamber):
+		draw_polyline(points, tint, width, true)
+		return
+	var room_from_actor := chamber.global_transform.affine_inverse() * global_transform
+	var clipped := chamber.clip_ground_line(room_from_actor * points)
+	var actor_from_room := room_from_actor.affine_inverse()
+	for line: PackedVector2Array in clipped:
+		if line.size() >= 2:
+			draw_polyline(actor_from_room * line, tint, width, true)

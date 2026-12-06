@@ -4,7 +4,14 @@ extends StaticBody2D
 var brazier: bool = true
 var burning: bool = false
 var clock: float
-var light: PointLight2D
+var room_index: int
+var pool: Sprite2D
+var stone: Sprite2D
+var bronze: Sprite2D
+var stone_tint: Color
+static var _pool_texture: GradientTexture2D
+static var _weathered_stone: Texture2D
+var cover_alpha := 1.0
 var beam_dir: Vector2
 var beam_clock: float = 0.0
 var beam_live: bool = false
@@ -14,6 +21,14 @@ var bronze_art: Texture2D
 
 func _ready() -> void:
 	stone_art = AssetRegistry.get_texture("sprites/prop_pillar_tartarus.png")
+	if stone_art != null and DisplayServer.get_name() != "headless":
+		if _weathered_stone == null:
+			var pigment := stone_art.get_image()
+			if pigment != null and (not pigment.is_compressed() or pigment.decompress() == OK):
+				pigment.adjust_bcs(1.0, 1.0, 0.65)
+				_weathered_stone = ImageTexture.create_from_image(pigment)
+		if _weathered_stone != null:
+			stone_art = _weathered_stone
 	bronze_art = AssetRegistry.get_texture("sprites/prop_brazier.png")
 	collision_layer = 1
 	collision_mask = 0
@@ -22,24 +37,55 @@ func _ready() -> void:
 	collider.polygon = PackedVector2Array([Vector2(-45, 0), Vector2(0, -24), Vector2(45, 0), Vector2(0, 24)])
 	add_child(collider)
 	clock = position.x * 0.01
+	stone_tint = Color(0.82, 0.90, 0.84)
+	if StyxChamberData.is_volcanic(room_index):
+		stone_tint = Color(1.0, 0.78, 0.65)
+	elif StyxChamberData.is_sanctum(room_index):
+		stone_tint = Color(0.88, 0.84, 0.96)
+	if stone_art != null:
+		stone = _art_sprite(stone_art, Vector2(150, 214), Vector2(0, 22))
+		var variation := lerpf(0.94, 1.05, fposmod(position.x * 0.013 + position.y * 0.007, 1.0))
+		stone.scale *= variation
+		stone.flip_h = sin(position.x + position.y) < 0
+		stone.self_modulate = stone_tint
 	if brazier:
-		var ramp: Gradient = Gradient.new()
-		ramp.offsets = PackedFloat32Array([0.0, 0.28, 1.0])
-		ramp.colors = PackedColorArray([Color.WHITE, Color(1, 0.75, 0.4, 0.5), Color(1, 0.5, 0.2, 0)])
-		var glow: GradientTexture2D = GradientTexture2D.new()
-		glow.width = 128
-		glow.height = 128
-		glow.gradient = ramp
-		glow.fill = GradientTexture2D.FILL_RADIAL
-		glow.fill_from = Vector2(0.5, 0.5)
-		glow.fill_to = Vector2(1.0, 0.5)
-		light = PointLight2D.new()
-		light.texture = glow
-		light.texture_scale = 3.2
-		light.color = Color("#ffc282")
-		light.position = Vector2(36, 0)
-		add_child(light)
+		if bronze_art != null:
+			bronze = _art_sprite(bronze_art, Vector2(40, 55), Vector2(43, 16))
+		pool = Sprite2D.new()
+		pool.texture = _light_texture()
+		pool.material = FxMaterials.additive_material()
+		pool.z_as_relative = false
+		pool.z_index = 1
+		pool.position = Vector2(40, 9)
+		pool.scale = Vector2(2.0, 0.98)
+		pool.modulate = Color("#ffad6c42")
+		add_child(pool)
 	set_physics_process(false)
+
+
+func _art_sprite(texture: Texture2D, extent: Vector2, base: Vector2) -> Sprite2D:
+	var art := Sprite2D.new()
+	art.texture = texture
+	art.offset.y = -texture.get_height() * 0.5
+	art.scale = extent / texture.get_size()
+	art.position = base
+	add_child(art)
+	return art
+
+
+static func _light_texture() -> GradientTexture2D:
+	if _pool_texture == null:
+		var ramp := Gradient.new()
+		ramp.offsets = PackedFloat32Array([0.0, 0.34, 1.0])
+		ramp.colors = PackedColorArray([Color.WHITE, Color(1, 0.75, 0.42, 0.46), Color(1, 0.45, 0.17, 0)])
+		_pool_texture = GradientTexture2D.new()
+		_pool_texture.width = 128
+		_pool_texture.height = 128
+		_pool_texture.gradient = ramp
+		_pool_texture.fill = GradientTexture2D.FILL_RADIAL
+		_pool_texture.fill_from = Vector2(0.5, 0.5)
+		_pool_texture.fill_to = Vector2(1.0, 0.5)
+	return _pool_texture
 
 
 func ignite() -> void:
@@ -47,15 +93,35 @@ func ignite() -> void:
 	beam_dir = position.direction_to(Vector2.ZERO)
 	beam_clock = 1.0 + fposmod(position.y*0.013, 3.8)
 	set_physics_process(true)
-	if light != null:
-		light.color = Color("#ff5485")
+	if pool != null:
+		pool.modulate = Color("#ff547744")
+	if stone != null:
+		stone.self_modulate = stone_tint.lerp(Color("#ecadc8"), 0.45)
 
 
 func _process(dt: float) -> void:
 	clock += dt
-	if light != null:
-		light.energy = 0.46 + 0.045*sin(clock*11.3) + 0.023*sin(clock*21)
-	queue_redraw()
+	if pool != null:
+		pool.modulate.a = 0.26 + 0.022 * sin(clock * 10.1) + 0.012 * sin(clock * 17.3)
+	var obscured := _covers(get_tree().get_first_node_in_group("player") as Node2D)
+	if not obscured:
+		obscured = _covers(get_tree().get_first_node_in_group("boss") as Node2D)
+	cover_alpha = lerpf(cover_alpha, 0.36 if obscured else 1.0, 1.0 - exp(-14.0 * dt))
+	if stone != null:
+		stone.modulate.a = cover_alpha
+	else:
+		self_modulate.a = cover_alpha
+	if bronze != null:
+		bronze.modulate.a = cover_alpha
+	if burning:
+		queue_redraw()
+
+
+func _covers(actor: Node2D) -> bool:
+	if not is_instance_valid(actor):
+		return false
+	var relative := actor.global_position - global_position
+	return relative.y < 0 and relative.y > -190 and absf(relative.x) < 78
 
 
 func _physics_process(dt: float) -> void:
@@ -93,15 +159,11 @@ func _block(y: float, w: float, h: float, top: Color) -> void:
 
 func _draw() -> void:
 	var jade: Color = Color("#fd638f") if burning else Color("#81de91")
-	_poly([-42, 2, 4, 22, 43, 0, -52, -57, -113, -80, -154, -79, -99, -39], Color("#050508"))
 	if burning and (beam_live or beam_clock < 0.72):
 		draw_line(Vector2.ZERO, beam_dir*205, Color("#ff518269") if not beam_live else Color("#f92b97"), 2 if not beam_live else 12, true)
 		if beam_live:
 			draw_line(Vector2.ZERO, beam_dir*205, Color("#fff0cf"), 3, true)
-	if stone_art != null:
-		draw_texture_rect(stone_art, Rect2(-75, -192, 150, 214), false, Color("#fba7d0") if burning else Color.WHITE)
-		if brazier and bronze_art != null:
-			draw_texture_rect(bronze_art, Rect2(23, -39, 40, 55), false, Color.WHITE.lightened(0.035*sin(clock*7.0)))
+	if stone != null:
 		return
 	_block(-4, 54, 10, Color("#626869"))
 	_block(-14, 48, 9, Color("#89927c"))
@@ -124,7 +186,7 @@ func _draw() -> void:
 	_block(-124, 40, 7, Color("#8d9f85"))
 	_block(-133, 45, 10, Color("#65716b"))
 	_poly([-31, -137, -10, -134, -3, -151, 4, -140, 23, -147, 18, -135, 0, -125], Color("#4b5957"))
-	if brazier:
+	if brazier and bronze == null:
 		draw_set_transform(Vector2(39, 12), 0, Vector2.ONE)
 		_block(-3, 13, 4, Color("#9c845a"))
 		_poly([-4, -7, -3, -23, 4, -23, 5, -7], Color("#b08557"))

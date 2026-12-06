@@ -9,6 +9,7 @@ var pottery: Texture2D
 
 
 func _ready() -> void:
+	add_child(StyxContactShadow.new(20.0))
 	pottery = AssetRegistry.get_texture("sprites/prop_urn_cluster.png")
 	collision_layer = 64
 	collision_mask = 0
@@ -51,9 +52,6 @@ func _physics_process(dt: float) -> void:
 
 
 func _draw() -> void:
-	draw_set_transform(Vector2.ZERO, -0.1, Vector2(1, 0.35))
-	draw_circle(Vector2.ZERO, 20, Color("#090a11ad"), true, -1, true)
-	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 	if broken:
 		if age < 0.55:
 			for v: Vector2 in pieces:

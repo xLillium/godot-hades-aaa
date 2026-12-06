@@ -165,7 +165,8 @@ func _queue_spawn(kind: String, at: Vector2, delay: float = 0.0) -> void:
 		if p.distance_to(request.point)<50.0:
 			neighbors += 1
 	if neighbors > 0:
-		p += Vector2.from_angle(neighbors*2.39)*22.0
+		p = chamber.nearest_floor(p + Vector2.from_angle(neighbors*2.39)*22.0, true, 31.0)
+	p = chamber.clamp_to_interior(p, 31.0)
 	var seal: Line2D = Line2D.new()
 	seal.name = "SpawnSeal"
 	seal.closed = true
@@ -196,6 +197,7 @@ func _spawn(kind: String, at: Vector2) -> void:
 		foe = ENEMY_SCENE.instantiate() as EnemyBase
 		foe.is_elite = kind.begins_with("*")
 		foe.archetype = kind.trim_prefix("*")
+	foe.chamber = chamber
 	foe.navigation = chamber.steering
 	foe.config = player.config
 	foe.position = at

@@ -6,9 +6,12 @@ signal activated(item: ChamberInteractable, player: PlayerController)
 var kind: String = "door"
 var reward: String = "boon"
 var god_id: String = "athena"
-var unlocked: bool = false
+var unlocked: bool = false:
+	set(value):
+		unlocked = value
+		queue_redraw()
 var mirrored: bool = false
-var clock: float = 0.0
+var sigil: Node2D
 var door_art: Texture2D
 var crest: Texture2D
 
@@ -27,6 +30,16 @@ func _ready() -> void:
 		door_art = AssetRegistry.get_texture("sprites/prop_exit_door.png")
 	if reward == "boon" or kind == "boon":
 		crest = AssetRegistry.get_texture("icons/crest_%s.png" % god_id)
+
+	if kind in ["boon", "door"]:
+		sigil = Node2D.new()
+		sigil.draw.connect(_draw_sigil)
+		add_child(sigil)
+		var base_y := -104.0 if kind == "door" else -49.0
+		sigil.position.y = base_y
+		var sway := create_tween().set_loops().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		sway.tween_property(sigil, "position:y", base_y - 4.0, 0.9)
+		sway.tween_property(sigil, "position:y", base_y, 0.9)
 
 
 func prompt() -> String:
@@ -48,11 +61,6 @@ func activate(player: PlayerController) -> void:
 		activated.emit(self, player)
 
 
-func _process(dt: float) -> void:
-	clock += dt
-	queue_redraw()
-
-
 func _p(points: PackedVector2Array, tint: Color) -> void:
 	draw_colored_polygon(points, tint)
 	var loop: PackedVector2Array = points.duplicate()
@@ -69,7 +77,7 @@ func _draw() -> void:
 			else:
 				_gate()
 			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
-			_sigil(Vector2(0, -104+sin(clock*2)*4), reward, unlocked)
+			sigil.queue_redraw()
 		"mirror":
 			_gate(0.7)
 			draw_set_transform(Vector2(0, -65), 0, Vector2(0.63, 1))
@@ -88,7 +96,7 @@ func _draw() -> void:
 			draw_set_transform(Vector2.ZERO, 0, Vector2(1, 0.43))
 			draw_arc(Vector2.ZERO, 38, 0, TAU, 38, tint, 2, true)
 			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
-			_sigil(Vector2(0, -49+sin(clock*2.7)*6),"boon", true)
+			sigil.queue_redraw()
 
 
 func _gate(factor: float = 1.0) -> void:
@@ -114,26 +122,29 @@ func _god_color() -> Color:
 	return {"zeus":Color("#ffce64"),"athena":Color("#c2ceff"),"ares":Color("#ff777e"),"artemis":Color("#90e89d"),"poseidon":Color("#7be3d3")}.get(god_id, Color("#b5e8c1"))
 
 
-func _sigil(p: Vector2, symbol: String, lit: bool) -> void:
+func _draw_sigil() -> void:
+	var p := Vector2.ZERO
+	var symbol := reward if kind == "door" else "boon"
+	var lit := unlocked or kind == "boon"
 	var tint: Color = _god_color() if symbol == "boon" else Color("#edc27a") if symbol in ["obols","escape"] else Color("#c397ef")
 	if not lit:
 		tint = tint.darkened(0.48)
-	draw_circle(p, 30, Color(tint, 0.12 if lit else 0.05), true, -1, true)
+	sigil.draw_circle(p, 30, Color(tint, 0.12 if lit else 0.05), true, -1, true)
 	var plate: PackedVector2Array = PackedVector2Array([p+Vector2(0, -25), p+Vector2(20, 0), p+Vector2(0, 25), p+Vector2(-20, 0)])
-	_p(plate, Color("#25232c"))
+	sigil.draw_colored_polygon(plate, Color("#25232c"))
 	plate.append(plate[0])
-	draw_polyline(plate, tint, 2.4, true)
+	sigil.draw_polyline(plate, tint, 2.4, true)
 	if symbol=="boon" and crest != null:
-		draw_texture_rect(crest, Rect2(p-Vector2(19, 19), Vector2(38, 38)), false)
+		sigil.draw_texture_rect(crest, Rect2(p-Vector2(19, 19), Vector2(38, 38)), false)
 	elif symbol=="obols":
-		draw_arc(p, 10, 0, TAU, 26, tint, 3, true)
-		draw_line(p+Vector2(-2, 6), p+Vector2(3, -7), tint, 2, true)
+		sigil.draw_arc(p, 10, 0, TAU, 26, tint, 3, true)
+		sigil.draw_line(p+Vector2(-2, 6), p+Vector2(3, -7), tint, 2, true)
 	elif symbol in ["escape","victory"]:
-		draw_polyline(PackedVector2Array([p+Vector2(-9, 6), p+Vector2(0, -9), p+Vector2(9, 6)]), tint, 3, true)
+		sigil.draw_polyline(PackedVector2Array([p+Vector2(-9, 6), p+Vector2(0, -9), p+Vector2(9, 6)]), tint, 3, true)
 	elif symbol=="darkness":
-		draw_colored_polygon(PackedVector2Array([p+Vector2(-7, 1), p+Vector2(1, -13), p+Vector2(8, -1), p+Vector2(1, 11)]), tint)
-		draw_line(p+Vector2(1, -12), p+Vector2(2, 7), Color("#f4caff"), 1.8, true)
+		sigil.draw_colored_polygon(PackedVector2Array([p+Vector2(-7, 1), p+Vector2(1, -13), p+Vector2(8, -1), p+Vector2(1, 11)]), tint)
+		sigil.draw_line(p+Vector2(1, -12), p+Vector2(2, 7), Color("#f4caff"), 1.8, true)
 	else:
 		for i: int in 6:
 			var dir: Vector2 = Vector2.from_angle(TAU*i/6.0)
-			draw_line(p+dir*4, p+dir*12, tint, 2.2, true)
+			sigil.draw_line(p+dir*4, p+dir*12, tint, 2.2, true)
