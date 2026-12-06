@@ -365,12 +365,16 @@ func _draw_header(off: Vector2, e: float) -> void:
 	var sub_text: String = "Choose a blessing to empower" if mode == "pom" else UnderworldTheme.god_title(god_id)
 	var dfont: Font = UnderworldTheme.display_font()
 	var tfont: Font = UnderworldTheme.title_font()
+	# Unified Olympian header: gold kicker, gleaming antique gold-ivory god name and soft
+	# parchment-gold epithet; the god's own colour lives only in the crest halo behind it.
+	var name_col: Color = _accent.lightened(0.15) if mode == "pom" else UnderworldTheme.HEADER_NAME_GOLD
+	var sub_col: Color = UnderworldTheme.SUBTITLE_GILT if mode == "pom" else UnderworldTheme.HEADER_EPITHET_GOLD
 	draw_string(dfont, Vector2(x, crest_c.y - 52.0), kicker, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, UnderworldTheme.with_alpha(UnderworldTheme.GOLD, e))
 	draw_string_outline(tfont, Vector2(x, crest_c.y + 18.0), name_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 64, 10, UnderworldTheme.INK)
-	draw_string(tfont, Vector2(x, crest_c.y + 18.0), name_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 64, _accent.lightened(0.15))
+	draw_string(tfont, Vector2(x, crest_c.y + 18.0), name_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 64, name_col)
 	var bfont: Font = UnderworldTheme.body_font()
 	draw_string_outline(bfont, Vector2(x + 4.0, crest_c.y + 56.0), sub_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 28, 5, UnderworldTheme.INK)
-	draw_string(bfont, Vector2(x + 4.0, crest_c.y + 56.0), sub_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 28, UnderworldTheme.SUBTITLE_GILT)
+	draw_string(bfont, Vector2(x + 4.0, crest_c.y + 56.0), sub_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 28, sub_col)
 	var rule_c: Vector2 = off + Vector2(CARD_X + BoonCard.CARD_SIZE.x * 0.5, 240.0)
 	UnderworldTheme.draw_filigree_rule(self, rule_c, BoonCard.CARD_SIZE.x * 0.5, UnderworldTheme.GOLD)
 

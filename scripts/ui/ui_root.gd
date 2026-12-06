@@ -49,6 +49,9 @@ var _offer_after_dialogue: bool = false
 ## True while a full illustrated conversation is up: the live combat HUD is fully hidden (as in
 ## Hades) so no Boon slots, HP bar or currency numbers bleed through behind the dialogue.
 var _dialogue_hud_hidden: bool = false
+## Live in-world Kaelen hidden while his own illustrated portrait speaks (or during Hub talks), so
+## a tiny duplicate sprite never peeks out above the KAELEN nameplate. Restored on finish/close.
+var _hidden_dialogue_player: CanvasItem = null
 
 
 func _ready() -> void:
@@ -195,6 +198,7 @@ func close_all_modals() -> void:
 		_offer_after_dialogue = false
 		dialogue_overlay.skip_all()
 	_blocking.clear()
+	_restore_dialogue_player()
 	_update_pause()
 
 
@@ -276,7 +280,23 @@ func _on_pause_hub() -> void:
 	EventBus.return_to_hub_requested.emit()
 
 
-func _on_dialogue_started(_speaker_id: String, blocking: bool) -> void:
+func _hide_dialogue_player() -> void:
+	if _hidden_dialogue_player != null and is_instance_valid(_hidden_dialogue_player):
+		return
+	_hidden_dialogue_player = null
+	var hero: CanvasItem = get_tree().get_first_node_in_group("player") as CanvasItem
+	if hero != null and hero.visible:
+		hero.visible = false
+		_hidden_dialogue_player = hero
+
+
+func _restore_dialogue_player() -> void:
+	if _hidden_dialogue_player != null and is_instance_valid(_hidden_dialogue_player):
+		_hidden_dialogue_player.visible = true
+	_hidden_dialogue_player = null
+
+
+func _on_dialogue_started(speaker_id: String, blocking: bool) -> void:
 	# Hide the top chamber banner at once so it never floats behind the speaker's dialogue box.
 	combat_hud.set_banner_suppressed(true)
 	# Hide the whole live combat HUD on frame 1 (snap, no fade) — the tree may already be paused.
@@ -285,6 +305,8 @@ func _on_dialogue_started(_speaker_id: String, blocking: bool) -> void:
 	combat_hud.visible = false
 	damage_numbers.clear_all()
 	damage_numbers.visible = false
+	if speaker_id.to_lower() == "kaelen" or dialogue_overlay.involves_speaker("kaelen") or not RunManager.in_run:
+		_hide_dialogue_player()
 	if blocking:
 		_blocking["dialogue"] = true
 		_update_pause()
@@ -292,6 +314,7 @@ func _on_dialogue_started(_speaker_id: String, blocking: bool) -> void:
 
 func _on_dialogue_finished(_speaker_id: String) -> void:
 	_dialogue_hud_hidden = false
+	_restore_dialogue_player()
 	# Restore the HUD cleanly (fades back in from 0 via _update_pause -> set_dimmed(false)).
 	combat_hud.visible = gameplay_active
 	combat_hud.set_banner_suppressed(false)

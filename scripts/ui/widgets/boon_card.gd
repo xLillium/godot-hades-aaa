@@ -1,7 +1,7 @@
 class_name BoonCard
 extends Control
 
-## One ornate Boon choice card: rarity-framed diamond icon, god-tinted title, slot/rarity tags,
+## One ornate Boon choice card: rarity-framed diamond icon, rarity-tinted title, slot/rarity tags,
 ## description and live "Current -> New" stat comparison. Focusable for pad/keyboard.
 ## Standard god boons show their distinct HD slot icon (broadsword / crescents / winged sandal /
 ## bloodstone / sunburst crown / laurel gauntlet) seated in a god-accent crest; Duos keep the
@@ -35,6 +35,10 @@ const CORE_SLOTS: Array[String] = ["attack", "special", "dash", "cast", "call"]
 ## DUO BOON pill: deep obsidian fill, prismatic cyan-gold rim, crisp bright text.
 const DUO_FILL: Color = Color(0.043, 0.055, 0.086, 1.0) # #0b0e16
 const DUO_RIM: Color = Color(0.431, 1.0, 0.918, 1.0) # #6effea
+## Focused cards slide the slab FOCUS_SLIDE px left; the text column counter-slides so every title,
+## description and stat row stays on one razor-straight vertical reading line across all cards.
+const FOCUS_SLIDE: float = 18.0
+const TEXT_X: float = 208.0
 
 var index: int = 0
 var boon: Resource = null
@@ -70,14 +74,14 @@ func _init() -> void:
 func _ready() -> void:
 	_name_label = Label.new()
 	_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_name_label.position = Vector2(208.0, 20.0)
+	_name_label.position = Vector2(TEXT_X, 20.0)
 	_name_label.size = Vector2(560.0, 50.0)
 	_name_label.clip_text = true
 	_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	add_child(_name_label)
 	_desc_label = Label.new()
 	_desc_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_desc_label.position = Vector2(208.0, 64.0)
+	_desc_label.position = Vector2(TEXT_X, 64.0)
 	_desc_label.size = Vector2(DESC_W, 90.0)
 	_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_desc_label.max_lines_visible = 2
@@ -139,7 +143,9 @@ func setup(card_index: int, offer: Dictionary, card_mode: String) -> void:
 
 func _apply_labels() -> void:
 	_name_label.text = BoonPresenter.display_name(boon)
-	_name_label.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.display_font(), 34, _accent.lightened(0.1), 5, UnderworldTheme.INK)
+	# Title tint strictly from rarity (Common ivory / Rare sky / Epic lavender / Heroic rose / Duo
+	# pale mint-ivory), identical whether focused or not.
+	_name_label.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.display_font(), 34, UnderworldTheme.rarity_title_color(rarity), 5, UnderworldTheme.INK)
 	var desc: String = BoonPresenter.str_field(boon, "description", "A blessing whispered from Olympus.").replace("\n", " ").strip_edges()
 	# Largest size whose copy balances cleanly over <= 2 lines (no orphan, no ellipsis).
 	var fs: int = DESC_SIZE
@@ -190,7 +196,12 @@ func _process(delta: float) -> void:
 	_hot = move_toward(_hot, target, delta * 8.0)
 	_phase += delta * 0.42
 	_flash = move_toward(_flash, 0.0, delta * 2.2)
-	position.x = base_x - 18.0 * _ease(_hot)
+	var slide: float = FOCUS_SLIDE * _ease(_hot)
+	position.x = base_x - slide
+	# Counter-slide the text column so titles keep the exact same screen x when focus changes.
+	if _name_label != null:
+		_name_label.position.x = TEXT_X + slide
+		_desc_label.position.x = TEXT_X + slide
 	queue_redraw()
 
 
@@ -201,6 +212,7 @@ func _ease(v: float) -> float:
 func _draw() -> void:
 	var r: Rect2 = Rect2(Vector2.ZERO, size)
 	var hot: float = _ease(_hot)
+	var col_x: float = TEXT_X + FOCUS_SLIDE * hot
 	# Focus glow behind the slab.
 	if hot > 0.01:
 		UnderworldTheme.draw_radial_glow(self, Vector2(110.0, r.size.y * 0.5), 210.0, UnderworldTheme.with_alpha(_rarity_col, 0.55 * hot), 8)
@@ -259,10 +271,10 @@ func _draw() -> void:
 	# Stat comparison row (with the full "Replaces <name>" line seated directly above it).
 	if not _exchange_name.is_empty():
 		var two_line: bool = _desc_label != null and _desc_label.get_line_count() > 1
-		_draw_replaces_line(REPLACE_BASELINE_Y_2L if two_line else REPLACE_BASELINE_Y)
-		_draw_stat_row(Vector2(208.0, REPLACE_STAT_Y))
+		_draw_replaces_line(REPLACE_BASELINE_Y_2L if two_line else REPLACE_BASELINE_Y, col_x)
+		_draw_stat_row(Vector2(col_x, REPLACE_STAT_Y))
 	else:
-		_draw_stat_row(Vector2(208.0, r.size.y - 34.0))
+		_draw_stat_row(Vector2(col_x, r.size.y - 34.0))
 	# Shimmer + selection flash.
 	if hot > 0.01:
 		UnderworldTheme.draw_shimmer(self, r.grow(-10.0), _phase, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, 0.10 * hot), 140.0)
@@ -273,12 +285,11 @@ func _draw() -> void:
 		draw_colored_polygon(UnderworldTheme.chamfer_points(r, 18.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, 0.45 * _flash))
 
 
-func _draw_replaces_line(baseline: float) -> void:
+func _draw_replaces_line(baseline: float, x0: float = TEXT_X) -> void:
 	## Crisp warm gold-amber "Replaces <Full Boon Name>" with a small swap glyph, spanning the full
 	## text column so the name is never ellipsized (it only shrinks in the pathological case).
 	var f: Font = UnderworldTheme.body_font()
 	var text: String = "Replaces %s" % _exchange_name
-	var x0: float = 208.0
 	var text_x: float = x0 + 30.0
 	var room: float = size.x - 40.0 - text_x
 	var fs: int = REPLACE_FS

@@ -26,11 +26,17 @@ extends Control
 ##   ink outline plus a soft offset drop shadow, so they never melt into dark basalt tiles.
 ## * Head anchoring: a hit on any enemy / boss re-anchors strictly above that target's head
 ##   (rig height + HEAD_CLEAR px), and only upward lanes are used, never over its face.
-## * Hero keep-out: no popup ever sits within HERO_CLEAR px of Kaelen's head/torso; one that
-##   would is pushed away from him (upward / toward the struck enemy's far side), at spawn and
-##   every frame while it lives.
+## * Hero keep-out: a hard HERO_CLEAR px text-free disc around Kaelen's head (player + HERO_HEAD),
+##   tested against the popup's whole rise path. A popup that would spawn or drift inside it is
+##   pushed out to HERO_PUSH_TO px along the hero -> target vector (up-right when the target is on
+##   top of him / for his own hit + heal numbers), at spawn and every frame while it lives, so no
+##   number ever covers his head, laurel, torso or sword hand.
 ## * Fold tiny ticks: a non-crit tick under FOLD_MAX_AMOUNT landing within FOLD_RADIUS px of a
 ##   live CRIT! / BACKSTAB! popup is folded into that popup's total, so ONE number reads per target.
+##   Minor ticks (< MINOR_TICK_MAX, the stray "4" / "8") fold into the nearest live damage popup
+##   within MINOR_FOLD_RADIUS px, or are dropped if a bigger number is already on screen.
+## * Cap: at most MAX_VISIBLE popups live at once; a further hit merges into the nearest live popup
+##   of its family (a CRIT!/BACKSTAB! upgrades it) and the older ones fade 2x faster.
 ## * Lifetime hygiene: everything is cleared on boss phase changes and chamber entry (and by
 ##   UiRoot whenever a modal or conversation opens), so stale numbers never linger.
 ## * Layering: this node lives inside UiRoot (CanvasLayer 20), strictly above every world pillar
@@ -40,7 +46,7 @@ const POOL_SIZE: int = 64
 const LIFETIME: float = 0.95
 const COALESCE_WINDOW: float = 0.09
 const COALESCE_RADIUS: float = 70.0
-const MIN_TOP_Y: float = 175.0
+const MIN_TOP_Y: float = 185.0
 const TALL_TARGET_H: float = 170.0
 const TALL_SIDE_X: float = 54.0
 const TALL_MATCH_X: float = 110.0
@@ -66,14 +72,28 @@ const INK_BLACK: Color = Color(0.031, 0.024, 0.047, 1.0) # #08060c
 ## Head anchor: popups sit this far above the struck target's sprite top.
 const HEAD_CLEAR: float = 18.0
 const HEAD_MATCH_X: float = 110.0
-## Hero keep-out: radius around Kaelen's head (player + HERO_HEAD) and torso (player + HERO_TORSO).
-const HERO_CLEAR: float = 82.0
-const HERO_HEAD: Vector2 = Vector2(0.0, -65.0)
-const HERO_TORSO: Vector2 = Vector2(0.0, -28.0)
+## Hero keep-out: hard text-free radius around Kaelen's head (player + HERO_HEAD); intruders are
+## pushed out to HERO_PUSH_TO (margin so they never sit on the edge).
+const HERO_CLEAR: float = 130.0
+const HERO_PUSH_TO: float = 135.0
+const HERO_HEAD: Vector2 = Vector2(0.0, -68.0)
+## Below this hero -> target distance the target counts as "on top of" Kaelen: push up-right.
+const HERO_HINT_MIN: float = 40.0
+const HERO_PUSH_SPEED: float = 3200.0 # px/sec a live popup is slid out of the keep-out
+const HERO_UP_RIGHT: Vector2 = Vector2(0.6, -0.8)
+## Kinds anchored on Kaelen himself (always pushed up-right, never toward an enemy).
+const HERO_KINDS: Array[String] = ["player_hit", "heal"]
 ## Small non-crit ticks fold into a nearby live CRIT!/BACKSTAB! instead of stacking.
 const FOLD_MAX_AMOUNT: int = 50
 const FOLD_RADIUS: float = 110.0
 const FOLD_KINDS: Array[String] = ["crit", "backstab"]
+## Minor ticks (the stray "4" / "8") fold into any nearby live damage popup or are dropped.
+const MINOR_TICK_MAX: int = 20
+const MINOR_FOLD_RADIUS: float = 240.0
+const DAMAGE_KINDS: Array[String] = ["normal", "crit", "backstab", "wall_slam", "doom"]
+## Hard cap on simultaneously visible popups; older ones fade FAST_FADE x faster once it is hit.
+const MAX_VISIBLE: int = 4
+const FAST_FADE: float = 2.0
 
 const KIND_STYLE: Dictionary = {
 	"normal": {"color": NORMAL_IVORY, "size": NORMAL_FS, "tag": ""},
@@ -107,6 +127,7 @@ var _color: PackedColorArray = PackedColorArray()
 var _half_w: PackedFloat32Array = PackedFloat32Array()
 var _up: PackedFloat32Array = PackedFloat32Array()
 var _push: PackedVector2Array = PackedVector2Array() # active-repulsion displacement
+var _speed: PackedFloat32Array = PackedFloat32Array() # ageing multiplier (FAST_FADE once capped)
 var _live: PackedInt32Array = PackedInt32Array()
 var _cursor: int = 0
 var _alive: int = 0
@@ -136,8 +157,10 @@ func _ready() -> void:
 	_half_w.resize(POOL_SIZE)
 	_up.resize(POOL_SIZE)
 	_push.resize(POOL_SIZE)
+	_speed.resize(POOL_SIZE)
 	for i: int in range(POOL_SIZE):
 		_age[i] = LIFETIME + 1.0
+		_speed[i] = 1.0
 	_rng.randomize()
 	_build_lanes()
 	EventBus.damage_number_requested.connect(_on_damage_number)
@@ -276,6 +299,23 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 			_measure(j)
 			_queue()
 			return
+	# 2) Minor ticks: fold into the nearest live damage popup, else drop if a bigger one is up.
+	if k == "normal" and amount > 0 and amount < MINOR_TICK_MAX:
+		var m: int = _find_nearest_live(screen_pos, MINOR_FOLD_RADIUS, DAMAGE_KINDS)
+		if m >= 0 and _amount[m] > 0:
+			_merge_into(m, amount, k)
+			return
+		if _max_live_amount() > amount:
+			return
+	# 3) Cap: never more than MAX_VISIBLE live popups — merge into the nearest of the same family.
+	if _live_count() >= MAX_VISIBLE:
+		_fast_fade_all()
+		var fam: Array[String] = _family(k)
+		var c: int = _find_nearest_live(screen_pos, INF, fam)
+		if c >= 0 and (_amount[c] > 0 or amount <= 0):
+			_merge_into(c, amount, k)
+			return
+		_retire_oldest()
 	var i: int = _cursor
 	_cursor = (_cursor + 1) % POOL_SIZE
 	_age[i] = LIFETIME + 1.0 # free this slot before the lane scan
@@ -291,9 +331,10 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 	_color[i] = col
 	_bump[i] = 0.0
 	_push[i] = Vector2.ZERO
+	_speed[i] = 1.0
 	_anchor[i] = screen_pos
 	_measure(i)
-	# 2) Resolve a lane that stays clear of every live popup for both lifetimes. Candidates are
+	# 4) Resolve a lane that stays clear of every live popup for both lifetimes. Candidates are
 	#    tested AFTER the safe-band / screen clamp, so a clamp can never squeeze two into one spot.
 	var anchor: Vector2 = screen_pos + Vector2(_rng.randf_range(-6.0, 6.0), 0.0 if head_anchored else -18.0)
 	if k in BIG_KINDS:
@@ -311,7 +352,7 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 	for off: Vector2 in _lanes:
 		if (tall or head_anchored) and off.y > 0.0:
 			continue # never drop back onto the struck target's face / torso
-		var cand: Vector2 = _hero_clear(_clamp_spawn(anchor + off, i, tall, side), i, anchor)
+		var cand: Vector2 = _hero_clear(_clamp_spawn(anchor + off, i, tall, side), i, _hero_hint(i, anchor))
 		var hits: int = _lane_conflicts(cand, i)
 		if hits == 0:
 			placed = cand
@@ -320,7 +361,7 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 		if hits < best_hits:
 			best_hits = hits
 			placed = cand
-	_base[i] = _hero_clear(placed, i, anchor)
+	_base[i] = _hero_clear(placed, i, _hero_hint(i, anchor))
 	_age[i] = 0.0
 	_queue()
 
@@ -338,47 +379,152 @@ func _find_fold_target(p: Vector2) -> int:
 	return best
 
 
-func _hero_push(c: Vector2, away_hint: Vector2) -> Vector2:
-	## Displacement that moves glyph-centre `c` out of Kaelen's head/torso keep-out (ZERO if clear).
-	if not _hero_screen.is_finite():
-		return Vector2.ZERO
-	var a: Vector2 = _hero_screen + HERO_HEAD
-	var b: Vector2 = _hero_screen + HERO_TORSO
-	var t: float = clampf((c - a).dot(b - a) / maxf((b - a).length_squared(), 0.001), 0.0, 1.0)
-	var nearest: Vector2 = a.lerp(b, t)
-	var d: Vector2 = c - nearest
-	var dist: float = d.length()
-	if dist >= HERO_CLEAR:
-		return Vector2.ZERO
-	# Away from the hero, biased upward and toward the struck enemy's far side.
-	var dir: Vector2 = d / dist if dist > 0.5 else Vector2.ZERO
-	var hint: Vector2 = away_hint - _hero_screen
-	if absf(hint.x) > 4.0:
-		dir.x += signf(hint.x) * 0.6
-	dir.y -= 0.8
-	dir = dir.normalized() if dir.length_squared() > 0.0001 else Vector2.UP
-	# Step along dir until the centre clears the keep-out (analytic enough for a capsule).
-	var step: float = HERO_CLEAR - dist
-	for _n: int in range(6):
-		var probe: Vector2 = c + dir * step
-		var tp: float = clampf((probe - a).dot(b - a) / maxf((b - a).length_squared(), 0.001), 0.0, 1.0)
-		if probe.distance_to(a.lerp(b, tp)) >= HERO_CLEAR:
+func _find_nearest_live(p: Vector2, radius: float, kinds: Array[String]) -> int:
+	## Nearest live popup of `kinds` (by raw anchor or current position) within `radius` px.
+	var best: int = -1
+	var best_d: float = radius * radius if radius < INF else INF
+	for j: int in range(POOL_SIZE):
+		if _age[j] > LIFETIME * 0.85 or not (_kind[j] in kinds):
+			continue
+		var d: float = minf(_anchor[j].distance_squared_to(p), _pos(j).distance_squared_to(p))
+		if d <= best_d:
+			best_d = d
+			best = j
+	return best
+
+
+func _max_live_amount() -> int:
+	var best: int = 0
+	for j: int in range(POOL_SIZE):
+		if _age[j] <= LIFETIME and _kind[j] in DAMAGE_KINDS:
+			best = maxi(best, _amount[j])
+	return best
+
+
+func _live_count() -> int:
+	var n: int = 0
+	for j: int in range(POOL_SIZE):
+		if _age[j] <= LIFETIME:
+			n += 1
+	return n
+
+
+func _family(k: String) -> Array[String]:
+	if k in DAMAGE_KINDS:
+		return DAMAGE_KINDS
+	var out: Array[String] = [k]
+	return out
+
+
+func _fast_fade_all() -> void:
+	for j: int in range(POOL_SIZE):
+		if _age[j] <= LIFETIME:
+			_speed[j] = FAST_FADE
+
+
+func _retire_oldest() -> void:
+	## Frees a visible slot for a hit with no same-family popup to merge into: the oldest live
+	## popup jumps to its final fade frames.
+	var oldest: int = -1
+	for j: int in range(POOL_SIZE):
+		if _age[j] <= LIFETIME and (oldest < 0 or _age[j] > _age[oldest]):
+			oldest = j
+	if oldest >= 0:
+		_age[oldest] = maxf(_age[oldest], LIFETIME - 0.06)
+
+
+func _merge_into(j: int, amount: int, k: String) -> void:
+	## Folds a hit into live popup `j` as one running total; a big hit (CRIT!/BACKSTAB!/...) landing
+	## on a plain popup upgrades it so the tag still reads.
+	if k in BIG_KINDS and not (_kind[j] in BIG_KINDS):
+		var style: Dictionary = KIND_STYLE[k] as Dictionary
+		_kind[j] = k
+		_tag[j] = String(style["tag"])
+		_color[j] = style["color"] as Color
+		_size[j] = maxi(_size[j], int(style["size"]))
+	_amount[j] += maxi(amount, 0)
+	if _amount[j] > 0:
+		_text[j] = ("+%d" if _kind[j] == "heal" else "%d") % _amount[j]
+	_bump[j] = maxf(_bump[j], 0.8)
+	_speed[j] = 1.0
+	_measure(j)
+	_queue()
+
+
+func _hero_hint(i: int, anchor: Vector2) -> Vector2:
+	## Point the keep-out pushes toward: the struck target, or INF (= up-right) for Kaelen's own
+	## hit / heal numbers.
+	return Vector2.INF if _kind[i] in HERO_KINDS else anchor
+
+
+func _hero_dist(c: Vector2, sweep: float) -> float:
+	## Distance from Kaelen's head to glyph-centre `c` over its remaining rise (c -> c - sweep).
+	var h: Vector2 = _hero_screen + HERO_HEAD
+	var ny: float = clampf(h.y, c.y - maxf(sweep, 0.0), c.y)
+	return Vector2(c.x, ny).distance_to(h)
+
+
+func _hero_dir(c: Vector2, away_hint: Vector2) -> Vector2:
+	## Outward push direction: hero -> target, or up-right (mirrored to the popup's side) when the
+	## target sits on top of Kaelen / the popup belongs to Kaelen himself.
+	var h: Vector2 = _hero_screen + HERO_HEAD
+	if away_hint.is_finite():
+		var hint: Vector2 = away_hint - h
+		if hint.length() >= HERO_HINT_MIN:
+			return hint.normalized()
+	var off: Vector2 = c - h
+	var sx: float = signf(off.x) if absf(off.x) > 4.0 else 1.0
+	return Vector2(HERO_UP_RIGHT.x * sx, HERO_UP_RIGHT.y)
+
+
+func _clear_step(c: Vector2, dir: Vector2, sweep: float) -> float:
+	## Shortest step along `dir` that moves the popup's rise path >= HERO_PUSH_TO from the head.
+	var hi: float = 0.0
+	while hi < 720.0:
+		hi += 32.0
+		if _hero_dist(c + dir * hi, sweep) >= HERO_PUSH_TO:
 			break
-		step += 18.0
-	return dir * step
+	var lo: float = maxf(hi - 32.0, 0.0)
+	for _n: int in range(5):
+		var mid: float = (lo + hi) * 0.5
+		if _hero_dist(c + dir * mid, sweep) >= HERO_PUSH_TO:
+			hi = mid
+		else:
+			lo = mid
+	return hi
 
 
 func _glyph_centre(i: int, base: Vector2) -> Vector2:
 	return base - Vector2(0.0, _up[i] * 0.5)
 
 
-func _hero_clear(base: Vector2, i: int, away_hint: Vector2) -> Vector2:
-	## `base` moved so popup `i` (at its spawn pose, and while it rises) clears the hero keep-out.
-	var out: Vector2 = base + _hero_push(_glyph_centre(i, base), away_hint)
+func _clamp_base(out: Vector2, i: int) -> Vector2:
 	var min_y: float = _min_base_y(i)
-	out.x = clampf(out.x, _half_w[i] + 8.0, maxf(_half_w[i] + 8.0, size.x - _half_w[i] - 8.0))
-	out.y = clampf(out.y, min_y, maxf(min_y, size.y - 12.0))
-	return out
+	var r: Vector2 = out
+	r.x = clampf(r.x, _half_w[i] + 8.0, maxf(_half_w[i] + 8.0, size.x - _half_w[i] - 8.0))
+	r.y = clampf(r.y, min_y, maxf(min_y, size.y - 12.0))
+	return r
+
+
+func _hero_clear(base: Vector2, i: int, away_hint: Vector2) -> Vector2:
+	## `base` moved so popup `i` clears the hero keep-out at spawn AND along its whole rise. If the
+	## screen / safe-band clamp drags the preferred push back inside, fallback directions are tried.
+	var clamped: Vector2 = _clamp_base(base, i)
+	if not _hero_screen.is_finite() or _hero_dist(_glyph_centre(i, clamped), RISE_PX) >= HERO_CLEAR:
+		return clamped
+	var c: Vector2 = _glyph_centre(i, base)
+	var h: Vector2 = _hero_screen + HERO_HEAD
+	var radial: Vector2 = (c - h).normalized() if c.distance_squared_to(h) > 16.0 else HERO_UP_RIGHT
+	var dirs: Array[Vector2] = [_hero_dir(c, away_hint), radial, HERO_UP_RIGHT, Vector2(-HERO_UP_RIGHT.x, HERO_UP_RIGHT.y), Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN]
+	var first: Vector2 = Vector2.INF
+	for d: Vector2 in dirs:
+		var dn: Vector2 = d.normalized()
+		var out: Vector2 = _clamp_base(base + dn * _clear_step(c, dn, RISE_PX), i)
+		if not first.is_finite():
+			first = out
+		if _hero_dist(_glyph_centre(i, out), RISE_PX) >= HERO_CLEAR:
+			return out
+	return first
 
 
 func _min_base_y(i: int) -> float:
@@ -469,7 +615,7 @@ func _process(delta: float) -> void:
 	var any: int = 0
 	for i: int in range(POOL_SIZE):
 		if _age[i] <= LIFETIME:
-			_age[i] += delta
+			_age[i] += delta * _speed[i]
 			_bump[i] = move_toward(_bump[i], 0.0, delta * 9.0)
 			any += 1
 	_alive = any
@@ -484,13 +630,18 @@ func _keep_off_hero(delta: float) -> void:
 	_update_hero_screen()
 	if not _hero_screen.is_finite():
 		return
-	var max_step: float = REPEL_SPEED * delta
+	var max_step: float = HERO_PUSH_SPEED * delta
+	var h: Vector2 = _hero_screen + HERO_HEAD
 	for i: int in range(POOL_SIZE):
 		if _age[i] > LIFETIME:
 			continue
-		var mv: Vector2 = _hero_push(_glyph_centre(i, _pos(i)), _anchor[i])
-		if mv == Vector2.ZERO:
+		var c: Vector2 = _glyph_centre(i, _pos(i))
+		var sweep: float = RISE_PX - _rise(_age[i])
+		if _hero_dist(c, sweep) >= HERO_CLEAR:
 			continue
+		# Live popups slide radially outward (Kaelen walked into them): never across his body.
+		var dir: Vector2 = (c - h).normalized() if c.distance_squared_to(h) > 16.0 else _hero_dir(c, _hero_hint(i, _anchor[i]))
+		var mv: Vector2 = dir * _clear_step(c, dir, sweep)
 		_push[i] += mv.limit_length(max_step)
 		var by: float = _base[i].y + _push[i].y
 		var min_y: float = _min_base_y(i)
