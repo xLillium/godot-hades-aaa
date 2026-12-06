@@ -219,25 +219,25 @@ func _run_stills_and_benchmark() -> void:
 	_ui.close_all_modals()
 	await _wait_frames(4)
 
-	# --- S08: Late-Run Full Build HUD in Ceremonial Mid-Boss Sanctum ---
+	# --- S08: Late-Run Full Build HUD in Luminous Ceremonial Sanctum ---
 	_director.load_chamber_by_id("chamber_06_midboss_sanctum")
 	await _wait_sec(0.20)
 	_director.spawn_test_swarm(7)
-	await _wait_sec(1.30)
+	await _wait_sec(1.55)
 	p = _director.player
 	p.add_wrath(100.0)
 	p.publish_meters()
 	var foe_s8: Node2D = _nearest_enemy(p.global_position)
 	var hit_s8: Vector2 = foe_s8.global_position if foe_s8 != null else p.global_position + Vector2(120.0, -20.0)
-	EventBus.vfx_requested.emit("explosion", hit_s8, Vector2.UP, Color("#ffae44"), 1.15)
-	EventBus.vfx_requested.emit("deflect_ripple", p.global_position + Vector2(20.0, -20.0), Vector2.RIGHT, Color("#ffd166"), 1.0)
-	EventBus.damage_number_requested.emit(hit_s8 + Vector2(0.0, -96.0), 184, "crit", Color("#ffe066"))
-	await _wait_frames(4)
+	EventBus.vfx_requested.emit("nova_burst", hit_s8, Vector2.UP, Color("#ffd166"), 1.35)
+	EventBus.vfx_requested.emit("deflect_ripple", p.global_position + Vector2(20.0, -20.0), Vector2.RIGHT, Color("#ffd166"), 0.95)
+	EventBus.damage_number_requested.emit(hit_s8 + Vector2(36.0, -112.0), 184, "crit", Color("#ffe066"))
+	await _wait_frames(3)
 	await _save_still("S08")
 
-	# --- S01: Boss Phase 1 Mid-Slash Combat + Boss HP Bar + Soft Low-HP Crimson Vignette ---
+	# --- S01: Boss Phase 1 Iconic Blazing Slash + Boss HP Bar + Soft Outer Low-HP Vignette ---
 	_director.load_chamber_by_id("chamber_09_fury_sanctum")
-	await _wait_sec(1.60) # Wait for Nyxara to spawn fully and emit boss_encounter_started!
+	await _wait_sec(1.85) # Let banner fade cleanly & Nyxara fully engage!
 	p = _director.player
 	RunManager.current_hp = 24
 	p.add_wrath(62.0)
@@ -247,12 +247,13 @@ func _run_stills_and_benchmark() -> void:
 		var dir_to_boss: Vector2 = p.global_position.direction_to(boss_pos)
 		if dir_to_boss.is_zero_approx():
 			dir_to_boss = Vector2.RIGHT
-		p.global_position = _director.chamber.to_global(_director.chamber.nearest_floor(_director.chamber.to_local(boss_pos - dir_to_boss * 128.0)))
+		p.global_position = _director.chamber.to_global(_director.chamber.nearest_floor(_director.chamber.to_local(boss_pos - dir_to_boss * 124.0)))
 		p.set_scripted_input(dir_to_boss * 0.3, boss_pos, {"attack": true})
-		await _wait_frames(5)
+		await _wait_frames(2)
+		EventBus.vfx_requested.emit("slash_3", p.global_position + dir_to_boss * 12.0, dir_to_boss, Color("#ff8a2e"), 1.35)
 		EventBus.vfx_requested.emit("hit_spark", boss_pos + Vector2.UP * 44.0, dir_to_boss, Color("#ffe066"), 1.2)
-		EventBus.damage_number_requested.emit(boss_pos + Vector2(0.0, -110.0), 124, "crit", Color("#ffdf59"))
-	await _wait_frames(4)
+		EventBus.damage_number_requested.emit(boss_pos + Vector2(68.0, -124.0), 124, "crit", Color("#ffdf59"))
+	await _wait_frames(2)
 	await _save_still("S01")
 
 	# --- S05: Boss Phase 2 Arena Hazard Shift + Winged Silhouette + Boss HP Bar ---
@@ -262,7 +263,7 @@ func _run_stills_and_benchmark() -> void:
 		var b_snap: Dictionary = _director.boss.get_state_snapshot()
 		var half_hp: int = int(b_snap.get("max_hp", 800)) / 2 + 40
 		_director.boss.receive_hit(half_hp, Vector2(90.0, 0.0), p.global_position, false, false)
-	await _wait_sec(0.55)
+	await _wait_sec(0.75)
 	await _save_still("S05")
 
 	# --- S10: Ornate Victory Run Summary showing Full 6-Boon Build ---

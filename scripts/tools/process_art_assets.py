@@ -247,6 +247,35 @@ def process_all() -> None:
             fitted.save(ASSETS / "sprites" / name)
             print(f"OK pose: {name}")
 
+    for tile_name in ["tile_asphodel_lava.png", "tile_styx_abyss.png", "tile_sanctum_marble.png"]:
+        tsrc = RAW / tile_name
+        if tsrc.exists():
+            img = Image.open(tsrc).convert("RGB").resize((512, 512), Image.Resampling.LANCZOS)
+            img.save(ASSETS / "tiles" / tile_name)
+            print(f"OK biome tile: {tile_name}")
+
+    shades_sheet = RAW / "sheet_shades_and_basalt.png"
+    if shades_sheet.exists():
+        cells = slice_grid(Image.open(shades_sheet), 2, 2)
+        names = [
+            ("enemy_wraith_weaver.png", (256, 256), True),
+            ("enemy_shade_stalker.png", (256, 256), True),
+            ("prop_cliff_basalt.png", (288, 224), True),
+            ("vfx_radiance_burst.png", (512, 512), False),
+        ]
+        for cell, (name, sz, anchor_b) in zip(cells, names):
+            keyed = chroma_key_rgba(cell, key_mode="green")
+            fitted = trim_and_fit(keyed, sz, margin=8, anchor_bottom=anchor_b)
+            fitted.save(ASSETS / "sprites" / name)
+            print(f"OK r4 sprite: {name}")
+
+    slash_src = RAW / "vfx_slash_painterly.png"
+    if slash_src.exists():
+        keyed = chroma_key_rgba(Image.open(slash_src), key_mode="green")
+        fitted = trim_and_fit(keyed, (512, 512), margin=8, anchor_bottom=False)
+        fitted.save(ASSETS / "sprites" / "vfx_slash_painterly.png")
+        print("OK vfx: vfx_slash_painterly.png")
+
 
 if __name__ == "__main__":
     process_all()
