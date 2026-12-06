@@ -1,7 +1,8 @@
 extends Control
 
-## Monumental obsidian & gold title: painted Tartarus gate key art (full-bleed, aspect-covered)
-## under a dark radial scrim, rising embers, shimmering STYXBORN wordmark, pad/keyboard/mouse menu.
+## Monumental obsidian & gold title: painted Tartarus gate key art shown full-bleed at vivid
+## exposure (only a soft outer-edge vignette + a feathered obsidian cartouche behind the menu),
+## rising embers, sculpted gilded STYXBORN wordmark with warm aura, snappy (<0.35s) entrance.
 ## Falls back to the inked procedural gate if the key art is missing.
 
 signal play_requested()
@@ -10,6 +11,10 @@ signal quit_requested()
 
 const STAGE: Vector2 = Vector2(1920.0, 1080.0)
 const BACKDROP_PATH: String = "tiles/title_backdrop_tartarus.png"
+## Key art is shown slightly over-exposed so the Cerberus braziers, Styx bridge and gate glow.
+const KEY_ART_MODULATE: Color = Color(1.08, 1.05, 1.02, 1.0)
+## Entrance: whole intro (wordmark settle + menu fade) completes in INTRO_SEC.
+const INTRO_SEC: float = 0.32
 
 var _t: float = 0.0
 var _intro: float = 0.0
@@ -40,6 +45,7 @@ func _ready() -> void:
 		_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_backdrop.modulate = KEY_ART_MODULATE
 		# Drawn behind this Control's own _draw() so scrims + wordmark layer on top of it.
 		_backdrop.show_behind_parent = true
 		add_child(_backdrop)
@@ -124,8 +130,9 @@ func _process(delta: float) -> void:
 	if not visible:
 		return
 	_t += delta
-	_intro = minf(1.0, _intro + delta * 0.8)
-	_menu.modulate.a = clampf((_intro - 0.35) / 0.4, 0.0, 1.0)
+	_intro = minf(1.0, _intro + delta / INTRO_SEC)
+	# Buttons are visible (and focusable) from frame one; they just finish fading by INTRO_SEC.
+	_menu.modulate.a = clampf(0.35 + _intro * 0.65, 0.0, 1.0)
 	queue_redraw()
 
 
@@ -141,39 +148,39 @@ func _draw() -> void:
 	_draw_wordmark(off)
 	# Footer.
 	var foot: String = "An original underworld action roguelike  ·  v0.1"
-	draw_string(_bfont, Vector2(w - 40.0 - _bfont.get_string_size(foot, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20).x, h - 32.0), foot, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.with_alpha(UnderworldTheme.BONE, 0.72))
+	draw_string(_bfont, Vector2(w - 40.0 - _bfont.get_string_size(foot, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20).x, h - 32.0), foot, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.with_alpha(UnderworldTheme.BONE, 0.85))
 	var hint: String = "Mouse  ·  Keyboard  ·  Gamepad"
-	draw_string(_bfont, Vector2(40.0, h - 32.0), hint, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.with_alpha(UnderworldTheme.BONE, 0.72))
-	# Menu backing: feathered obsidian cartouche with gold trim (no flat box).
-	var plinth: Rect2 = Rect2(off + Vector2(STAGE.x * 0.5 - 320.0, 612.0), Vector2(640.0, 316.0))
+	draw_string(_bfont, Vector2(40.0, h - 32.0), hint, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.with_alpha(UnderworldTheme.BONE, 0.85))
+	# Menu backing: tight, feathered obsidian cartouche hugging only the 3 buttons.
+	var plinth: Rect2 = Rect2(off + Vector2(STAGE.x * 0.5 - 300.0, 618.0), Vector2(600.0, 300.0))
 	var ma: float = _menu.modulate.a
 	if ma > 0.01:
-		UnderworldTheme.draw_radial_glow(self, plinth.get_center(), 520.0, UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.9 * ma), 12)
-		UnderworldTheme.draw_ornate_frame(self, plinth, UnderworldTheme.with_alpha(Color(0.035, 0.028, 0.036, 1.0), 0.74 * ma), UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.9 * ma), 22.0, 2.0, true)
+		var feather: Rect2 = plinth.grow(70.0)
+		var ink: Color = Color(0.02, 0.016, 0.024, 1.0)
+		var core_a: float = 0.62 * ma
+		UnderworldTheme.draw_quad_hgradient(self, Rect2(feather.position.x, plinth.position.y, plinth.position.x - feather.position.x, plinth.size.y), UnderworldTheme.with_alpha(ink, 0.0), UnderworldTheme.with_alpha(ink, core_a))
+		UnderworldTheme.draw_quad_hgradient(self, Rect2(plinth.end.x, plinth.position.y, feather.end.x - plinth.end.x, plinth.size.y), UnderworldTheme.with_alpha(ink, core_a), UnderworldTheme.with_alpha(ink, 0.0))
+		UnderworldTheme.draw_quad_gradient(self, Rect2(plinth.position.x, feather.position.y, plinth.size.x, plinth.position.y - feather.position.y), UnderworldTheme.with_alpha(ink, 0.0), UnderworldTheme.with_alpha(ink, core_a))
+		UnderworldTheme.draw_quad_gradient(self, Rect2(plinth.position.x, plinth.end.y, plinth.size.x, feather.end.y - plinth.end.y), UnderworldTheme.with_alpha(ink, core_a), UnderworldTheme.with_alpha(ink, 0.0))
+		UnderworldTheme.draw_ornate_frame(self, plinth, UnderworldTheme.with_alpha(Color(0.035, 0.028, 0.036, 1.0), 0.8 * ma), UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.9 * ma), 22.0, 2.0, false)
 		UnderworldTheme.draw_corner_filigree(self, plinth.grow(-14.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.85 * ma), 34.0)
 		UnderworldTheme.draw_greek_key(self, Rect2(plinth.position + Vector2(40.0, plinth.size.y - 26.0), Vector2(plinth.size.x - 80.0, 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.7 * ma), 1.4)
 
 
 func _draw_key_art_scrim(w: float, h: float) -> void:
-	## Darken the painted gate just enough that gold typography + menu read cleanly, while the
-	## Cerberus statues, braziers and Styx bridge stay vivid at the edges.
-	var cx: float = w * 0.5
-	var intro_a: float = 1.0 - pow(1.0 - minf(1.0, _intro * 1.6), 2.0)
-	# Fade-in from black.
+	## No centre/top scrim: the painted gate, twin flaming Cerberus statues and emerald/crimson
+	## Styx bridge stay at full exposure. Only a gentle outer-edge vignette (alpha <= 0.35) and a
+	## very short fade-in from black remain.
+	var intro_a: float = 1.0 - pow(1.0 - minf(1.0, _intro * 2.0), 2.0)
 	if intro_a < 1.0:
 		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.0, 0.0, 0.0, 1.0 - intro_a))
-	# Top band (behind the wordmark) and bottom foot band.
-	UnderworldTheme.draw_quad_gradient(self, Rect2(0.0, 0.0, w, h * 0.5), Color(0.01, 0.008, 0.014, 0.78), Color(0.01, 0.008, 0.014, 0.0))
-	UnderworldTheme.draw_quad_gradient(self, Rect2(0.0, h * 0.72, w, h * 0.28), Color(0.01, 0.008, 0.014, 0.0), Color(0.01, 0.008, 0.014, 0.7))
-	# Central radial scrim under the title & menu column.
-	UnderworldTheme.draw_radial_glow(self, Vector2(cx, h * 0.38), w * 0.42, Color(0.008, 0.006, 0.012, 0.95), 14)
-	UnderworldTheme.draw_radial_glow(self, Vector2(cx, h * 0.72), w * 0.30, Color(0.008, 0.006, 0.012, 0.85), 12)
-	# Warm crimson Styx breath along the floor, breathing slowly.
-	var pulse: float = 0.85 + 0.15 * sin(_t * 1.3)
-	UnderworldTheme.draw_radial_glow(self, Vector2(cx, h + 80.0), 700.0 * pulse, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, 0.32), 12)
-	# Edge vignette.
-	UnderworldTheme.draw_quad_hgradient(self, Rect2(0.0, 0.0, w * 0.12, h), Color(0.0, 0.0, 0.0, 0.55), Color(0.0, 0.0, 0.0, 0.0))
-	UnderworldTheme.draw_quad_hgradient(self, Rect2(w * 0.88, 0.0, w * 0.12, h), Color(0.0, 0.0, 0.0, 0.0), Color(0.0, 0.0, 0.0, 0.55))
+	var edge: Color = Color(0.0, 0.0, 0.0, 0.35)
+	var clear: Color = Color(0.0, 0.0, 0.0, 0.0)
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(0.0, 0.0, w * 0.07, h), edge, clear)
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(w * 0.93, 0.0, w * 0.07, h), clear, edge)
+	UnderworldTheme.draw_quad_gradient(self, Rect2(0.0, 0.0, w, h * 0.06), Color(0.0, 0.0, 0.0, 0.28), clear)
+	# Footer strip only as tall as the hint text so it stays legible.
+	UnderworldTheme.draw_quad_gradient(self, Rect2(0.0, h - 74.0, w, 74.0), clear, edge)
 
 
 func _draw_procedural_backdrop(w: float, h: float, off: Vector2) -> void:
@@ -240,26 +247,35 @@ func _draw_gate(off: Vector2) -> void:
 func _draw_wordmark(off: Vector2) -> void:
 	var cx: float = off.x + STAGE.x * 0.5
 	var e: float = 1.0 - pow(1.0 - _intro, 3.0)
-	var y: float = off.y + 380.0 + (1.0 - e) * 30.0
+	var y: float = off.y + 380.0 + (1.0 - e) * 18.0
 	var a: float = e
 	var title: String = "STYXBORN"
 	var fs: int = 168
 	var tw: float = _title_font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
 	var pos: Vector2 = Vector2(cx - tw * 0.5, y)
-	# Crimson bloom, ink outline, bevelled gold fill.
-	draw_string_outline(_title_font, pos + Vector2(0.0, 8.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 34, UnderworldTheme.with_alpha(UnderworldTheme.BLOOD, 0.55 * a))
-	draw_string_outline(_title_font, pos, title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 18, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
-	draw_string(_title_font, pos + Vector2(0.0, 4.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, a))
-	draw_string(_title_font, pos, title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(UnderworldTheme.GOLD, a))
-	draw_string(_title_font, pos + Vector2(0.0, -2.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, 0.35 * a))
+	# Warm golden aura (soft, feathered), crisp dark-ink drop shadow, ink outline, then a gilded
+	# bevel: deep-gold base, gold face and a bright highlight lip on the upper edge.
+	var mid: Vector2 = Vector2(cx, y - float(fs) * 0.34)
+	UnderworldTheme.draw_radial_glow(self, mid + Vector2(-tw * 0.22, 0.0), tw * 0.34, UnderworldTheme.with_alpha(Color(1.0, 0.72, 0.28, 1.0), 0.30 * a), 8)
+	UnderworldTheme.draw_radial_glow(self, mid + Vector2(tw * 0.22, 0.0), tw * 0.34, UnderworldTheme.with_alpha(Color(1.0, 0.72, 0.28, 1.0), 0.30 * a), 8)
+	draw_string_outline(_title_font, pos, title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 40, UnderworldTheme.with_alpha(Color(1.0, 0.68, 0.22, 1.0), 0.16 * a))
+	draw_string_outline(_title_font, pos, title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 26, UnderworldTheme.with_alpha(Color(1.0, 0.76, 0.32, 1.0), 0.22 * a))
+	draw_string_outline(_title_font, pos + Vector2(6.0, 10.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 16, UnderworldTheme.with_alpha(Color(0.0, 0.0, 0.0, 1.0), 0.78 * a))
+	draw_string(_title_font, pos + Vector2(6.0, 10.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(Color(0.0, 0.0, 0.0, 1.0), 0.78 * a))
+	draw_string_outline(_title_font, pos, title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 12, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
+	draw_string(_title_font, pos + Vector2(0.0, 5.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(Color(0.52, 0.32, 0.08, 1.0), a))
+	draw_string(_title_font, pos + Vector2(0.0, 2.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(Color(0.93, 0.70, 0.27, 1.0), a))
+	draw_string(_title_font, pos, title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(Color(1.0, 0.84, 0.42, 1.0), a))
+	draw_string(_title_font, pos + Vector2(0.0, -2.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(Color(1.0, 0.97, 0.80, 1.0), 0.42 * a))
 	var glint_rect: Rect2 = Rect2(Vector2(pos.x, y - float(fs) * 0.72), Vector2(tw, float(fs) * 0.8))
-	UnderworldTheme.draw_shimmer(self, glint_rect, fposmod(_t * 0.22, 1.0) * 1.6 - 0.3, UnderworldTheme.with_alpha(Color(1.0, 0.95, 0.75, 1.0), 0.16 * a), 120.0)
+	UnderworldTheme.draw_shimmer(self, glint_rect, fposmod(_t * 0.22, 1.0) * 1.6 - 0.3, UnderworldTheme.with_alpha(Color(1.0, 0.95, 0.75, 1.0), 0.22 * a), 120.0)
 	# Subtitle with crimson laurels.
 	var sub: String = "DESCENT OF TARTARUS"
 	var sfs: int = 40
 	var sw: float = _dfont.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1.0, sfs).x
 	var sy: float = y + 78.0
-	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, sy), sub, sfs, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT.lightened(0.1), a), 7, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
+	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx + 3.0, sy + 5.0), sub, sfs, UnderworldTheme.with_alpha(Color(0.0, 0.0, 0.0, 1.0), 0.7 * a), 7, UnderworldTheme.with_alpha(Color(0.0, 0.0, 0.0, 1.0), 0.7 * a))
+	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, sy), sub, sfs, UnderworldTheme.with_alpha(Color(1.0, 0.42, 0.34, 1.0), a), 8, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
 	UnderworldTheme.draw_laurel(self, Vector2(cx - sw * 0.5 - 30.0, sy + 14.0), 120.0 * e, PI + 0.25, 6, UnderworldTheme.BLOOD.lightened(0.2), UnderworldTheme.EMBER, true)
 	UnderworldTheme.draw_laurel(self, Vector2(cx + sw * 0.5 + 30.0, sy + 14.0), 120.0 * e, -0.25, 6, UnderworldTheme.BLOOD.lightened(0.2), UnderworldTheme.EMBER, false)
 	UnderworldTheme.draw_filigree_rule(self, Vector2(cx, sy + 52.0), 360.0 * e, UnderworldTheme.with_alpha(UnderworldTheme.GOLD, a))

@@ -135,6 +135,12 @@ func _run() -> void:
 	_ui.boon_chosen.connect(func(b: Resource, _r: String) -> void: picked.append(String(b.get("boon_id"))))
 	_ui.show_boon_modal("ares", [boons[2], boons[3], boons[6]])
 	await _wait(0.6)
+	# The modal's input lock is wall-clock based while _wait() is game-time based; on fast GPU
+	# runs game time can outpace the wall clock, so also wait (bounded) for real readiness.
+	var guard: int = 0
+	while not _ui.boon_modal.accepts_input() and guard < 240:
+		await _frames(1)
+		guard += 1
 	var ev: InputEventKey = InputEventKey.new()
 	ev.keycode = KEY_2
 	ev.physical_keycode = KEY_2

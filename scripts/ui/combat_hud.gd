@@ -5,11 +5,33 @@ extends Control
 ## Bloodstone counter, segmented fiery Call meter; left-edge staggered diamond Boon stack;
 ## top-centre Boss bar with Phase II notch; chamber banner toasts; bottom-right Obols/Darkness;
 ## low-HP crimson ink vignette and a world-projected interact prompt.
+##
+## Perf (UI draw-call budget): the Boon stack is painted into a cached SubViewport that only
+## re-renders when the build changes (1 textured quad per frame), the HUD itself only calls
+## queue_redraw() when a value or animation actually changes, and repeated micro-shapes (Call
+## meter flame crests) are emitted as a single triangle array.
 
 const VIGNETTE_SCRIPT: Script = preload("res://scripts/ui/hud/low_hp_vignette.gd")
 const CORE_SLOTS: Array[String] = ["attack", "special", "cast", "dash", "call"]
 const HP_BAR: Rect2 = Rect2(46.0, 0.0, 330.0, 32.0) # y resolved from bottom
-const MAX_PASSIVES_SHOWN: int = 5
+const MAX_PASSIVES_SHOWN: int = 4
+## Left-edge Boon stack geometry (+18% vs Round 2: 76 -> 90px diamonds).
+const STACK_W: float = 232.0
+const STACK_STEP: float = 108.0
+const STACK_HALF: float = 45.0
+const STACK_COL_A: float = 64.0
+const STACK_COL_B: float = 148.0
+const CREST_MODULATE: Color = Color(1.12, 1.12, 1.12, 1.0)
+
+
+## Plain Control whose _draw() is delegated to a painter Callable (lets the HUD paint the Boon
+## stack into a cached SubViewport without a separate script file).
+class StackCanvas extends Control:
+	var painter: Callable = Callable()
+
+	func _draw() -> void:
+		if painter.is_valid():
+			painter.call(self)
 
 # Player state
 var hp: int = 100
@@ -65,6 +87,13 @@ var _prompt_world: Vector2 = Vector2.ZERO
 var _prompt_alpha: float = 0.0
 
 var _t: float = 0.0
+var _dirty: bool = true
+var _banner_suppressed: bool = false
+var _pending_banner: Dictionary = {}
+var _stack_canvas: StackCanvas = null
+var _stack_vp: SubViewport = null
+var _stack_view: TextureRect = null
+var _stack_dirty: bool = true
 var _vignette: Control = null
 var _dfont: Font = null
 var _bfont: Font = null
@@ -80,6 +109,9 @@ func _ready() -> void:
 	_vignette.set_script(VIGNETTE_SCRIPT)
 	add_child(_vignette)
 	_vignette.show_behind_parent = true
+	_build_stack_layer()
+	resized.connect(_on_resized)
+	visibility_changed.connect(_on_visibility_changed)
 	EventBus.player_health_changed.connect(_on_health)
 	EventBus.player_dash_changed.connect(_on_dash)
 	EventBus.player_bloodstones_changed.connect(_on_stones)
@@ -96,6 +128,68 @@ func _ready() -> void:
 	EventBus.chamber_cleared.connect(_on_chamber_cleared)
 	EventBus.wave_started.connect(_on_wave_started)
 	EventBus.interact_prompt_changed.connect(_on_prompt)
+
+
+func _build_stack_layer() -> void:
+	_stack_canvas = StackCanvas.new()
+	_stack_canvas.name = "BoonStackCanvas"
+	_stack_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stack_canvas.painter = _paint_boon_stack
+	if DisplayServer.get_name() == "headless":
+		# No GPU: draw the stack directly (still only repainted when the build changes).
+		add_child(_stack_canvas)
+		_layout_stack()
+		return
+	_stack_vp = SubViewport.new()
+	_stack_vp.name = "BoonStackBake"
+	_stack_vp.world_2d = World2D.new()
+	_stack_vp.disable_3d = true
+	_stack_vp.transparent_bg = true
+	_stack_vp.msaa_2d = Viewport.MSAA_DISABLED
+	_stack_vp.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR
+	_stack_vp.size_2d_override_stretch = true
+	_stack_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(_stack_vp)
+	_stack_vp.add_child(_stack_canvas)
+	_stack_view = TextureRect.new()
+	_stack_view.name = "BoonStack"
+	_stack_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stack_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_stack_view.stretch_mode = TextureRect.STRETCH_SCALE
+	_stack_view.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_stack_view.texture = _stack_vp.get_texture()
+	# The bake is rendered over transparent black, i.e. premultiplied: composite it as such so
+	# antialiased edges and soft glows keep their exact colour.
+	var mat: CanvasItemMaterial = CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	_stack_view.material = mat
+	add_child(_stack_view)
+	get_viewport().size_changed.connect(_on_resized)
+	_layout_stack()
+
+
+func _layout_stack() -> void:
+	var base: Vector2 = Vector2(STACK_W, maxf(size.y, 64.0))
+	_stack_canvas.position = Vector2.ZERO
+	_stack_canvas.size = base
+	if _stack_vp != null:
+		var sc: float = clampf(get_viewport().get_final_transform().get_scale().y, 0.5, 4.0)
+		_stack_vp.size_2d_override = Vector2i(base.ceil())
+		_stack_vp.size = Vector2i((base * sc).ceil())
+		_stack_view.position = Vector2.ZERO
+		_stack_view.size = base
+	_stack_dirty = true
+
+
+func _on_visibility_changed() -> void:
+	_dirty = true
+	_stack_dirty = true
+
+
+func _on_resized() -> void:
+	if _stack_canvas != null:
+		_layout_stack()
+	_dirty = true
 
 
 ## Pull a full snapshot from the autoloads (used when entering gameplay).
@@ -118,6 +212,7 @@ func sync_from_run() -> void:
 	_boss_alpha = 0.0
 	_prompt_visible = false
 	_update_vignette()
+	_dirty = true
 
 
 ## Fades the whole HUD (used while full-screen modals / dialogue are up).
@@ -126,6 +221,11 @@ func set_dimmed(dimmed: bool) -> void:
 
 
 func show_banner(title: String, subtitle: String, color: Color = UnderworldTheme.GOLD, duration: float = 2.6) -> void:
+	if _banner_suppressed:
+		# Never float a chamber banner behind dialogue: replay it once the conversation ends.
+		_pending_banner = {"title": title, "sub": subtitle, "color": color, "dur": duration}
+		return
+	_dirty = true
 	_banner_title = title
 	_banner_sub = subtitle
 	_banner_color = color
@@ -133,8 +233,25 @@ func show_banner(title: String, subtitle: String, color: Color = UnderworldTheme
 	_banner_time = 0.0
 
 
+## Hides the top chamber banner immediately (dialogue overlay opening) and holds new banners
+## until `set_banner_suppressed(false)`.
+func set_banner_suppressed(suppressed: bool) -> void:
+	if suppressed == _banner_suppressed:
+		return
+	_banner_suppressed = suppressed
+	_dirty = true
+	if suppressed:
+		_banner_time = -1.0
+		_pending_banner = {}
+	elif not _pending_banner.is_empty():
+		var b: Dictionary = _pending_banner
+		_pending_banner = {}
+		show_banner(String(b["title"]), String(b["sub"]), b["color"] as Color, float(b["dur"]))
+
+
 # --- Signal handlers -----------------------------------------------------------------------
 func _on_health(current_hp: int, max_hp_value: int, _delayed_hp: float) -> void:
+	_dirty = true
 	var prev_hp: int = hp
 	max_hp = maxi(1, max_hp_value)
 	hp = clampi(current_hp, 0, max_hp)
@@ -156,23 +273,27 @@ func _update_vignette() -> void:
 
 
 func _on_dash(charges: int, max_charges: int, recharge_ratio: float) -> void:
+	_dirty = true
 	dash_charges = charges
 	dash_max = maxi(1, max_charges)
 	dash_recharge = clampf(recharge_ratio, 0.0, 1.0)
 
 
 func _on_stones(available: int, max_stones: int) -> void:
+	_dirty = true
 	stones = available
 	stones_max = maxi(1, max_stones)
 
 
 func _on_wrath(wrath_value: float, max_wrath: float, segments: int) -> void:
+	_dirty = true
 	wrath = wrath_value
 	wrath_max = maxf(1.0, max_wrath)
 	wrath_segments = clampi(segments, 1, 8)
 
 
 func _on_dd(remaining: int, max_defiances: int) -> void:
+	_dirty = true
 	dd_left = remaining
 	dd_max = max_defiances
 
@@ -183,6 +304,7 @@ func _on_dd_triggered(_world_pos: Vector2) -> void:
 
 
 func _on_currencies(obol_count: int, darkness_count: int) -> void:
+	_dirty = true
 	if obol_count != obols:
 		_obol_pulse = 1.0
 	if darkness_count != darkness:
@@ -192,6 +314,7 @@ func _on_currencies(obol_count: int, darkness_count: int) -> void:
 
 
 func _on_boons(active_boons: Array) -> void:
+	_stack_dirty = true
 	var prev_ids: Dictionary = {}
 	for e: Dictionary in boons:
 		prev_ids[_entry_key(e)] = int(e.get("level", 1))
@@ -211,6 +334,7 @@ func _entry_key(e: Dictionary) -> String:
 
 
 func _on_boss_started(name_text: String, subtitle: String, max_hp_value: int) -> void:
+	_dirty = true
 	boss_active = true
 	boss_name = name_text if subtitle.is_empty() else "%s, %s" % [name_text, subtitle]
 	boss_max = maxi(1, max_hp_value)
@@ -221,6 +345,7 @@ func _on_boss_started(name_text: String, subtitle: String, max_hp_value: int) ->
 
 
 func _on_boss_health(current_hp: int, max_hp_value: int, phase: int) -> void:
+	_dirty = true
 	if not boss_active:
 		boss_active = true
 	var prev: int = boss_hp
@@ -261,6 +386,7 @@ func _on_wave_started(_chamber_id: String, wave_index: int, total_waves: int) ->
 
 
 func _on_prompt(visible_flag: bool, prompt_text: String, world_pos: Vector2) -> void:
+	_dirty = true
 	_prompt_visible = visible_flag
 	if visible_flag:
 		_prompt_text = prompt_text
@@ -302,12 +428,36 @@ func _process(delta: float) -> void:
 	_prompt_alpha = move_toward(_prompt_alpha, 1.0 if _prompt_visible else 0.0, delta * 8.0)
 	_fade = move_toward(_fade, _fade_target, delta * 6.0)
 	modulate.a = _fade
-	queue_redraw()
+	# Boon stack: repaint the cached bake only when the build changed or a pickup pulse plays.
+	if _stack_dirty or not _boon_pulse.is_empty():
+		_stack_dirty = false
+		_stack_canvas.queue_redraw()
+		if _stack_vp != null:
+			_stack_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# HUD: redraw only while something is actually changing (idle HUD = zero redraws).
+	if _dirty or _is_animating():
+		_dirty = false
+		queue_redraw()
+
+
+func _is_animating() -> bool:
+	if _heal_flash > 0.0 or _hit_shake > 0.0 or _obol_pulse > 0.0 or _dark_pulse > 0.0 or _boss_flash > 0.0:
+		return true
+	if absf(_drain_ratio - _hp_ratio) > 0.0005 or absf(_wrath_display - wrath / wrath_max) > 0.0005:
+		return true
+	if _wrath_display >= 0.999 or _hp_ratio <= 0.3:
+		return true # licking Call flames / low-HP bar pulse
+	if _banner_time >= 0.0 or _prompt_alpha > 0.0:
+		return true # banner fade/slide, prompt bob + world projection
+	if _boss_alpha > 0.0 and _boss_alpha < 1.0:
+		return true
+	if _boss_alpha > 0.01 and absf(_boss_drain - _boss_ratio) > 0.0005:
+		return true
+	return false
 
 
 func _draw() -> void:
 	var h: float = size.y
-	_draw_boon_stack(h)
 	_draw_player_cluster(h)
 	_draw_currencies()
 	if _boss_alpha > 0.01:
@@ -384,7 +534,7 @@ func _draw_player_cluster(h: float) -> void:
 	var stone_col: Color = UnderworldTheme.CRIMSON_BRIGHT if stones > 0 else UnderworldTheme.OBSIDIAN_LIGHT
 	UnderworldTheme.draw_emblem(self, "bloodstone", bs_c, 13.0, stone_col, false)
 	if stones > 0:
-		UnderworldTheme.draw_radial_glow(self, bs_c, 26.0, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, 0.5 + 0.2 * sin(_t * 4.0)), 5)
+		UnderworldTheme.draw_radial_glow(self, bs_c, 26.0, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, 0.6), 5)
 	_txt(_bfont, Vector2(bs_c.x + 28.0, ty), "%d / %d" % [stones, stones_max], 30, UnderworldTheme.BONE, 5)
 	# Death Defiance tokens (above bar, left).
 	for i: int in range(dd_max):
@@ -415,9 +565,9 @@ func _draw_bar_caps(frame: Rect2, color: Color) -> void:
 		var d: float = -1.0 if side < 0.5 else 1.0
 		var mid: float = frame.get_center().y
 		var cap: PackedVector2Array = PackedVector2Array([Vector2(x, frame.position.y - 6.0), Vector2(x + d * 12.0, mid), Vector2(x, frame.end.y + 6.0)])
-		draw_colored_polygon(cap, UnderworldTheme.INK)
+		draw_primitive(cap, PackedColorArray([UnderworldTheme.INK, UnderworldTheme.INK, UnderworldTheme.INK]), PackedVector2Array())
 		var cap2: PackedVector2Array = PackedVector2Array([Vector2(x, frame.position.y - 2.0), Vector2(x + d * 8.0, mid), Vector2(x, frame.end.y + 2.0)])
-		draw_colored_polygon(cap2, color)
+		draw_primitive(cap2, PackedColorArray([color, color, color]), PackedVector2Array())
 	# Little curl flourish above the left cap.
 	draw_arc(Vector2(frame.position.x + 16.0, frame.position.y - 4.0), 8.0, PI, TAU, 10, color, 2.0, true)
 
@@ -430,6 +580,9 @@ func _draw_call_meter(r: Rect2) -> void:
 	var gap: float = 4.0
 	var seg_w: float = (r.size.x - gap * float(segs - 1)) / float(segs)
 	var fill_total: float = clampf(_wrath_display, 0.0, 1.0) * float(segs)
+	var flame_pts: PackedVector2Array = PackedVector2Array()
+	var flame_cols: PackedColorArray = PackedColorArray()
+	var flame_col: Color = UnderworldTheme.with_alpha(UnderworldTheme.AMBER, 0.85)
 	for i: int in range(segs):
 		var sr: Rect2 = Rect2(Vector2(r.position.x + float(i) * (seg_w + gap), r.position.y), Vector2(seg_w, r.size.y))
 		var f: float = clampf(fill_total - float(i), 0.0, 1.0)
@@ -440,13 +593,20 @@ func _draw_call_meter(r: Rect2) -> void:
 			var bottom: Color = UnderworldTheme.EMBER.darkened(0.15)
 			UnderworldTheme.draw_quad_gradient(self, fr, top, bottom)
 			if full:
-				# Licking flame crests on charged segments.
+				# Licking flame crests on charged segments (collected, drawn as one mesh below).
 				for k: int in range(4):
 					var fx: float = fr.position.x + (float(k) + 0.5) * fr.size.x / 4.0
 					var fh: float = 7.0 + 4.0 * sin(_t * 9.0 + float(k) * 1.7 + float(i))
-					draw_colored_polygon(PackedVector2Array([Vector2(fx - 5.0, fr.position.y + 2.0), Vector2(fx + 1.0, fr.position.y - fh), Vector2(fx + 5.0, fr.position.y + 2.0)]), UnderworldTheme.with_alpha(UnderworldTheme.AMBER, 0.85))
+					flame_pts.append_array(PackedVector2Array([Vector2(fx - 5.0, fr.position.y + 2.0), Vector2(fx + 1.0, fr.position.y - fh), Vector2(fx + 5.0, fr.position.y + 2.0)]))
+					flame_cols.append_array(PackedColorArray([flame_col, flame_col, flame_col]))
 		if i > 0:
 			draw_line(Vector2(sr.position.x - gap * 0.5, r.position.y - 1.0), Vector2(sr.position.x - gap * 0.5, r.end.y + 1.0), UnderworldTheme.INK, gap)
+	if not flame_pts.is_empty():
+		var idx: PackedInt32Array = PackedInt32Array()
+		idx.resize(flame_pts.size())
+		for n: int in range(flame_pts.size()):
+			idx[n] = n
+		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), idx, flame_pts, flame_cols)
 	if _wrath_display >= 0.999:
 		var glow_a: float = 0.35 + 0.25 * sin(_t * 5.0)
 		draw_rect(r.grow(5.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, glow_a), false, 2.0)
@@ -458,15 +618,17 @@ func _icon_for(boon: Resource) -> Texture2D:
 	if _icon_cache.has(key):
 		return _icon_cache[key] as Texture2D
 	var tex: Texture2D = BoonPresenter.icon_texture(boon)
+	if tex == null:
+		tex = UnderworldTheme.crest_texture("duo" if BoonPresenter.is_duo(boon) else BoonPresenter.god_id(boon))
 	_icon_cache[key] = tex
 	return tex
 
 
-func _draw_boon_stack(h: float) -> void:
-	var step: float = 92.0
-	var half: float = 38.0
-	var col_a_x: float = 56.0
-	var col_b_x: float = 126.0
+func _paint_boon_stack(ci: CanvasItem) -> void:
+	## Painted into the cached SubViewport bake (see _build_stack_layer); `ci` is the bake canvas.
+	var h: float = size.y
+	var step: float = STACK_STEP
+	var half: float = STACK_HALF
 	var y0: float = clampf(h * 0.5 - step * 2.4, 150.0, 400.0)
 	_badges.clear()
 	var by_slot: Dictionary = {}
@@ -478,51 +640,59 @@ func _draw_boon_stack(h: float) -> void:
 		else:
 			passives.append(e)
 	# Spine line linking the column.
-	draw_line(Vector2(col_a_x, y0 - half - 10.0), Vector2(col_a_x, y0 + step * 4.0 + half + 10.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, 0.8), 2.0)
+	ci.draw_line(Vector2(STACK_COL_A, y0 - half - 10.0), Vector2(STACK_COL_A, y0 + step * 4.0 + half + 10.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, 0.8), 2.0)
 	for i: int in range(CORE_SLOTS.size()):
 		var slot_id: String = CORE_SLOTS[i]
-		var c: Vector2 = Vector2(col_a_x, y0 + float(i) * step)
+		var c: Vector2 = Vector2(STACK_COL_A, y0 + float(i) * step)
 		if by_slot.has(slot_id):
-			_draw_boon_diamond(c, half, by_slot[slot_id] as Dictionary)
+			_draw_boon_diamond(ci, c, half, by_slot[slot_id] as Dictionary)
 		else:
-			UnderworldTheme.draw_diamond(self, c, Vector2(half, half), UnderworldTheme.with_alpha(UnderworldTheme.OBSIDIAN, 0.82), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, 0.95), 2.0)
-			UnderworldTheme.draw_emblem(self, slot_id, c, half * 0.42, UnderworldTheme.with_alpha(UnderworldTheme.OBSIDIAN_LIGHT.lightened(0.15), 0.9), false)
+			UnderworldTheme.draw_diamond(ci, c, Vector2(half, half) * 0.86, UnderworldTheme.with_alpha(UnderworldTheme.OBSIDIAN, 0.82), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, 0.95), 2.0)
+			UnderworldTheme.draw_emblem(ci, slot_id, c, half * 0.38, UnderworldTheme.with_alpha(UnderworldTheme.OBSIDIAN_LIGHT.lightened(0.2), 0.9), false)
 	var shown: int = mini(passives.size(), MAX_PASSIVES_SHOWN)
 	for k: int in range(shown):
-		var c2: Vector2 = Vector2(col_b_x, y0 + step * 0.5 + float(k) * step)
-		_draw_boon_diamond(c2, half, passives[k])
+		var c2: Vector2 = Vector2(STACK_COL_B, y0 + step * 0.5 + float(k) * step)
+		_draw_boon_diamond(ci, c2, half, passives[k])
 	var extra: int = passives.size() - shown
 	if extra > 0:
-		var c3: Vector2 = Vector2(col_b_x, y0 + step * 0.5 + float(shown) * step)
-		UnderworldTheme.draw_diamond(self, c3, Vector2(half * 0.75, half * 0.75), UnderworldTheme.with_alpha(UnderworldTheme.OBSIDIAN, 0.9), UnderworldTheme.GOLD_DIM, 2.0)
-		UnderworldTheme.draw_text_centered(self, _bfont, c3, "+%d" % extra, 28, UnderworldTheme.BONE, 5)
+		var c3: Vector2 = Vector2(STACK_COL_B, y0 + step * 0.5 + float(shown) * step)
+		UnderworldTheme.draw_diamond(ci, c3, Vector2(half * 0.7, half * 0.7), UnderworldTheme.with_alpha(UnderworldTheme.OBSIDIAN, 0.92), UnderworldTheme.GOLD, 2.0)
+		UnderworldTheme.draw_text_centered(ci, _bfont, c3, "+%d" % extra, 30, UnderworldTheme.NAME_IVORY, 6)
 	# Level badges last so the next diamond never covers them.
 	for b: Dictionary in _badges:
 		var br: Rect2 = b["rect"] as Rect2
-		draw_rect(br.grow(2.0), UnderworldTheme.INK)
-		draw_rect(br, UnderworldTheme.OBSIDIAN_MID)
-		draw_rect(br, UnderworldTheme.GOLD_DIM, false, 1.0)
-		UnderworldTheme.draw_text_centered(self, _dfont, br.get_center(), String(b["text"]), 17, UnderworldTheme.BONE, 0)
+		var pts: PackedVector2Array = UnderworldTheme.chamfer_points(br, 5.0)
+		ci.draw_colored_polygon(UnderworldTheme.chamfer_points(br.grow(2.0), 6.0), UnderworldTheme.INK)
+		ci.draw_colored_polygon(pts, Color(0.09, 0.075, 0.06, 1.0))
+		ci.draw_polyline(UnderworldTheme.closed(pts), UnderworldTheme.GOLD, 1.5, true)
+		UnderworldTheme.draw_text_centered(ci, _dfont, br.get_center() + Vector2(0.0, 1.0), String(b["text"]), 18, UnderworldTheme.NAME_IVORY, 3)
 
 
-func _draw_boon_diamond(c: Vector2, half: float, entry: Dictionary) -> void:
+func _draw_boon_diamond(ci: CanvasItem, c: Vector2, half: float, entry: Dictionary) -> void:
 	var boon: Resource = entry.get("boon") as Resource
 	var rarity: String = String(entry.get("rarity", "Common"))
+	if BoonPresenter.is_duo(boon):
+		rarity = "Duo"
 	var lvl: int = int(entry.get("level", 1))
 	var accent: Color = BoonPresenter.accent(boon)
 	var key: String = _entry_key(entry)
 	var pulse: float = float(_boon_pulse.get(key, 0.0))
 	var hh: float = half * (1.0 + 0.18 * pulse)
-	UnderworldTheme.draw_bevel_diamond(self, c, hh, accent.darkened(0.55), UnderworldTheme.rarity_color(rarity), 0.15 + 0.6 * pulse)
+	var rc: Color = UnderworldTheme.rarity_color(rarity)
 	var tex: Texture2D = _icon_for(boon)
+	if pulse > 0.0:
+		UnderworldTheme.draw_radial_glow(ci, c, hh * 1.7, UnderworldTheme.with_alpha(rc, 0.7 * pulse), 8)
 	if tex != null:
-		UnderworldTheme.draw_texture_fit(self, tex, Rect2(c - Vector2(hh, hh) * 0.66, Vector2(hh, hh) * 1.32), false)
+		# HD classical crest (carries its own gilded diamond frame) inside a rarity-coloured rim.
+		UnderworldTheme.draw_diamond(ci, c, Vector2(hh + 3.0, hh + 3.0), UnderworldTheme.INK, rc, 2.5)
+		ci.draw_texture_rect(tex, Rect2(c - Vector2(hh, hh), Vector2(hh, hh) * 2.0), false, CREST_MODULATE)
 	else:
-		UnderworldTheme.draw_emblem(self, UnderworldTheme.emblem_for_slot(BoonPresenter.slot(boon), BoonPresenter.god_id(boon)), c, hh * 0.46, accent.lightened(0.15), true)
+		UnderworldTheme.draw_bevel_diamond(ci, c, hh, accent.darkened(0.55), rc, 0.15)
+		UnderworldTheme.draw_emblem(ci, UnderworldTheme.emblem_for_slot(BoonPresenter.slot(boon), BoonPresenter.god_id(boon)), c, hh * 0.46, accent.lightened(0.15), true)
 	if lvl > 1:
 		var badge_text: String = "Lv.%d" % lvl
-		var bw: float = _txt_w(_dfont, badge_text, 17) + 14.0
-		_badges.append({"rect": Rect2(Vector2(c.x - bw * 0.5, c.y + hh - 14.0), Vector2(bw, 24.0)), "text": badge_text})
+		var bw: float = _txt_w(_dfont, badge_text, 18) + 16.0
+		_badges.append({"rect": Rect2(Vector2(c.x - bw * 0.5, c.y + hh - 12.0), Vector2(bw, 25.0)), "text": badge_text})
 
 
 # --- Currencies -----------------------------------------------------------------------------

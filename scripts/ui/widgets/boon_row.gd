@@ -6,6 +6,7 @@ extends Control
 
 const ROW_HEIGHT: float = 108.0
 const COMPACT_HEIGHT: float = 60.0
+const TAG_FS: int = 18
 
 var _boon: Resource = null
 var _rarity: String = "Common"
@@ -36,7 +37,10 @@ func setup(entry: Dictionary, show_description: bool = true) -> void:
 	_name = Label.new()
 	_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_name.text = BoonPresenter.display_name(_boon)
-	_name.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.display_font(), 26 if show_description else 25, _accent.lerp(UnderworldTheme.IVORY, 0.3).lightened(0.12), 4)
+	# Compact (Run Summary) rows: pure warm ivory names so every row reads with zero strain;
+	# the full inspector keeps a god-tinted ivory.
+	var name_col: Color = UnderworldTheme.NAME_IVORY if not show_description else _accent.lerp(UnderworldTheme.IVORY, 0.3).lightened(0.12)
+	_name.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.display_font(), 26, name_col, 5)
 	_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_name.clip_text = true
 	_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -79,13 +83,16 @@ func _tag_text() -> String:
 
 
 func _tag_width() -> float:
-	return UnderworldTheme.display_font().get_string_size(_tag_text(), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17).x
+	return UnderworldTheme.display_font().get_string_size(_tag_text(), HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS).x
 
 
 func _draw() -> void:
 	var r: Rect2 = Rect2(Vector2.ZERO, size)
 	var compact: bool = _desc == null
-	UnderworldTheme.draw_quad_hgradient(self, Rect2(r.position + Vector2(40.0, 3.0), Vector2(r.size.x - 40.0, r.size.y - 6.0)), UnderworldTheme.with_alpha(_accent, 0.16), UnderworldTheme.with_alpha(_accent, 0.02))
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(r.position + Vector2(40.0, 3.0), Vector2(r.size.x - 40.0, r.size.y - 6.0)), UnderworldTheme.with_alpha(_accent, 0.2), UnderworldTheme.with_alpha(_accent, 0.03))
+	if compact:
+		# Subtle obsidian lift behind the text so names never sit on a muddy accent wash.
+		UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(84.0, 6.0), Vector2(r.size.x - 84.0, r.size.y - 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.35), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.12))
 	draw_line(Vector2(80.0, r.size.y - 1.5), Vector2(r.size.x, r.size.y - 1.5), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, 0.9), 1.0)
 	var half: float = minf(34.0, r.size.y * 0.44) if compact else 34.0
 	var c: Vector2 = Vector2(42.0, r.size.y * 0.5 if compact else minf(r.size.y * 0.5, 50.0))
@@ -98,8 +105,8 @@ func _draw() -> void:
 		UnderworldTheme.draw_emblem(self, UnderworldTheme.emblem_for_slot(BoonPresenter.slot(_boon), BoonPresenter.god_id(_boon)), c, half * 0.44, _accent.lightened(0.15), true)
 	var f: Font = UnderworldTheme.display_font()
 	var tag: String = _tag_text()
-	var tw: float = f.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17).x
+	var tw: float = f.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS).x
 	var tx: float = r.size.x - tw - 10.0
-	var ty: float = r.size.y * 0.5 + 6.0 if compact else 32.0
-	draw_string_outline(f, Vector2(tx, ty), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17, 5, UnderworldTheme.INK)
-	draw_string(f, Vector2(tx, ty), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17, UnderworldTheme.rarity_text_color(_rarity))
+	var ty: float = r.size.y * 0.5 + 7.0 if compact else 32.0
+	draw_string_outline(f, Vector2(tx, ty), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS, 5, UnderworldTheme.INK)
+	draw_string(f, Vector2(tx, ty), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS, UnderworldTheme.rarity_text_color(_rarity))

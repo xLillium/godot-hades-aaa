@@ -273,12 +273,15 @@ func _on_pause_hub() -> void:
 
 
 func _on_dialogue_started(_speaker_id: String, blocking: bool) -> void:
+	# Hide the top chamber banner at once so it never floats behind the speaker's dialogue box.
+	combat_hud.set_banner_suppressed(true)
 	if blocking:
 		_blocking["dialogue"] = true
 		_update_pause()
 
 
 func _on_dialogue_finished(_speaker_id: String) -> void:
+	combat_hud.set_banner_suppressed(false)
 	_blocking.erase("dialogue")
 	_update_pause()
 	if _offer_after_dialogue:

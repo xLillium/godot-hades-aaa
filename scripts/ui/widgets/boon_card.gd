@@ -7,6 +7,17 @@ extends Control
 signal chosen(index: int)
 
 const CARD_SIZE: Vector2 = Vector2(1090.0, 206.0)
+## Warm ivory (#fbf6eb) card copy.
+const DESC_COLOR: Color = Color(0.984, 0.965, 0.922, 1.0)
+const DESC_SIZE: int = 28
+## Fixed stat-comparison columns (card-local x) so "Label: from -> to" lines up on every card.
+const STAT_X: float = 208.0
+const STAT_FROM_X: float = 208.0 + 236.0
+const STAT_FROM_W: float = 86.0
+const POM_PREFIX_W: float = 168.0
+## DUO BOON pill: deep obsidian fill, prismatic cyan-gold rim, crisp bright text.
+const DUO_FILL: Color = Color(0.043, 0.055, 0.086, 1.0) # #0b0e16
+const DUO_RIM: Color = Color(0.431, 1.0, 0.918, 1.0) # #6effea
 
 var index: int = 0
 var boon: Resource = null
@@ -46,12 +57,13 @@ func _ready() -> void:
 	add_child(_name_label)
 	_desc_label = Label.new()
 	_desc_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_desc_label.position = Vector2(208.0, 72.0)
-	_desc_label.size = Vector2(CARD_SIZE.x - 248.0, 80.0)
+	_desc_label.position = Vector2(208.0, 68.0)
+	_desc_label.size = Vector2(CARD_SIZE.x - 248.0, 84.0)
 	_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_desc_label.max_lines_visible = 2
 	_desc_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_desc_label.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.body_medium_font(), 26, UnderworldTheme.IVORY, 3, UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.85))
+	_desc_label.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.body_medium_font(), DESC_SIZE, DESC_COLOR, 4, UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.9))
+	_desc_label.label_settings.line_spacing = -2.0
 	add_child(_desc_label)
 	mouse_entered.connect(_on_mouse_entered)
 	focus_entered.connect(_on_focus_entered)
@@ -164,57 +176,70 @@ func _draw() -> void:
 
 
 func _draw_duo_badge(font: Font, r: Rect2) -> void:
-	## Single prismatic "DUO BOON" badge (never "DUO DUO").
+	## Single "DUO BOON" pill (never "DUO DUO"): deep obsidian fill, prismatic cyan->gold rim and
+	## bright ivory text, so it pops on any god-tinted (e.g. emerald) card wash.
 	var text: String = "DUO BOON"
-	var fs: int = 19
+	var fs: int = 20
 	var tw: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
-	var badge: Rect2 = Rect2(r.size.x - 36.0 - (tw + 34.0), 22.0, tw + 34.0, 32.0)
+	var badge: Rect2 = Rect2(r.size.x - 36.0 - (tw + 38.0), 22.0, tw + 38.0, 34.0)
 	var pts: PackedVector2Array = UnderworldTheme.chamfer_points(badge, 9.0)
 	draw_colored_polygon(UnderworldTheme.chamfer_points(badge.grow(3.0), 11.0), UnderworldTheme.INK)
-	var hues: Array[Color] = [Color(0.431, 1.0, 0.918, 1.0), Color(0.839, 0.6, 1.0, 1.0), Color(1.0, 0.878, 0.478, 1.0)]
-	var seg_w: float = badge.size.x / float(hues.size() - 1)
+	draw_colored_polygon(pts, DUO_FILL)
+	# Prismatic rim: cyan on the left fading to gold on the right, gently breathing.
 	var shift: float = 0.5 + 0.5 * sin(_t * 1.4)
-	for i: int in range(hues.size() - 1):
-		var a: Color = hues[i].lerp(hues[i + 1], shift * 0.35)
-		var b: Color = hues[i + 1].lerp(hues[i], shift * 0.35)
-		UnderworldTheme.draw_quad_hgradient(self, Rect2(badge.position.x + seg_w * float(i), badge.position.y, seg_w, badge.size.y).grow_individual(0.0, -2.0, 0.0, -2.0), UnderworldTheme.with_alpha(a, 0.92), UnderworldTheme.with_alpha(b, 0.92))
-	draw_polyline(UnderworldTheme.closed(pts), UnderworldTheme.GOLD_BRIGHT, 1.6, true)
-	UnderworldTheme.draw_text_centered(self, font, badge.get_center() + Vector2(0.0, 1.0), text, fs, UnderworldTheme.INK)
+	var gold: Color = Color(1.0, 0.878, 0.478, 1.0)
+	var rim: PackedVector2Array = UnderworldTheme.closed(pts)
+	var rim_cols: PackedColorArray = PackedColorArray()
+	for p: Vector2 in rim:
+		var k: float = clampf((p.x - badge.position.x) / badge.size.x, 0.0, 1.0)
+		rim_cols.append(DUO_RIM.lerp(gold, clampf(k + (shift - 0.5) * 0.3, 0.0, 1.0)))
+	draw_polyline_colors(rim, rim_cols, 2.2, true)
+	UnderworldTheme.draw_text_centered(self, font, badge.get_center() + Vector2(0.0, 1.0), text, fs, Color(0.97, 1.0, 0.98, 1.0), 3, UnderworldTheme.INK)
 
 
 func _draw_stat_row(origin: Vector2) -> void:
+	## Fixed-column layout so the comparison reads in one straight line down all three cards:
+	## [pom prefix] | Label: | from (right-aligned) | arrow | to.
 	var f: Font = UnderworldTheme.body_font()
 	var x: float = origin.x
 	var y: float = origin.y
 	var fs: int = 25
+	var col_shift: float = 0.0
 	if mode == "pom":
 		var lv_text: String = "Lv.%d" % level
-		x = _seg(f, x, y, lv_text, fs, UnderworldTheme.TEXT_DIM)
-		x = _arrow(x + 10.0, y - 8.0)
-		x = _seg(f, x + 8.0, y, "Lv.%d" % (level + 1), fs, UnderworldTheme.STAT_UP)
-		x += 30.0
+		var px: float = _seg(f, x, y, lv_text, fs, UnderworldTheme.BONE.darkened(0.1))
+		px = _arrow(px + 10.0, y - 8.0)
+		_seg(f, px + 8.0, y, "Lv.%d" % (level + 1), fs, UnderworldTheme.STAT_UP)
+		col_shift = POM_PREFIX_W
+		x += col_shift
 	if _lines.is_empty():
 		if mode == "offer":
-			_seg(f, x, y, "A unique blessing — no direct stat to compare.", fs - 2, UnderworldTheme.with_alpha(UnderworldTheme.IVORY, 0.78))
+			_seg(f, x, y, "A unique blessing — no direct stat to compare.", fs - 1, UnderworldTheme.with_alpha(DESC_COLOR, 0.86))
 		return
 	var shown: int = 0
+	var block_x: float = x
 	for line: Dictionary in _lines:
 		if shown >= 2:
 			break
-		x = _seg(f, x, y, String(line.get("label", "")) + ":", fs, UnderworldTheme.GOLD_BRIGHT)
-		x = _seg(f, x + 10.0, y, String(line.get("from", "—")), fs, UnderworldTheme.with_alpha(UnderworldTheme.IVORY, 0.62))
-		x = _arrow(x + 10.0, y - 8.0)
+		var label_end: float = _seg(f, block_x, y, String(line.get("label", "")) + ":", fs, UnderworldTheme.GOLD_BRIGHT)
+		var from_x: float = maxf(label_end + 12.0, block_x + (STAT_FROM_X - STAT_X))
+		var from_text: String = String(line.get("from", "—"))
+		var from_w: float = f.get_string_size(from_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
+		var from_right: float = from_x + maxf(STAT_FROM_W, from_w)
+		_seg(f, from_right - from_w, y, from_text, fs, UnderworldTheme.with_alpha(DESC_COLOR, 0.72))
+		x = _arrow(from_right + 12.0, y - 8.0)
 		var tone: String = BoonPresenter.stat_tone(line)
 		var to_col: Color = UnderworldTheme.STAT_UP
 		if tone == "lower":
 			to_col = UnderworldTheme.STAT_GOLD
 		elif tone == "decrease":
 			to_col = UnderworldTheme.STAT_DOWN
-		x = _seg(f, x + 8.0, y, String(line.get("to", "")), fs, to_col)
+		x = _seg(f, x + 10.0, y, String(line.get("to", "")), fs, to_col)
 		if tone == "lower":
 			# Positive value, but below what you carry: small coral chevron, value stays gold.
 			x = _down_chevron(x + 6.0, y - 9.0)
-		x += 34.0
+		x += 40.0
+		block_x = x
 		shown += 1
 	if mode == "offer" and not current_entry.is_empty():
 		var cur: Resource = current_entry.get("boon") as Resource

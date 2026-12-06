@@ -196,7 +196,11 @@ func _death_line() -> String:
 
 func _draw_ledger(off: Vector2) -> void:
 	var p: Rect2 = Rect2(off + LEDGER.position, LEDGER.size)
-	UnderworldTheme.draw_parchment_frame(self, p, UnderworldTheme.GOLD if victory else UnderworldTheme.CRIMSON, 13)
+	# No top-right flourish scroll here: it peeked out behind the ledger corner as a stray wing.
+	UnderworldTheme.draw_parchment_frame(self, p, UnderworldTheme.GOLD if victory else UnderworldTheme.CRIMSON, 13, false)
+	# Header ornament aligned strictly to the ledger title: centred gem flanked by fine rules.
+	var hc: Vector2 = Vector2(p.get_center().x, p.position.y + 14.0)
+	UnderworldTheme.draw_diamond(self, hc, Vector2(8.0, 10.0), UnderworldTheme.GOLD, UnderworldTheme.INK, 1.5)
 	var df: Font = UnderworldTheme.display_font()
 	var bf: Font = UnderworldTheme.body_font()
 	UnderworldTheme.draw_text_centered(self, df, Vector2(p.get_center().x, p.position.y + 46.0), "LEDGER OF THE DESCENT", 30, UnderworldTheme.TEXT_INK, 0)
@@ -222,5 +226,6 @@ func _draw_build_panel(off: Vector2) -> void:
 	var count: int = RunManager.active_boons.size()
 	var tag: String = "%d BLESSINGS" % count
 	var tw: float = df.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20).x
-	draw_string(df, Vector2(p.end.x - 40.0 - tw, p.position.y + 62.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.rarity_text_color("Common"))
+	draw_string_outline(df, Vector2(p.end.x - 40.0 - tw, p.position.y + 62.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, 4, UnderworldTheme.INK)
+	draw_string(df, Vector2(p.end.x - 40.0 - tw, p.position.y + 62.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.NAME_IVORY)
 	UnderworldTheme.draw_greek_key(self, Rect2(p.position + Vector2(40.0, 88.0), Vector2(p.size.x - 80.0, 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.75), 1.3)
