@@ -4,18 +4,18 @@ import path from "node:path";
 const root = process.cwd();
 const scoresPath = path.join(root, "cook", "critic_scores.json");
 if (!fs.existsSync(scoresPath)) {
-  console.error("Missing cook/critic_scores.json — run blind cross-family Cook critics first.");
+  console.error("Missing cook/critic_scores.json — run blind cross-family Motion & Look Cook critics first.");
   process.exit(1);
 }
 
-const data = JSON.parse(fs.readFileSync(scoresPath, "utf8"));
+const data = JSON.parse(fs.readFileSync(scoresPath, "utf8").replace(/^\uFEFF/, ""));
 const axes = [
-  "art_direction_atmosphere",
-  "silhouette_animation",
-  "combat_readability_vfx",
-  "feel_responsiveness_telegraphs",
-  "ui_typography_boon_polish",
-  "performance_stability",
+  "animation_fluidity",
+  "combat_feel_weight",
+  "lighting_materials_atmosphere",
+  "readability_vfx_telegraphs",
+  "art_direction_hades_fidelity",
+  "frame_pacing_stability",
 ];
 
 const rounds = data.rounds || [];
@@ -26,13 +26,13 @@ if (rounds.length < 1) {
 
 const latest = rounds[rounds.length - 1];
 const critics = latest.critics || [];
-if (critics.length < 2) {
-  console.error(`Need >= 2 blind cross-family critics on latest round, found ${critics.length}`);
+if (critics.length < 3) {
+  console.error(`Need >= 3 blind cross-family critics (Opus + Astra + Fresh Neon), found ${critics.length}`);
   process.exit(1);
 }
 const families = new Set(critics.map((c) => c.family));
-if (families.size < 2) {
-  console.error("Critics must span >= 2 distinct model families.");
+if (families.size < 3) {
+  console.error("Critics must span 3 distinct model families (claude, codex, antigravity).");
   process.exit(1);
 }
 

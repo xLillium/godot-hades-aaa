@@ -6,7 +6,7 @@ const errors = [];
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if ([".git", ".godot", ".forge", ".t3-orch", ".unlazy", "cook", "build", "references", "node_modules"].includes(entry.name)) continue;
+    if ([".git", ".godot", ".forge", ".t3-orch", ".unlazy", "cook", "cook-archive", "build", "references", "node_modules"].includes(entry.name)) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) walk(full, out);
     else out.push(full);

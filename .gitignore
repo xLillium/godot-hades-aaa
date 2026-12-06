@@ -11,6 +11,7 @@ references/**/*.webm
 
 # Cook scratch, orchestration ledgers, local forge cache & builds
 cook/
+cook-archive/
 .unlazy/
 .t3-orch/
 .forge/
