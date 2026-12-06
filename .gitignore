@@ -1,0 +1,19 @@
+# Godot 4+ specific ignores
+.godot/
+
+# Local third-party visual references (keep on disk, never commit/ship)
+references/**/*.jpg
+references/**/*.jpeg
+references/**/*.png
+references/**/*.webp
+references/**/*.mp4
+references/**/*.webm
+
+# Cook scratch, orchestration ledgers, local forge cache & builds
+cook/
+.unlazy/
+.t3-orch/
+.forge/
+build/
+*.log
+
