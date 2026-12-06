@@ -57,6 +57,7 @@ func build(room_index: int) -> void:
 						count += 1
 					for j: int in count:
 						var urn: DestructibleUrn = DestructibleUrn.new()
+						urn.sanctum = biome_id == "sanctum"
 						var offset := Vector2(j * 27, j * 7)
 						if biome_id == "hub":
 							offset = point.direction_to(Vector2.ZERO).rotated(0.31 * j) * (j * 26)
@@ -87,6 +88,7 @@ func build(room_index: int) -> void:
 					entry.kind = {"D": "door", "M": "mirror", "C": "shop", "O": "boon"}[symbol]
 					entry.position = point
 					entry.mirrored = x == 0
+					entry.sanctum = biome_id == "sanctum"
 					entry.unlocked = index == 0 or symbol != "D"
 					if symbol == "D":
 						entry.god_id = StyxChamberData.GODS[index%StyxChamberData.GODS.size()]

@@ -22,6 +22,8 @@ const LUNGES := {
 const STATUS_COLORS: Dictionary = {"doom": Color("#fd5e82"), "jolted": Color("#ffd55a"), "exposed": Color("#b0e8ff"), "marked": Color("#99f67d"), "rupture": Color("#77dddc")}
 var hp: int
 var max_hp: int
+var _trail_hp: float
+var _trail_hold: float
 var armor: int
 var max_armor: int
 var body_radius: float = 19.0
@@ -61,6 +63,7 @@ func _ready() -> void:
 	var stats: Array = STATS[archetype]
 	max_hp = roundi(int(stats[0]) * (1.35 if is_elite else 1.0))
 	hp = max_hp
+	_trail_hp = hp
 	max_armor = roundi(max_hp * 0.58) if is_elite else 0
 	armor = max_armor
 	speed = float(stats[1])
@@ -80,6 +83,8 @@ func _ready() -> void:
 	rig = StyxActorRig.new()
 	rig.identity = archetype
 	add_child(rig)
+	if chamber != null:
+		rig.set_biome(chamber.biome_id)
 	hero = get_tree().get_first_node_in_group("player") as PlayerController
 	clock = 0.35 + RunManager.rng.randf_range(0.0, 0.3)
 
@@ -90,6 +95,11 @@ func _physics_process(dt: float) -> void:
 	var previous_mode := mode
 	var had_stones := not stones.is_empty()
 	elapsed += dt
+	if _trail_hp > hp and archetype != "nyxara":
+		_trail_hold -= dt
+		if _trail_hold <= 0.0:
+			_trail_hp = move_toward(_trail_hp, hp, max_hp * dt * 1.65)
+			queue_redraw()
 	_tick_effects(dt)
 	if dead:
 		return
@@ -133,11 +143,17 @@ func _physics_process(dt: float) -> void:
 		else:
 			_cancel_warning()
 	rig.pose(velocity, facing, 1.0 if mode == "lunge" else 0.0, mode == "windup", dt, _art_stance())
-	if previous_mode != mode or mode in ["nova", "transition"] or had_stones:
+	if previous_mode != mode or mode == "nova" or had_stones:
 		queue_redraw()
 
 
 func _art_stance() -> String:
+	match mode:
+		"windup", "lunge", "cast":
+			return "strike"
+		"recover":
+			if archetype == "wraith_weaver" and clock > 0.80:
+				return "strike"
 	return ""
 
 
@@ -205,7 +221,10 @@ func _telegraph(attack_id: String, seconds: float, area_radius: float = 0.0) -> 
 	if LUNGES.has(pattern):
 		var travel: Vector2 = LUNGES[pattern]
 		warning_length = travel.x * travel.y + body_radius + 33.0
-	var ray := PhysicsRayQueryParameters2D.create(global_position, global_position + locked_dir * warning_length, 3)
+	# Fan projectiles cross open water. Their warning resumes on the far bank
+	# after the ground mesh clips the pit out of its surface.
+	var blocker_mask := 1 if pattern == "fan" or pattern == "wraith_weaver" else 3
+	var ray := PhysicsRayQueryParameters2D.create(global_position, global_position + locked_dir * warning_length, blocker_mask)
 	var contact := get_world_2d().direct_space_state.intersect_ray(ray)
 	if not contact.is_empty():
 		warning_length = maxf(1.0, global_position.distance_to(contact.position) - 5.0)
@@ -323,6 +342,8 @@ func _apply_damage(amount: int, crit: bool, backstab: bool, wall: bool) -> void:
 	armor -= absorb
 	var actual: int = mini(hp - _minimum_health(), amount - absorb)
 	hp -= actual
+	if actual > 0:
+		_trail_hold = 0.14
 	rig.hit_flash()
 	queue_redraw()
 	RunManager.total_damage_dealt += actual + absorb
@@ -404,27 +425,26 @@ func _tick_effects(dt: float) -> void:
 
 
 func telegraph_color() -> Color:
-	match pattern:
-		"ashen_bombardier": return Color("#e9a23c")
-		"shade_stalker", "fury_dash", "triple_dash", "spiral", "nova", "summon": return Color("#af68df")
-		"fan", "wraith_weaver": return Color("#be72c8")
-		_: return Color("#eb5357")
+	return Color("#d86eff") if archetype == "nyxara" else Color("#ff3b5c")
 
 
 func _draw() -> void:
 	if archetype != "nyxara" and (hp < max_hp or is_elite):
-		var y := -rig.height - 4.0
-		draw_rect(Rect2(-19, y, 38, 5), Color("#100e19"))
-		draw_rect(Rect2(-18, y+1, 36.0*hp/max_hp, 3), Color("#e85d74"))
+		var y := -rig.height - 13.0
+		draw_rect(Rect2(-24, y, 48, 11), Color("#140e1b"))
+		draw_line(Vector2(-23, y + 1), Vector2(23, y + 1), Color("#735861"), 1)
+		draw_rect(Rect2(-22, y + 2, 44.0 * _trail_hp / max_hp, 7), Color("#fff1da"))
+		draw_rect(Rect2(-22, y + 2, 44.0 * hp / max_hp, 7), Color("#ed3153"))
+		draw_rect(Rect2(-22, y + 2, 44.0 * hp / max_hp, 2), Color("#ff8b89"))
 		if armor > 0:
-			draw_rect(Rect2(-19, y-5, 38, 4), Color("#100e19"))
-			draw_rect(Rect2(-18, y-4, 36.0*armor/max_armor, 2), Color("#ffd172"))
+			draw_rect(Rect2(-24, y-5, 48, 5), Color("#100e19"))
+			draw_rect(Rect2(-22, y-4, 44.0*armor/max_armor, 3), Color("#ffd172"))
 	for i: int in stones.size():
 		var angle: float = elapsed * 2.4 + TAU*i/stones.size()
 		BloodstonePickup.draw_crystal(self, Vector2(cos(angle)*26, -60+sin(angle)*9), 0.65)
 	var index: int = 0
 	for id: String in statuses:
-		draw_circle(Vector2(-18 + index * 10, -rig.height - 12.0), 4, STATUS_COLORS[id], true, -1, true)
+		draw_circle(Vector2(-18 + index * 10, -rig.height - 25.0), 4, STATUS_COLORS[id], true, -1, true)
 		index += 1
 
 

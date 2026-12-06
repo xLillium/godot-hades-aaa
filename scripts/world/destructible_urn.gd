@@ -6,11 +6,13 @@ var age: float = 0.0
 var pieces: Array[Vector2] = []
 var healing: bool = false
 var pottery: Texture2D
+var sanctum: bool = false
 
 
 func _ready() -> void:
 	add_child(StyxContactShadow.new(20.0))
-	pottery = AssetRegistry.get_texture("sprites/prop_urn_cluster.png")
+	if not sanctum:
+		pottery = AssetRegistry.get_texture("sprites/prop_urn_cluster.png")
 	collision_layer = 64
 	collision_mask = 0
 	add_to_group("urns")
@@ -63,6 +65,9 @@ func _draw() -> void:
 	if pottery != null:
 		draw_texture_rect(pottery, Rect2(-29, -54, 58, 58), false)
 		return
+	if sanctum:
+		_marble_urn()
+		return
 	var ink: Color = Color("#211822")
 	for hand: int in [-1, 1]:
 		draw_arc(Vector2(hand*12, -34), 7, 0, TAU, 16, ink, 5, true)
@@ -77,3 +82,23 @@ func _draw() -> void:
 		draw_line(Vector2(-10+j*5, -25), Vector2(-8+j*4, -20), Color("#553b39"), 2, true)
 	draw_line(Vector2(-10, -46), Vector2(10, -46), Color("#f4bd74"), 3, true)
 	draw_line(Vector2(-12, -26), Vector2(-10, -21), Color("#f6c184"), 2, true)
+
+
+func _marble_urn() -> void:
+	var gold := Color("#cda859")
+	var sage := Color("#829c89")
+	for side: int in [-1, 1]:
+		draw_arc(Vector2(side*12,-32), 7, 0, TAU, 20, sage, 4.0, true)
+		draw_arc(Vector2(side*12,-32), 7, PI, TAU, 12, gold, 2, true)
+	var body := PackedVector2Array([Vector2(-10,-47),Vector2(10,-47),Vector2(6,-40),
+			Vector2(15,-32),Vector2(17,-24),Vector2(13,-15),Vector2(4,-6),Vector2(7,-2),
+			Vector2(-7,-2),Vector2(-4,-6),Vector2(-13,-15),Vector2(-17,-24),Vector2(-15,-32),Vector2(-6,-40)])
+	var glaze := PackedColorArray()
+	for point: Vector2 in body:
+		glaze.append(sage.lerp(Color("#fff0cc"), clampf(0.65+point.x*0.027,0,1)))
+	draw_polygon(body, glaze)
+	draw_line(Vector2(-10,-47), Vector2(10,-47), gold, 3.0, true)
+	draw_arc(Vector2(0,-35), 16, 0.38, PI-0.38, 18, gold, 2, true)
+	for j: int in 5:
+		var leaf := Vector2(-10+j*4, -26+sin(j*PI/4)*3.0)
+		draw_colored_polygon(PackedVector2Array([leaf,leaf+Vector2(1,-5),leaf+Vector2(5,-6),leaf+Vector2(4,-2)]), Color("#62917c"))

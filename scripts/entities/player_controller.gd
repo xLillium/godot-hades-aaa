@@ -74,6 +74,7 @@ func _ready() -> void:
 	rig = StyxActorRig.new()
 	rig.identity = "kaelen"
 	add_child(rig)
+	_refresh_room_lighting()
 	max_charges = SaveManager.get_dash_charge_count()
 	dash_charges = max_charges
 	bloodstones = RunManager.max_bloodstones
@@ -97,6 +98,9 @@ func enter_room(where: Vector2, new_life: bool) -> void:
 	# A new chamber accepts a fresh button press while held movement continues.
 	_script_actions.clear()
 	rig.position = Vector2.ZERO
+	rig.impact_frames = 0
+	rig.pose(Vector2.ZERO, aim, 0.0, false, 0.0)
+	_refresh_room_lighting()
 	state = "idle"
 	_dash_time = 0.0
 	_iframes = 0.0
@@ -114,6 +118,12 @@ func enter_room(where: Vector2, new_life: bool) -> void:
 	if new_life:
 		wrath = 0.0
 	publish_meters()
+
+
+func _refresh_room_lighting() -> void:
+	var room := get_parent().get_parent() as ChamberBuilder
+	if room != null:
+		rig.set_biome(room.biome_id)
 
 
 func set_scripted_input(move_vec: Vector2, aim_world: Vector2, actions: Dictionary) -> void:
@@ -190,7 +200,7 @@ func _process(delta: float) -> void:
 		remaining -= step
 		if not can_process():
 			break
-	var stance := "strike" if _is_melee() else state
+	var stance := state
 	var look := _swing_dir if _is_melee() else (_dash_dir if state == "dash" else aim)
 	var extension := 0.0
 	if _is_melee():
@@ -198,7 +208,13 @@ func _process(delta: float) -> void:
 		var plant := smoothstep(_windup * 0.67, _windup + _active * 0.24, _step_time)
 		var recoil := smoothstep(_windup + _active, _windup + _active + _recovery, _step_time)
 		extension = plant * (1.0 - recoil * 0.80)
-	rig.pose(velocity, look, extension, false, delta, stance)
+		if _step_time < _windup:
+			stance = "windup"
+		elif _step_time <= _windup + _active or rig.impact_frames > 0:
+			stance = "strike"
+		else:
+			stance = "recover"
+	rig.pose(velocity, look, extension, stance == "windup", delta, stance)
 	if had_stroke or _is_melee() or not _ghosts.is_empty():
 		queue_redraw()
 
@@ -237,8 +253,14 @@ func _tick(dt: float) -> void:
 		_ghost_time -= dt
 		if _ghost_time <= 0.0:
 			_ghost_time = config.dash_ghost_interval
-			var ghost_art := rig.strike_art if state == "dash_strike" else rig.dash_art
-			_ghosts.append({"at": global_position, "life": 0.18, "left": _dash_dir.x < 0.0, "art": ghost_art})
+			var ghost_pose := Transform2D.IDENTITY
+			var ghost_art: Texture2D
+			if rig.sprite != null:
+				ghost_pose = rig.transform * rig.sprite.transform
+				if rig.sprite.flip_h:
+					ghost_pose.x = -ghost_pose.x
+				ghost_art = rig.sprite.texture
+			_ghosts.append({"at": global_position, "life": 0.18, "pose": ghost_pose, "art": ghost_art})
 			EventBus.vfx_requested.emit("dash_ghost", global_position, _dash_dir, Color("#ae7bfa"), 1.0)
 		if grants_deflect("dash"):
 			_deflect_near(90.0, _dash_dir)
@@ -290,6 +312,7 @@ func _consume(action: String) -> bool:
 		_last_floor = global_position
 		_dash_contacts.clear()
 		state = "dash"
+		rig.pose(velocity, _dash_dir, 0.0, false, 0.0, "dash")
 		dash_charges -= 1
 		if _recharge <= 0.0:
 			_recharge = config.dash_cooldown
@@ -402,7 +425,8 @@ func _start_swing(dash_strike: bool) -> void:
 	_swing_dir = aim
 	_step_time = 0.0
 	_touched.clear()
-	rig.pose(velocity, _swing_dir, 0.0, false, 0.0, "strike")
+	rig.impact_frames = 0
+	rig.pose(velocity, _swing_dir, 0.0, not dash_strike, 0.0, "strike" if dash_strike else "windup")
 	var slash_id: String = "dash_strike" if dash_strike else "slash_%d" % _combo
 	var slash_tint: Color = _slot_tint("attack", Color("#ff8a34"))
 	EventBus.sfx_requested.emit("blade_swing_%d" % (1 if dash_strike else _combo), global_position, 0.06)
@@ -489,6 +513,8 @@ func strike_enemy(enemy: EnemyBase, slot: String, base: int, impulse: Vector2, i
 	var amount: int = int(hit.get("damage", base))
 	var landed: bool = enemy.receive_hit(amount, hit.get("knockback", impulse), origin, bool(hit.get("crit", false)), bool(hit.get("backstab", false)))
 	if landed:
+		if slot == "attack" and _is_melee():
+			rig.impact_frames = 2
 		add_wrath(2.0 + amount * 0.035)
 		for status: String in hit.get("statuses", []):
 			if status_resolver.is_valid():
@@ -590,9 +616,11 @@ func _draw() -> void:
 		var foot: Vector2 = to_local(ghost.at)
 		var art: Texture2D = ghost.art
 		if art != null:
-			var size_px := art.get_size() * (rig.height * (0.96 if art == rig.strike_art else 0.83) / (art.get_height() - 20))
-			draw_set_transform(foot, 0, Vector2(-1 if bool(ghost.left) else 1, 1))
-			draw_texture_rect(art, Rect2(-size_px*Vector2(0.5, 0.96), size_px), false, Color(0.79, 0.48, 1.0, float(ghost.life)*3.2))
+			var pose: Transform2D = ghost.pose
+			pose.origin += foot
+			draw_set_transform_matrix(pose)
+			var size_px := art.get_size()
+			draw_texture_rect(art, Rect2(-size_px.x*0.5, 10.0-size_px.y, size_px.x, size_px.y), false, Color(0.79, 0.48, 1.0, float(ghost.life)*3.2))
 			continue
 		draw_set_transform(foot, 0.0, Vector2(0.43, 1.0))
 		var tint: Color = Color(0.54, 0.32, 0.86, float(ghost.life) * 2.0)

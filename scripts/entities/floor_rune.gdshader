@@ -24,18 +24,25 @@ void fragment() {
 		travel = ground.x;
 		boundary = max(max(-ground.x, ground.x - reach), abs(ground.y) - half_width);
 	}
-	float aa = max(fwidth(boundary), 0.8);
+	float aa = max(fwidth(boundary) * 0.7, 0.65);
 	float inside = 1.0 - smoothstep(-aa, aa, boundary);
-	float charged = reach * progress;
-	// Thin pigment gathers in the grooves. Short incisions echo the stone's carved border.
-	float grain = sin(ground.y * 0.29 + sin(ground.x * 0.13)) * sin(ground.x * 0.17);
-	float wash = 0.11 + 0.022 * grain + 0.06 * (1.0 - smoothstep(charged - 4.0, charged, travel));
-	float edge = 1.0 - smoothstep(0.0, 4.0 + aa, abs(boundary + 1.4));
-	float chisel = smoothstep(0.71, 0.97, cos(ground.x * 0.19 + ground.y * 0.23));
-	wash += 0.055 * chisel * (1.0 - smoothstep(0.0, 2.2, abs(boundary + 8.0)));
-	float pulse = 0.5 + 0.5 * sin(progress * 13.0 - 1.0);
-	float wave = (1.0 - smoothstep(0.0, 5.0 + aa, abs(travel - charged))) * inside;
-	float density = max(wash * inside, max((0.39 + 0.16 * pulse) * edge, 0.57 * wave));
-	vec3 hue = pigment.rgb * mix(0.79, 1.06, max(edge, wave));
-	COLOR = vec4(hue, min(density, 0.58) * COLOR.a * pigment.a);
+	float swept = reach * progress - travel;
+	float fill = smoothstep(-2.0, 3.0, swept);
+	float wave = (1.0 - smoothstep(1.0, 4.5, abs(swept))) * inside;
+	float bevel = 1.0 - smoothstep(4.0 - aa, 4.0 + aa, abs(boundary));
+	float inlay = 1.0 - smoothstep(1.6 - aa, 1.6 + aa, abs(boundary + 0.8));
+	float marks = 0.0;
+	if (shape == 2) {
+		// The chevron tips and the charging wave both travel toward the landing.
+		float tooth = mod(ground.x + abs(ground.y) * 0.82 - progress * 128.0 + 32.0, 64.0) - 32.0;
+		float wings = 1.0 - smoothstep(half_width * 0.48, half_width * 0.65, abs(ground.y));
+		marks = (1.0 - smoothstep(2.4, 4.8, abs(tooth))) * wings * smoothstep(0.0, 12.0, -boundary);
+	}
+	float flash = smoothstep(0.87, 0.99, progress);
+	float etching = max(inlay, max(marks, wave * 0.78));
+	vec3 enamel = mix(pigment.rgb * 1.28, vec3(1.35, 1.22, 1.14), flash);
+	vec3 hue = mix(pigment.rgb, vec3(0.028, 0.010, 0.040), bevel);
+	hue = mix(hue, enamel, etching);
+	float alpha = max(inside * (0.12 + 0.20 * fill + 0.08 * flash), max(bevel * 0.92, etching * 0.94));
+	COLOR = vec4(hue, alpha * COLOR.a * pigment.a);
 }

@@ -69,6 +69,10 @@ func load_chamber_by_id(id: String) -> void:
 		return
 	var new_life: bool = index == 0 or chamber_id == StyxChamberData.IDS[0]
 	if is_instance_valid(chamber):
+		# The persistent effect pool uses world coordinates shared by successive rooms.
+		var effects := get_node_or_null("../VfxManager") as VfxManager
+		if effects != null:
+			effects.clear_all()
 		if is_instance_valid(player):
 			player.reparent(self)
 		remove_child(chamber)

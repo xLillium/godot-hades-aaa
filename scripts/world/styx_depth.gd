@@ -12,12 +12,12 @@ func _ready() -> void:
 	var glaze := ShaderMaterial.new()
 	glaze.shader = PIGMENT
 	glaze.set_shader_parameter("molten", volcanic)
+	glaze.set_shader_parameter("elysium", biome == "sanctum")
 	material = glaze
 
 
 ## One continuous painted surface is visible through every opening in the floor.
 func _draw() -> void:
-	var tile := AssetRegistry.get_texture("tiles/tile_asphodel_lava.png" if volcanic else "tiles/tile_styx_abyss.png")
 	var size_px := Vector2(ChamberBuilder.PAINT_SIZE) * ChamberBuilder.BAKE_WORLD_SCALE
 	var sea := Rect2(-size_px * 0.5, size_px)
 	var corners := PackedVector2Array([sea.position, Vector2(sea.end.x, sea.position.y), sea.end, Vector2(sea.position.x, sea.end.y)])
@@ -25,7 +25,9 @@ func _draw() -> void:
 	var repeat_size := Vector2(706, 412) if volcanic else Vector2(932, 554)
 	for p: Vector2 in corners:
 		uv.append(Vector2(p.x + 0.23 * p.y, p.y) / repeat_size)
-	var tint := Color(0.88, 0.80, 0.78) if volcanic else Color("#cddafa")
 	if biome == "sanctum":
-		tint = Color(0.81, 1.06, 1.23)
+		draw_polygon(corners, PackedColorArray([Color.WHITE]), uv)
+		return
+	var tile := AssetRegistry.get_texture("tiles/tile_asphodel_lava.png" if volcanic else "tiles/tile_styx_abyss.png")
+	var tint := Color(1.18, 1.04, 0.88) if volcanic else Color("#cddafa")
 	draw_polygon(corners, PackedColorArray([tint]), uv, tile)

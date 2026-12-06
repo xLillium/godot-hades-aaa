@@ -17,7 +17,7 @@ func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape
 	global_rotation = heading.angle() if shape != Shape.DISC else 0.0
 	# Geometry is in world pixels so the feather width stays consistent at every attack range.
 	var half_arc := deg_to_rad(arc * 0.5)
-	var pad := 4.0
+	var pad := 6.0 # Includes the dark outer bevel and its antialiased edge.
 	var extent := Vector2.ONE * (reach + pad)
 	_bounds = Rect2(-extent, extent * 2.0)
 	if shape != Shape.DISC:

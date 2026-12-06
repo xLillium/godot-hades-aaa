@@ -11,6 +11,7 @@ var unlocked: bool = false:
 		unlocked = value
 		queue_redraw()
 var mirrored: bool = false
+var sanctum: bool = false
 var sigil: Node2D
 var door_art: Texture2D
 var shrine_art: Texture2D
@@ -29,7 +30,7 @@ func _ready() -> void:
 	shape.shape = disc
 	add_child(shape)
 	if kind == "door":
-		door_art = AssetRegistry.get_texture("sprites/prop_exit_door.png")
+		door_art = AssetRegistry.get_texture("sprites/prop_sanctum_parapet.png" if sanctum else "sprites/prop_exit_door.png")
 	elif kind == "mirror":
 		shrine_art = AssetRegistry.get_texture("sprites/prop_hub_mirror_shrine.png")
 	elif kind == "boon":
@@ -77,7 +78,9 @@ func _p(points: PackedVector2Array, tint: Color) -> void:
 func _draw() -> void:
 	match kind:
 		"door":
-			if door_art != null:
+			if sanctum:
+				_elysian_gate()
+			elif door_art != null:
 				draw_set_transform(Vector2.ZERO, 0, Vector2(-1 if mirrored else 1, 1))
 				draw_texture_rect(door_art, Rect2(-94, -206, 188, 216), false, Color.WHITE if unlocked else Color("#a9a4ac"))
 			else:
@@ -106,6 +109,32 @@ func _draw() -> void:
 			draw_arc(Vector2.ZERO, 38, 0, TAU, 38, tint, 2, true)
 			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 			sigil.queue_redraw()
+
+
+func _elysian_gate() -> void:
+	var sill := Vector2(0, 7)
+	var rise := Vector2(0, -141)
+	var gold := Color("#e6c373")
+	var vault := PackedVector2Array([sill + Vector2(-51,0), rise + Vector2(-51,0)])
+	for j: int in range(1, 21):
+		var ray := Vector2.from_angle(PI + PI*j/20.0)
+		vault.append(rise + ray*Vector2(51, 53))
+	vault.append(sill + Vector2(51, 0))
+	draw_colored_polygon(vault, Color("#446e6b"))
+	draw_polyline(vault, Color("#d8d5bc"), 10, true)
+	draw_polyline(vault, gold, 2.4, true)
+	for side: int in [-1, 1]:
+		draw_set_transform(Vector2(side*54, 7), 0, Vector2(side, 1))
+		draw_texture_rect(door_art, Rect2(-39,-158,96,164), false)
+	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+	var pediment := PackedVector2Array([Vector2(-74,-156),Vector2(0,-201),Vector2(74,-156)])
+	draw_colored_polygon(pediment, Color("#d8d5bc"))
+	draw_polyline(pediment, gold, 3.2, true)
+	draw_line(pediment[0], pediment[2], Color("#95a990"), 6, true)
+	draw_arc(Vector2(0,-163), 13, PI, TAU, 22, gold, 3, true)
+	for j: int in 7:
+		var r := Vector2.from_angle(PI + (j + 0.5)*PI/7.0)
+		draw_line(Vector2(0,-163)+r*16, Vector2(0,-163)+r*22, gold, 2, true)
 
 
 func _gate(factor: float = 1.0) -> void:
