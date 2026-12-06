@@ -47,13 +47,15 @@ const RARITY_COLORS: Dictionary = {
 }
 ## High-luminance rarity text tints for reading on obsidian cards (frames keep RARITY_COLORS).
 const RARITY_TEXT_COLORS: Dictionary = {
-	"Common": Color(0.902, 0.835, 0.722, 1.0), # #e6d5b8
-	"Rare": Color(0.478, 0.769, 1.0, 1.0), # #7ac4ff
-	"Epic": Color(0.839, 0.6, 1.0, 1.0), # #d699ff
-	"Heroic": Color(1.0, 0.478, 0.596, 1.0), # #ff7a98
-	"Legendary": Color(1.0, 0.76, 0.36, 1.0),
-	"Duo": Color(0.431, 1.0, 0.918, 1.0) # #6effea
+	"Common": Color(0.91, 0.847, 0.729, 1.0), # #e8d8ba
+	"Rare": Color(0.541, 0.816, 1.0, 1.0), # #8ad0ff
+	"Epic": Color(0.875, 0.659, 1.0, 1.0), # #dfa8ff
+	"Heroic": Color(1.0, 0.541, 0.651, 1.0), # #ff8aa6
+	"Legendary": Color(1.0, 0.78, 0.40, 1.0),
+	"Duo": Color(0.471, 1.0, 0.925, 1.0) # #78ffec
 }
+## Warm ivory (#f6f0e2) for boon names in dense build lists (Run Summary).
+const NAME_IVORY: Color = Color(0.965, 0.941, 0.886, 1.0)
 const RARITY_MULT: Dictionary = {
 	"Common": 1.0, "Rare": 1.3, "Epic": 1.6, "Heroic": 1.9, "Legendary": 2.2, "Duo": 1.5
 }
@@ -536,7 +538,8 @@ static func draw_diamond(ci: CanvasItem, center: Vector2, half: Vector2, fill: C
 	if half.x < 1.0 or half.y < 1.0:
 		return
 	var pts: PackedVector2Array = diamond_points(center, half)
-	ci.draw_colored_polygon(pts, fill)
+	# 4-point fill as a batched primitive (no per-diamond polygon draw call).
+	ci.draw_primitive(pts, PackedColorArray([fill, fill, fill, fill]), PackedVector2Array())
 	if border_w > 0.0:
 		ci.draw_polyline(closed(diamond_points(center, half + Vector2(border_w, border_w) * 0.7)), INK, border_w + 3.0, true)
 		ci.draw_polyline(closed(pts), border, border_w, true)
@@ -584,24 +587,35 @@ static func draw_ornate_frame(ci: CanvasItem, r: Rect2, fill: Color, trim: Color
 
 static func draw_greek_key(ci: CanvasItem, r: Rect2, color: Color, line_w: float = 2.0) -> void:
 	## Continuous meander band filling `r` horizontally (unit = band height).
+	## Perf: every rule + meander segment goes into ONE draw_multiline command (1 draw call),
+	## instead of one antialiased polyline per meander (~40-90 draw calls per band).
 	var h: float = r.size.y
 	if h < 6.0 or r.size.x < h:
 		return
 	var inset: float = h * 0.18
 	var u: float = h - inset * 2.0
 	var y0: float = r.position.y + inset
-	ci.draw_line(Vector2(r.position.x, r.position.y), Vector2(r.end.x, r.position.y), color, line_w, true)
-	ci.draw_line(Vector2(r.position.x, r.end.y), Vector2(r.end.x, r.end.y), color, line_w, true)
 	var count: int = int(floor(r.size.x / (u * 1.25)))
 	var step: float = r.size.x / float(maxi(count, 1))
+	var segs: PackedVector2Array = PackedVector2Array()
+	segs.resize(4 + count * 14)
+	segs[0] = Vector2(r.position.x, r.position.y)
+	segs[1] = Vector2(r.end.x, r.position.y)
+	segs[2] = Vector2(r.position.x, r.end.y)
+	segs[3] = Vector2(r.end.x, r.end.y)
+	var w: int = 4
 	for i: int in range(count):
 		var x: float = r.position.x + float(i) * step + (step - u) * 0.5
-		var pts: PackedVector2Array = PackedVector2Array([
+		var pts: Array[Vector2] = [
 			Vector2(x, y0 + u), Vector2(x, y0), Vector2(x + u, y0), Vector2(x + u, y0 + u * 0.78),
 			Vector2(x + u * 0.28, y0 + u * 0.78), Vector2(x + u * 0.28, y0 + u * 0.3),
 			Vector2(x + u * 0.68, y0 + u * 0.3), Vector2(x + u * 0.68, y0 + u * 0.55)
-		])
-		ci.draw_polyline(pts, color, line_w, true)
+		]
+		for k: int in range(7):
+			segs[w] = pts[k]
+			segs[w + 1] = pts[k + 1]
+			w += 2
+	ci.draw_multiline(segs, color, line_w, true)
 
 
 static func draw_filigree_rule(ci: CanvasItem, center: Vector2, half_w: float, color: Color) -> void:
@@ -679,7 +693,7 @@ static func draw_shimmer(ci: CanvasItem, r: Rect2, phase: float, color: Color, b
 		ci.draw_primitive(PackedVector2Array([Vector2(x1, r.position.y), Vector2(x2, r.position.y), Vector2(xs2, r.end.y), Vector2(xs1, r.end.y)]), PackedColorArray([color, clear, clear, color]), PackedVector2Array())
 
 
-static func draw_parchment_frame(ci: CanvasItem, r: Rect2, accent: Color, seed_val: int = 7) -> void:
+static func draw_parchment_frame(ci: CanvasItem, r: Rect2, accent: Color, seed_val: int = 7, flourish: bool = true) -> void:
 	## Cracked parchment dialogue/summary box with double gold rim, ember foot band and flourish.
 	if r.size.x < 60.0 or r.size.y < 40.0:
 		return
@@ -711,6 +725,8 @@ static func draw_parchment_frame(ci: CanvasItem, r: Rect2, accent: Color, seed_v
 	var foot: Rect2 = Rect2(Vector2(r.position.x - 4.0, r.end.y + 7.0), Vector2(r.size.x + 8.0, 7.0))
 	draw_quad_hgradient(ci, foot, BLOOD, EMBER.lerp(accent, 0.25))
 	ci.draw_rect(foot.grow(1.0), INK, false, 2.0)
+	if not flourish:
+		return
 	# Top-right gold flourish scroll.
 	var tr: Vector2 = Vector2(r.end.x, r.position.y)
 	for k: int in range(3):
@@ -722,9 +738,19 @@ static func draw_parchment_frame(ci: CanvasItem, r: Rect2, accent: Color, seed_v
 
 
 static func draw_ember_particles(ci: CanvasItem, r: Rect2, t: float, count: int, color: Color, seed_val: int = 3) -> void:
-	## Deterministic rising embers (no allocation per frame beyond the rng).
+	## Deterministic rising embers. Perf: all halos + cores are emitted as ONE vertex-coloured
+	## triangle array (1 draw call) instead of 2 draw_circle polygons per ember (~140 calls).
+	if count <= 0 or color.a <= 0.001:
+		return
+	_ensure_ember_mesh(count)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = seed_val
+	var per: int = (EMBER_SEGMENTS + 1) * 2
+	var pts: PackedVector2Array = PackedVector2Array()
+	var cols: PackedColorArray = PackedColorArray()
+	pts.resize(per * count)
+	cols.resize(per * count)
+	var core_col: Color = color.lightened(0.35)
 	for i: int in range(count):
 		var sx: float = rng.randf()
 		var speed: float = rng.randf_range(0.04, 0.14)
@@ -732,11 +758,55 @@ static func draw_ember_particles(ci: CanvasItem, r: Rect2, t: float, count: int,
 		var size_px: float = rng.randf_range(1.2, 3.8)
 		var off: float = rng.randf()
 		var life: float = fposmod(off + t * speed, 1.0)
-		var px: float = r.position.x + sx * r.size.x + sin(t * 1.3 + off * 12.0) * sway
-		var py: float = r.end.y - life * r.size.y
+		var p: Vector2 = Vector2(r.position.x + sx * r.size.x + sin(t * 1.3 + off * 12.0) * sway, r.end.y - life * r.size.y)
 		var a: float = sin(life * PI) * color.a
-		ci.draw_circle(Vector2(px, py), size_px * 2.4, with_alpha(color, a * 0.18))
-		ci.draw_circle(Vector2(px, py), size_px, with_alpha(color.lightened(0.35), a))
+		var halo: Color = Color(color.r, color.g, color.b, a * 0.18)
+		var core: Color = Color(core_col.r, core_col.g, core_col.b, a)
+		var base: int = i * per
+		# Halo fan (centre + ring), then core fan.
+		pts[base] = p
+		cols[base] = halo
+		var hr: float = size_px * 2.4
+		for j: int in range(EMBER_SEGMENTS):
+			pts[base + 1 + j] = p + _ember_dirs[j] * hr
+			cols[base + 1 + j] = halo
+		var cb: int = base + EMBER_SEGMENTS + 1
+		pts[cb] = p
+		cols[cb] = core
+		for j2: int in range(EMBER_SEGMENTS):
+			pts[cb + 1 + j2] = p + _ember_dirs[j2] * size_px
+			cols[cb + 1 + j2] = core
+	var idx: PackedInt32Array = _ember_indices.slice(0, count * EMBER_SEGMENTS * 6)
+	RenderingServer.canvas_item_add_triangle_array(ci.get_canvas_item(), idx, pts, cols)
+
+
+const EMBER_SEGMENTS: int = 10
+static var _ember_dirs: PackedVector2Array = PackedVector2Array()
+static var _ember_indices: PackedInt32Array = PackedInt32Array()
+static var _ember_capacity: int = 0
+
+
+static func _ensure_ember_mesh(count: int) -> void:
+	if _ember_dirs.is_empty():
+		for j: int in range(EMBER_SEGMENTS):
+			_ember_dirs.append(Vector2.from_angle(TAU * float(j) / float(EMBER_SEGMENTS)))
+	if count <= _ember_capacity:
+		return
+	var per: int = (EMBER_SEGMENTS + 1) * 2
+	for i: int in range(_ember_capacity, count):
+		for fan: int in range(2):
+			var c: int = i * per + fan * (EMBER_SEGMENTS + 1)
+			for j: int in range(EMBER_SEGMENTS):
+				_ember_indices.append_array(PackedInt32Array([c, c + 1 + j, c + 1 + (j + 1) % EMBER_SEGMENTS]))
+	_ember_capacity = count
+
+
+static func crest_texture(god_id: String) -> Texture2D:
+	## HD classical god crest (assets/icons/crest_<god>.png); null when missing.
+	var key: String = god_id.to_lower().strip_edges()
+	if key.is_empty():
+		return null
+	return AssetRegistry.get_texture("icons/crest_%s.png" % key)
 
 
 static func draw_texture_fit(ci: CanvasItem, tex: Texture2D, r: Rect2, bottom_align: bool = true, modulate: Color = Color.WHITE) -> void:

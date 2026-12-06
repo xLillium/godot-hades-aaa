@@ -15,6 +15,7 @@ var god_id: String = "zeus"
 var _offers: Array[Dictionary] = []
 var _cards: Array[BoonCard] = []
 var _portrait: Texture2D = null
+var _crest: Texture2D = null
 var _accent: Color = UnderworldTheme.GOLD
 var _resolving: bool = false
 var _card_root: Control = null
@@ -74,6 +75,7 @@ func _open_with(offers: Array[Dictionary]) -> void:
 	_intro = 0.0
 	_accent = UnderworldTheme.CRIMSON_BRIGHT if mode == "pom" else UnderworldTheme.god_color(god_id)
 	_portrait = null if mode == "pom" else UnderworldTheme.portrait_texture(god_id)
+	_crest = null if mode == "pom" else UnderworldTheme.crest_texture(god_id)
 	for c: BoonCard in _cards:
 		c.queue_free()
 	_cards.clear()
@@ -229,10 +231,17 @@ func _draw() -> void:
 
 func _draw_header(off: Vector2, e: float) -> void:
 	var crest_c: Vector2 = off + Vector2(CARD_X + 62.0, 150.0)
-	UnderworldTheme.draw_bevel_diamond(self, crest_c, 58.0, UnderworldTheme.OBSIDIAN, _accent, 0.35)
 	if mode == "pom":
+		UnderworldTheme.draw_bevel_diamond(self, crest_c, 58.0, UnderworldTheme.OBSIDIAN, _accent, 0.35)
 		_draw_pom(crest_c, 30.0)
+	elif _crest != null:
+		# Real HD classical god crest (its own gilded diamond frame), haloed in the god's colour.
+		UnderworldTheme.draw_radial_glow(self, crest_c, 120.0, UnderworldTheme.with_alpha(_accent.lerp(UnderworldTheme.GOLD_BRIGHT, 0.35), 0.55 * e), 8)
+		UnderworldTheme.draw_diamond(self, crest_c + Vector2(4.0, 7.0), Vector2(64.0, 64.0), UnderworldTheme.with_alpha(Color(0.0, 0.0, 0.0, 1.0), 0.5 * e), UnderworldTheme.INK, 0.0)
+		var cs: float = 136.0
+		draw_texture_rect(_crest, Rect2(crest_c - Vector2(cs, cs) * 0.5, Vector2(cs, cs)), false, Color(1.06, 1.06, 1.06, e))
 	else:
+		UnderworldTheme.draw_bevel_diamond(self, crest_c, 58.0, UnderworldTheme.OBSIDIAN, _accent, 0.35)
 		UnderworldTheme.draw_emblem(self, god_id, crest_c, 32.0, _accent, true)
 	var x: float = crest_c.x + 92.0
 	var kicker: String = "A GIFT OF POWER" if mode == "pom" else "BLESSINGS OF OLYMPUS"
@@ -251,28 +260,42 @@ func _draw_header(off: Vector2, e: float) -> void:
 
 
 func _draw_footer(off: Vector2) -> void:
-	var y: float = off.y + 1012.0
-	var x: float = off.x + CARD_X + 30.0
+	var y: float = off.y + 1016.0
+	var x: float = off.x + CARD_X + 24.0
+	# Feathered obsidian strip so the legend reads over any portrait bloom.
+	var strip: Rect2 = Rect2(Vector2(x - 24.0, y - 32.0), Vector2(BoonCard.CARD_SIZE.x + 20.0, 60.0))
+	UnderworldTheme.draw_quad_hgradient(self, strip, UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.78), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.0))
 	x = _key_hint(Vector2(x, y), "W/S", "Choose")
-	x = _key_hint(Vector2(x + 34.0, y), "E", "Accept")
-	x = _key_hint(Vector2(x + 34.0, y), "1-%d" % maxi(_cards.size(), 1), "Quick Pick")
+	x = _key_hint(Vector2(x + 36.0, y), "E", "Accept")
+	x = _key_hint(Vector2(x + 36.0, y), "1-%d" % maxi(_cards.size(), 1), "Quick Pick")
 	if mode == "offer":
 		var note: String = "Core slot blessings replace the one you carry."
 		var f: Font = UnderworldTheme.body_medium_font()
-		draw_string(f, Vector2(x + 44.0, y + 8.0), note, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 21, UnderworldTheme.TEXT_DIM)
+		var nfs: int = 20
+		var room: float = off.x + CARD_X + BoonCard.CARD_SIZE.x - (x + 40.0)
+		while nfs > 16 and f.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1.0, nfs).x > room:
+			nfs -= 1
+		if f.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1.0, nfs).x <= room:
+			draw_string_outline(f, Vector2(x + 40.0, y + 8.0), note, HORIZONTAL_ALIGNMENT_LEFT, -1.0, nfs, 4, UnderworldTheme.INK)
+			draw_string(f, Vector2(x + 40.0, y + 8.0), note, HORIZONTAL_ALIGNMENT_LEFT, -1.0, nfs, UnderworldTheme.BONE.darkened(0.08))
 
 
 func _key_hint(pos: Vector2, key: String, action: String) -> float:
+	## Gold keycap (bright gold rim + glyph on obsidian) + 22px crisp ivory action label.
 	var f: Font = UnderworldTheme.display_font()
-	var kw: float = maxf(30.0, f.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20).x + 18.0)
-	var cap: Rect2 = Rect2(pos + Vector2(0.0, -18.0), Vector2(kw, 34.0))
-	draw_colored_polygon(UnderworldTheme.chamfer_points(cap, 7.0), UnderworldTheme.OBSIDIAN_MID)
-	draw_polyline(UnderworldTheme.closed(UnderworldTheme.chamfer_points(cap, 7.0)), UnderworldTheme.GOLD, 1.5, true)
-	UnderworldTheme.draw_text_centered(self, f, cap.get_center(), key, 20, UnderworldTheme.GOLD_BRIGHT)
+	var kfs: int = 22
+	var kw: float = maxf(36.0, f.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1.0, kfs).x + 22.0)
+	var cap: Rect2 = Rect2(pos + Vector2(0.0, -20.0), Vector2(kw, 38.0))
+	var pts: PackedVector2Array = UnderworldTheme.chamfer_points(cap, 7.0)
+	draw_colored_polygon(UnderworldTheme.chamfer_points(cap.grow(2.0), 8.0), UnderworldTheme.INK)
+	draw_colored_polygon(pts, Color(0.16, 0.12, 0.06, 1.0))
+	draw_polyline(UnderworldTheme.closed(pts), UnderworldTheme.GOLD_BRIGHT, 2.0, true)
+	UnderworldTheme.draw_text_centered(self, f, cap.get_center(), key, kfs, UnderworldTheme.GOLD_BRIGHT, 3)
 	var bf: Font = UnderworldTheme.body_font()
-	draw_string_outline(bf, Vector2(cap.end.x + 10.0, pos.y + 8.0), action, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, 4, UnderworldTheme.INK)
-	draw_string(bf, Vector2(cap.end.x + 10.0, pos.y + 8.0), action, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, UnderworldTheme.BONE)
-	return cap.end.x + 10.0 + bf.get_string_size(action, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22).x
+	var ivory: Color = Color(0.984, 0.965, 0.922, 1.0)
+	draw_string_outline(bf, Vector2(cap.end.x + 12.0, pos.y + 8.0), action, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, 5, UnderworldTheme.INK)
+	draw_string(bf, Vector2(cap.end.x + 12.0, pos.y + 8.0), action, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, ivory)
+	return cap.end.x + 12.0 + bf.get_string_size(action, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22).x
 
 
 func _draw_pom(c: Vector2, r: float) -> void:
