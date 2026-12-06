@@ -3,6 +3,8 @@ extends StaticBody2D
 
 const BRAZIER_FOOT := Vector2(43, 16)
 const LIGHT_RADIUS := 260.0
+const CAP_LIGHT := preload("res://scripts/world/pillar_cap.gdshader")
+static var _cap_material: ShaderMaterial
 
 var brazier: bool = true
 var burning: bool = false
@@ -56,6 +58,11 @@ func _ready() -> void:
 		stone.scale *= lerpf(0.94, 1.06, variation)
 		stone.flip_h = sin(position.x + position.y) < 0
 		stone.self_modulate = stone_tint
+		if biome_id in ["tartarus", "fury"]:
+			if _cap_material == null:
+				_cap_material = ShaderMaterial.new()
+				_cap_material.shader = CAP_LIGHT
+			stone.material = _cap_material
 	if brazier and biome_id != "asphodel" and bronze_art != null:
 		var extent := Vector2(60, 83) if biome_id == "hub" else Vector2(40, 55)
 		if biome_id == "sanctum":
@@ -114,15 +121,22 @@ func _process(dt: float) -> void:
 	clock += dt
 	if pool != null:
 		pool.modulate.a = 0.26 + 0.022 * sin(clock * 10.1) + 0.012 * sin(clock * 17.3)
-	var obscured := _covers(get_tree().get_first_node_in_group("player") as Node2D)
-	if not obscured:
-		obscured = _covers(get_tree().get_first_node_in_group("boss") as Node2D)
 	if burning:
 		queue_redraw()
+	refresh_cover(dt)
+
+
+func refresh_cover(dt: float) -> void:
+	var covers_player := _covers(get_tree().get_first_node_in_group("player") as Node2D)
+	var obscured := covers_player or _covers(get_tree().get_first_node_in_group("boss") as Node2D)
 	var target := 0.36 if obscured else 1.0
+	if covers_player and biome_id == "hub":
+		var room := get_parent().get_parent() as ChamberBuilder
+		if room != null and is_instance_valid(room.dialogue_overlay) and room.dialogue_overlay.is_visible_in_tree():
+			target = 0.0
 	if cover_alpha == target:
 		return
-	cover_alpha = lerpf(cover_alpha, target, 1.0 - exp(-14.0 * dt))
+	cover_alpha = target if dt == 0.0 or target == 0.0 else lerpf(cover_alpha, target, 1.0 - exp(-14.0 * dt))
 	if absf(cover_alpha - target) < 0.002:
 		cover_alpha = target
 	if stone != null:

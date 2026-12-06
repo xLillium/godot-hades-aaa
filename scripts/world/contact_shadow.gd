@@ -5,7 +5,7 @@ extends Sprite2D
 static var _disc: GradientTexture2D
 
 
-func _init(radius: float = 20.0, violet_pool: bool = false) -> void:
+func _init(radius: float = 20.0) -> void:
 	if _disc == null:
 		var ramp := Gradient.new()
 		ramp.offsets = PackedFloat32Array([0.0, 0.50, 0.78, 1.0])
@@ -23,11 +23,4 @@ func _init(radius: float = 20.0, violet_pool: bool = false) -> void:
 	position.y = 1.0
 	self_modulate = Color("#0a0814")
 	z_as_relative = false
-	z_index = 3
-	if violet_pool:
-		var glow := Sprite2D.new()
-		glow.texture = _disc
-		glow.self_modulate = Color("#713da075")
-		glow.scale = Vector2(1.95, 2.45)
-		glow.show_behind_parent = true
-		add_child(glow)
+	z_index = 1

@@ -75,6 +75,11 @@ func _p(points: PackedVector2Array, tint: Color) -> void:
 	draw_polyline(loop, Color("#120f1c"), 2.4, true)
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_UNPAUSED:
+		queue_redraw()
+
+
 func _draw() -> void:
 	match kind:
 		"door":
@@ -103,6 +108,9 @@ func _draw() -> void:
 				draw_circle(Vector2.ZERO, 10, Color("#e5b563"), true, -1, true)
 				draw_arc(Vector2.ZERO, 8, 0, TAU, 18, Color("#805133"), 2, true)
 		"boon":
+			var room := get_parent().get_parent() as ChamberBuilder
+			if get_tree().paused or (room != null and is_instance_valid(room.dialogue_overlay) and room.dialogue_overlay.is_visible_in_tree()):
+				return
 			var tint: Color = _god_color()
 			draw_texture_rect(FxMaterials.soft_dot_texture(), Rect2(-48, -19, 96, 38), false, Color(tint, 0.49))
 			draw_set_transform(Vector2.ZERO, 0, Vector2(1, 0.43))
