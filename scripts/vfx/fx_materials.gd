@@ -7,6 +7,7 @@ extends RefCounted
 static var _white_tex: ImageTexture = null
 static var _dot_tex: ImageTexture = null
 static var _streak_tex: ImageTexture = null
+static var _strike_tex: ImageTexture = null
 static var _ghost_tex: ImageTexture = null
 static var _explosion_tex: Texture2D = null
 static var _slash_tex: Texture2D = null
@@ -32,6 +33,7 @@ static func prewarm() -> void:
 	white_texture()
 	soft_dot_texture()
 	streak_texture()
+	strike_streak_texture()
 	ghost_texture()
 	explosion_texture()
 	slash_texture()
@@ -93,6 +95,24 @@ static func streak_texture() -> ImageTexture:
 				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
 		_streak_tex = ImageTexture.create_from_image(img)
 	return _streak_tex
+
+
+## Long crisp impact needle: +Y is the direction of travel (the emitter aligns it to velocity), so a faint
+## thread trails behind a solid hot head that closes to a point.
+static func strike_streak_texture() -> ImageTexture:
+	if _strike_tex == null:
+		var w: int = 8
+		var h: int = 64
+		var img: Image = Image.create(w, h, false, Image.FORMAT_RGBA8)
+		for y: int in range(h):
+			var fy: float = (float(y) + 0.5) / float(h)
+			var half: float = minf(lerpf(0.15, 1.0, fy / 0.8), (1.0 - fy) / 0.2)
+			var glow: float = clampf(fy * 1.5 + 0.12, 0.0, 1.0)
+			for x: int in range(w):
+				var fx: float = absf((float(x) + 0.5) / float(w) - 0.5) * 2.0
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf((half - fx) / 0.25, 0.0, 1.0) * glow))
+		_strike_tex = ImageTexture.create_from_image(img)
+	return _strike_tex
 
 
 ## Flat capsule silhouette used as the dash-ghost afterimage (tinted by the hit_flash shader).
