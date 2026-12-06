@@ -35,6 +35,7 @@ void fragment() {
 	float shape = smoothstep(0.38 + rise * 0.18, 0.62 + rise * 0.18, n);
 	float sides = smoothstep(0.0, 0.30, UV.x) * smoothstep(0.0, 0.30, 1.0 - UV.x);
 	float ends = smoothstep(0.0, 0.52, UV.y) * smoothstep(0.0, 0.20, 1.0 - UV.y);
-	float core = smoothstep(0.60, 0.76, n);
+	// A wide, gentle crest: pale hotspots would pull the eye away from the fight.
+	float core = smoothstep(0.60, 0.86, n);
 	COLOR = vec4(mix(body_color, crest_color, core), (shape * 0.72 + core * 0.28) * sides * ends * opacity);
 }

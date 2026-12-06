@@ -110,8 +110,10 @@ void fragment() {
 		// The river is backdrop: a deep ember red that never competes with telegraphs or blasts.
 		glaze = mix(vec3(dot(glaze, vec3(0.2126, 0.7152, 0.0722))), glaze, 0.92) * vec3(0.97, 0.88, 0.90);
 		// Openings inside the arena sit beside the fighters, so they glow a step lower still.
-		glaze *= mix(vec3(1.0), vec3(0.84, 0.76, 0.80), 1.0 - smoothstep(0.88, 1.08, shore));
-		glow = fissure * breathe * 0.18 + cell * 0.08;
+		float inboard = 1.0 - smoothstep(0.88, 1.08, shore);
+		glaze *= mix(vec3(1.0), vec3(0.89, 0.76, 0.70), inboard);
+		// The near cracks carry the saturated fire; the distant river stays matte.
+		glow = fissure * breathe * (0.14 + 0.34 * inboard) + cell * (0.06 + 0.06 * inboard);
 	} else if (elysium) {
 		vec2 current = UV + 0.08 * drift;
 		float shoal = 0.5 + 0.5 * sin(current.x * 5.2 + current.y * 8.0 + drift.x + t * 0.35);
@@ -127,16 +129,18 @@ void fragment() {
 		vec2 away = (chamber_position - hero_pit) / hero_radius;
 		float pit = exp(-dot(away, away) * 1.15) * hero_strength;
 		glaze += vec3(0.020, 0.095, 0.085) * web * (1.0 - 0.55 * offshore);
-		// The hero pit is a lamp: emerald body, bright caustic net and a pale heart.
-		vec3 lamp = mix(vec3(0.010, 0.23, 0.20), vec3(0.17, 0.70, 0.43), clamp(pit * 1.15 - 0.25, 0.0, 1.0));
-		lamp += vec3(0.36, 0.52, 0.30) * web + vec3(0.17, 0.28, 0.16) * fine;
-		lamp += vec3(0.20, 0.17, -0.02) * smoothstep(0.66, 1.0, pit);
+		// The hero pit is a lamp: deep emerald-jade body and a bright caustic net.
+		vec3 lamp = mix(vec3(0.010, 0.23, 0.20), vec3(0.11, 0.65, 0.42), clamp(pit * 1.15 - 0.25, 0.0, 1.0));
+		lamp += vec3(0.22, 0.38, 0.24) * web + vec3(0.09, 0.20, 0.12) * fine;
+		lamp += vec3(0.05, 0.09, 0.0) * smoothstep(0.66, 1.0, pit);
+		// A hard ceiling keeps the crests jade: the pit never outshines the fight.
+		lamp = min(lamp, vec3(0.43, 0.85, 0.64));
 		// Emerald light wells up inside every opening cut into the platform.
 		float inboard = 1.0 - smoothstep(0.88, 1.08, shore);
 		float upwell = 0.5 + 0.5 * sin(t * 0.9 + chamber_position.x * 0.017 - chamber_position.y * 0.029);
 		glaze += vec3(0.006, 0.150, 0.095) * inboard * (0.55 + 0.45 * upwell + 1.4 * web);
 		glaze = mix(glaze, lamp, clamp(pit * 1.35, 0.0, 1.0));
-		glow = smoothstep(0.3, 1.0, pit) * (0.18 + web * 0.75) + inboard * web * 0.30;
+		glow = smoothstep(0.3, 1.0, pit) * (0.10 + web * 0.42) + inboard * web * 0.24;
 	}
 	// Height fog pools over the abyss, well below the walkable platform.
 	float bank = field(chamber_position / vec2(310.0, 170.0) + vec2(t * 0.045, -t * 0.016));

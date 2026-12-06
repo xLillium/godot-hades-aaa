@@ -112,7 +112,7 @@ func build(room_index: int) -> void:
 						urn.scale = Vector2.ONE*(1.0-j*0.23)
 						urn.light_mask = LIT_MASK
 						actors.add_child(urn)
-						_footprints.append(Vector3(urn.position.x, urn.position.y, 33.0 * urn.scale.x))
+						_footprints.append(Vector3(urn.position.x, urn.position.y, (40.0 if urn.sanctum else 33.0) * urn.scale.x))
 				"^", ">":
 					var trap: TrapHazard = TrapHazard.new()
 					trap.kind = "dart" if symbol == ">" else "spikes"
@@ -305,26 +305,26 @@ func _add_depth() -> void:
 func _light_chamber() -> void:
 	var fire := Color("#ff9a48")
 	match biome_id:
-		"asphodel": fire = Color("#ee7a38")
+		"asphodel": fire = Color("#f27e34")
 		"hub": fire = Color("#ffab4c")
 		"sanctum": fire = Color("#ffc76a")
 		"fury": fire = Color("#ff9366")
 	match biome_id:
 		"tartarus":
 			if not _hero_cells.is_empty():
-				_add_light(self, _hero_center, Color("#2cf5a4"), 0.95, 400.0, 48.0)
+				_add_light(self, _hero_center, Color("#27e89c"), 0.80, 470.0, 56.0)
 		"hub":
 			_add_light(self, StyxChamberData.project(1.5, 4.2), Color("#b79cff"), 0.95, 300.0, 64.0)
 		"asphodel":
 			# Amber rim light climbing from the lava on both shoulders of the island.
-			_add_light(self, StyxChamberData.project(0.2, 9.0), Color("#d9481a"), 0.85, 520.0, 42.0)
-			_add_light(self, StyxChamberData.project(9.4, 0.6), Color("#d45a22"), 0.75, 500.0, 42.0)
+			_add_light(self, StyxChamberData.project(0.2, 9.0), Color("#d9501e"), 0.86, 520.0, 42.0)
+			_add_light(self, StyxChamberData.project(9.4, 0.6), Color("#dc6626"), 0.78, 500.0, 42.0)
 		"sanctum":
 			# Cool jade fill on the near side, golden key under the shafts.
 			_add_light(self, StyxChamberData.project(4.0, 7.0), Color("#2bb9c4"), 0.68, 440.0, 90.0)
-			_add_light(self, StyxChamberData.project(7.0, 2.6), Color("#ffbc4e"), 1.0, 420.0, 90.0)
+			_add_light(self, StyxChamberData.project(7.0, 2.6), Color("#ffbc4e"), 0.82, 440.0, 90.0)
 		"fury":
-			_add_light(self, StyxChamberData.project(5.0, 5.0), Color("#c450cc"), 0.8, 470.0, 90.0)
+			_add_light(self, StyxChamberData.project(5.0, 5.0), Color("#c84cc4"), 0.88, 500.0, 90.0)
 
 	var painted_flames := biome_id in ["asphodel", "hub"]
 	var candidates: Array[StyxPillar] = []
@@ -353,7 +353,7 @@ func _light_chamber() -> void:
 		var bowl := pillar.flame_anchor()
 		if bowl == Vector2.INF:
 			if lit:
-				_add_light(pillar, Vector2(0, 20), fire, 0.80 if biome_id == "asphodel" else 0.9, 290.0, 58.0)
+				_add_light(pillar, Vector2(0, 20), fire, 0.86 if biome_id == "asphodel" else 0.9, 290.0, 58.0)
 			continue
 		var flame_px := pillar.flame_extent()
 		var floor_offset := Vector2(bowl.x, 26.0) - bowl
@@ -402,8 +402,9 @@ func _add_flame(host: Node, at: Vector2, flame_px: Vector2) -> BrazierFlame:
 func _add_atmosphere_layers() -> void:
 	if not _hero_cells.is_empty():
 		if biome_id in ["tartarus", "fury"]:
-			_add_mist(_hero_center, Vector2(410, 360), Color("#1fd391"), Color("#a8ffd2"), 0.62, 3.0)
-			_add_mist(_hero_center + Vector2(46, 20), Vector2(250, 250), Color("#58efb0"), Color("#e2ffd9"), 0.42, 17.0)
+			# Deep jade vapour: it grounds the room without ever whiting out above the hero.
+			_add_mist(_hero_center, Vector2(410, 360), Color("#18bd82"), Color("#6ce6ae"), 0.52, 3.0)
+			_add_mist(_hero_center + Vector2(46, 20), Vector2(250, 250), Color("#3ccf96"), Color("#8cf0c0"), 0.32, 17.0)
 			# Fainter vapour rises from up to three of the other openings.
 			var wisps := 0
 			for mouth: Vector2 in _pit_centers:
@@ -414,7 +415,7 @@ func _add_atmosphere_layers() -> void:
 		elif biome_id == "asphodel":
 			_add_mist(_hero_center, Vector2(360, 280), Color("#a83a1c"), Color("#d9843c"), 0.11, 9.0)
 	if biome_id == "sanctum":
-		_add_light_shafts(Color("#ffc24a"), Color("#2fe0cf"), 0.085, SUN_SLANT, 8.0, true)
+		_add_light_shafts(Color("#ffc24a"), Color("#2fe0cf"), 0.058, SUN_SLANT, 8.0, true)
 	elif biome_id == "hub":
 		_add_light_shafts(Color("#ffbd72"), Color("#9c86d8"), 0.15, -0.42, 6.0)
 		_frame_mirror()
@@ -667,21 +668,25 @@ func _floor_material() -> ShaderMaterial:
 			paint.set_shader_parameter("grime_tint", Vector3(0.50, 0.56, 0.58))
 			paint.set_shader_parameter("floor_tint", Vector3(1.25, 1.17, 1.34))
 			paint.set_shader_parameter("rim_shade", 0.34)
-			paint.set_shader_parameter("spec_strength", 0.11)
-			paint.set_shader_parameter("drift_amount", 0.18)
+			paint.set_shader_parameter("spec_strength", 0.09)
+			paint.set_shader_parameter("drift_amount", 0.12)
+			paint.set_shader_parameter("grime_amount", 0.45)
+			paint.set_shader_parameter("wear_amount", 0.30)
 		"fury":
 			paint.set_shader_parameter("grime_tint", Vector3(0.52, 0.48, 0.66))
-			paint.set_shader_parameter("floor_tint", Vector3(1.74, 1.74, 1.62))
+			paint.set_shader_parameter("floor_tint", Vector3(1.60, 1.56, 1.52))
 			paint.set_shader_parameter("rim_shade", 0.34)
-			paint.set_shader_parameter("spec_strength", 0.11)
-			paint.set_shader_parameter("drift_amount", 0.18)
+			paint.set_shader_parameter("spec_strength", 0.08)
+			paint.set_shader_parameter("drift_amount", 0.12)
+			paint.set_shader_parameter("grime_amount", 0.45)
+			paint.set_shader_parameter("wear_amount", 0.28)
 			paint.set_shader_parameter("bounce_strength", _bounce_level)
 		"asphodel":
-			paint.set_shader_parameter("grime_tint", Vector3(0.68, 0.60, 0.64))
-			paint.set_shader_parameter("floor_tint", Vector3(1.28, 1.38, 1.52))
+			paint.set_shader_parameter("grime_tint", Vector3(0.71, 0.63, 0.64))
+			paint.set_shader_parameter("floor_tint", Vector3(1.43, 1.63, 1.82))
 			paint.set_shader_parameter("rim_shade", 0.12)
 			paint.set_shader_parameter("spec_strength", 0.10)
-			paint.set_shader_parameter("seam_glow", Vector3(0.30, 0.06, 0.008))
+			paint.set_shader_parameter("seam_glow", Vector3(0.36, 0.08, 0.008))
 		"hub":
 			paint.set_shader_parameter("grime_tint", Vector3(0.60, 0.50, 0.52))
 			paint.set_shader_parameter("spec_strength", 0.36)
@@ -693,10 +698,12 @@ func _floor_material() -> ShaderMaterial:
 			paint.set_shader_parameter("sun_slant", SUN_SLANT)
 			paint.set_shader_parameter("sun_center", SUN_CENTER)
 			paint.set_shader_parameter("sun_width", SUN_WIDTH)
-			paint.set_shader_parameter("drift_amount", 0.20)
-			paint.set_shader_parameter("key_strength", 0.34)
-			paint.set_shader_parameter("spec_strength", 0.30)
-			paint.set_shader_parameter("relief_gain", 1.6)
+			paint.set_shader_parameter("drift_amount", 0.10)
+			paint.set_shader_parameter("grime_amount", 0.34)
+			paint.set_shader_parameter("wear_amount", 0.20)
+			paint.set_shader_parameter("key_strength", 0.22)
+			paint.set_shader_parameter("spec_strength", 0.16)
+			paint.set_shader_parameter("relief_gain", 1.1)
 	return paint
 
 
@@ -715,18 +722,18 @@ func _relief_material(albedo: Texture2D) -> ShaderMaterial:
 		"tartarus", "fury":
 			# Shallow joints: the combat lanes stay quiet beneath the fighters.
 			paint.set_shader_parameter("bevel_width", 9.0)
-			paint.set_shader_parameter("bevel_strength", 0.34)
-			paint.set_shader_parameter("carve_strength", 1.15)
+			paint.set_shader_parameter("bevel_strength", 0.24)
+			paint.set_shader_parameter("carve_strength", 0.92)
 		"asphodel":
 			# Broken facets carry the relief; the flag grid itself nearly vanishes.
 			paint.set_shader_parameter("bevel_width", 11.0)
 			paint.set_shader_parameter("bevel_strength", 0.10)
 			paint.set_shader_parameter("carve_strength", 1.25)
-			paint.set_shader_parameter("facet_strength", 0.52)
+			paint.set_shader_parameter("facet_strength", 0.40)
 		"sanctum":
 			paint.set_shader_parameter("bevel_width", 7.0)
-			paint.set_shader_parameter("bevel_strength", 0.34)
-			paint.set_shader_parameter("carve_strength", 1.9)
+			paint.set_shader_parameter("bevel_strength", 0.20)
+			paint.set_shader_parameter("carve_strength", 1.15)
 		"hub":
 			paint.set_shader_parameter("bevel_width", 10.0)
 			paint.set_shader_parameter("bevel_strength", 0.52)

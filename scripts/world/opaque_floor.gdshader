@@ -14,6 +14,8 @@ uniform float key_strength : hint_range(0.0, 1.0) = 0.30;
 uniform float relief_gain : hint_range(0.0, 4.0) = 1.45;
 uniform float spec_strength : hint_range(0.0, 1.0) = 0.18;
 uniform vec3 seam_glow = vec3(0.0);
+// Pale chipping on the arrises; low values keep joints quiet under the fighters.
+uniform float wear_amount : hint_range(0.0, 1.0) = 0.50;
 // Value hierarchy: the walkable albedo of the biome and the falloff toward the arena rim.
 uniform vec3 floor_tint = vec3(1.0);
 uniform float rim_shade : hint_range(0.0, 1.0) = 0.0;
@@ -91,18 +93,19 @@ void fragment() {
 
 	// Edge wear: chipped arrises catch a paler, drier stone.
 	float worn = smoothstep(0.24, 0.58, length(tilt)) * smoothstep(0.56, 0.78, grit.x) * flags;
-	base.rgb += base.rgb * worn * 0.50;
+	base.rgb += base.rgb * worn * wear_amount;
 
 	float heat = smoothstep(0.16, 0.42, base.r - base.g * 1.7) * solid;
-	base.rgb *= mix(vec3(1.0), floor_tint, flags);
+	// Live fire keeps its painted hue: the albedo lift must not push embers into white bloom.
+	base.rgb *= mix(vec3(1.0), floor_tint, flags * (1.0 - heat * step(0.001, seam_glow.r)));
 
 	if (sun_strength > 0.0) {
 		// Warm key in the pools, cool fill between them.
 		float lane = chamber_pos.x + chamber_pos.y * sun_slant;
-		vec3 reach = 1.0 - smoothstep(vec3(0.40), vec3(1.15), abs(vec3(lane) - sun_center) / sun_width);
-		float pool = clamp((reach.x + reach.y + reach.z) * (0.62 + 0.76 * stain), 0.0, 1.0) * sun_strength * solid;
-		base.rgb *= mix(mix(vec3(1.0), vec3(0.88, 0.96, 1.12), sun_strength), vec3(2.05, 1.58, 0.98), pool);
-		base.rgb += vec3(0.022, 0.014, 0.001) * pool;
+		vec3 reach = 1.0 - smoothstep(vec3(0.15), vec3(1.30), abs(vec3(lane) - sun_center) / sun_width);
+		float pool = clamp((reach.x + reach.y + reach.z) * (0.90 + 0.20 * stain), 0.0, 1.0) * sun_strength * solid;
+		base.rgb *= mix(mix(vec3(1.0), vec3(0.88, 0.96, 1.12), sun_strength), vec3(1.80, 1.46, 0.98), pool);
+		base.rgb += vec3(0.018, 0.012, 0.001) * pool;
 	}
 
 	// Chiaroscuro: the rim of the platform and everything past it sinks into shadow.

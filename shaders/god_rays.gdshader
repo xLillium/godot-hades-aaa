@@ -41,15 +41,15 @@ void fragment() {
 		vec2 at_floor = (UV - 0.5) * quad_size + quad_origin;
 		float lane = at_floor.x + at_floor.y * slant;
 		vec3 off = abs(vec3(lane - 9.0 * sin(t * 0.23)) - shaft_center) / shaft_width;
-		vec3 body = 1.0 - smoothstep(vec3(0.62), vec3(1.08), off);
+		vec3 body = 1.0 - smoothstep(vec3(0.68), vec3(1.02), off);
 		vec3 core = 1.0 - smoothstep(vec3(0.0), vec3(0.74), off);
 		// Fine dust striations run the length of each shaft.
-		float streak = 0.70 + 0.30 * vnoise(vec2(lane / 21.0, t * 0.16));
+		float streak = 0.82 + 0.18 * vnoise(vec2(lane / 21.0, t * 0.16));
 		float fall = smoothstep(0.0, 0.12, UV.y) * (1.0 - 0.6 * smoothstep(0.50, 0.98, UV.y))
 				* (1.12 - 0.35 * UV.y);
 		float sides = smoothstep(0.0, 0.06, UV.x) * smoothstep(0.0, 0.06, 1.0 - UV.x);
 		float heart = core.x + core.y + core.z;
-		envelope = (0.55 * (body.x + body.y + body.z) + 0.75 * heart) * streak * fall * sides;
+		envelope = (0.50 * (body.x + body.y + body.z) + 0.60 * heart) * streak * fall * sides;
 		// Golden hearts with turquoise fringes.
 		warmth = smoothstep(0.05, 0.55, heart);
 	} else {

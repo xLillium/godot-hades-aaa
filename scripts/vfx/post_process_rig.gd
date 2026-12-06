@@ -15,7 +15,7 @@ const IMPACT_MAX_DURATION: float = 0.08
 ## biome -> shadow lift, highlight gain, saturation, contrast, vignette
 const GRADES: Dictionary = {
 	"tartarus": [Vector3(0.012, 0.014, 0.032), Vector3(1.03, 1.00, 0.96), 1.05, 0.07, 0.27],
-	"asphodel": [Vector3(0.022, 0.012, 0.024), Vector3(1.03, 0.97, 0.91), 0.99, 0.06, 0.26],
+	"asphodel": [Vector3(0.022, 0.012, 0.021), Vector3(1.05, 0.98, 0.90), 1.01, 0.07, 0.26],
 	"sanctum": [Vector3(0.002, 0.014, 0.030), Vector3(1.05, 1.00, 0.94), 1.04, 0.10, 0.25],
 	"hub": [Vector3(0.020, 0.006, 0.014), Vector3(1.05, 0.99, 0.90), 1.04, 0.06, 0.28],
 	"fury": [Vector3(0.022, 0.010, 0.032), Vector3(1.03, 0.97, 1.00), 0.98, 0.05, 0.28],
@@ -31,7 +31,7 @@ var _last_usec: int = 0
 
 
 ## HDR canvas environment: ACES with a high white point (mids stay put, highlights roll off) and
-## bloom reserved for values above 1.18.
+## bloom reserved for values above 1.28, so lit marble never fogs while slashes and blasts glow.
 static func make_hdr_environment() -> Environment:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_CANVAS
@@ -39,10 +39,10 @@ static func make_hdr_environment() -> Environment:
 	env.tonemap_exposure = 1.12
 	env.tonemap_white = 6.0
 	env.glow_enabled = true
-	env.glow_hdr_threshold = 1.18
+	env.glow_hdr_threshold = 1.28
 	env.glow_intensity = 0.42
 	env.glow_strength = 0.9
-	env.glow_bloom = 0.08
+	env.glow_bloom = 0.035
 	env.glow_hdr_luminance_cap = 4.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 	env.set_glow_level(0, 0.0)
