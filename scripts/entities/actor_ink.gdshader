@@ -19,6 +19,9 @@ instance uniform float outline_px = 3.0;
 instance uniform vec4 ambient_tint : source_color = vec4(1.0);
 // Optional luminous halo beyond the ink contour (alpha = strength).
 instance uniform vec4 halo_color : source_color = vec4(1.0, 0.86, 0.52, 0.0);
+// Ground bounce multiplied into the lower body (alpha = strength): seats a
+// hovering figure in the chamber's shadowed floor light.
+instance uniform vec4 floor_bounce : source_color = vec4(1.0, 1.0, 1.0, 0.0);
 
 const vec3 INK_LINE = vec3(0.035, 0.027, 0.055);
 
@@ -101,14 +104,27 @@ void fragment() {
 		float reflected = 0.30 * rim_floor * smoothstep(0.004, 0.055, luma);
 		ink = mix(ink, sqrt(max(ink, vec3(0.0))), reflected);
 	}
+	if (floor_bounce.a > 0.001) {
+		float ground = smoothstep(0.42, 1.0, UV.y) * floor_bounce.a;
+		ink *= mix(vec3(1.0), floor_bounce.rgb, ground);
+	}
 	ink += (rim_color.rgb * warm * (0.42 + rim_floor) + vec3(0.11, 0.20, 0.34) * cool) * paint;
-	if (enemy_flash) {
-		// Crisp white-gold strike: tint the lit planes, keep the dark ink and
-		// interior anatomy readable, and burn the silhouette rim brightest.
-		float strike = clamp(flash_amount, 0.0, 0.58);
-		float flash = strike * smoothstep(0.008, 0.15, luma);
-		ink = mix(ink, vec3(1.0, 0.89, 0.69), flash);
-		ink += vec3(1.0, 0.84, 0.52) * clamp(warm * 1.5 + cool * 0.7, 0.0, 1.0) * strike * 0.9;
+	if (enemy_flash && flash_amount > 0.0) {
+		// Hades-style strike: never wash the body to a flat cream. Lift value
+		// along each texel's own hue (saturation and identity preserved), add a
+		// crisp white-lilac / gold specular rim and a bright inner edge, and
+		// leave the jet-black ink linework untouched.
+		float strike = clamp(flash_amount / 0.58, 0.0, 1.0);
+		float painted = smoothstep(0.02, 0.12, luma);
+		float peak = max(max(ink.r, ink.g), max(ink.b, 0.02));
+		ink += (ink / peak) * (0.26 * strike * painted);
+		ink *= 1.0 + 0.22 * strike * painted;
+		vec2 e = TEXTURE_PIXEL_SIZE * max(rim_px * 0.8, 1.0);
+		float inner = art.a - min(min(CELL_A(UV + vec2(e.x, 0.0)), CELL_A(UV - vec2(e.x, 0.0))),
+				min(CELL_A(UV + vec2(0.0, e.y)), CELL_A(UV - vec2(0.0, e.y))));
+		float edge = clamp(max(inner, 0.0) * 1.4 + warm * 1.2 + cool * 0.6, 0.0, 1.0) * painted;
+		vec3 spec_rim = mix(vec3(0.90, 0.84, 1.0), vec3(1.0, 0.88, 0.58), clamp(warm * 2.0 - cool, 0.0, 1.0));
+		ink += spec_rim * edge * strike * 0.95;
 	} else if (flash_amount > 0.0) {
 		float flash = min(0.65, 1.0 - pow(1.0 - flash_amount, 2.2));
 		ink = mix(ink, vec3(1.0, 0.83, 0.65) * (0.1 + 0.9 * luma), flash * smoothstep(0.08, 0.22, luma));

@@ -68,6 +68,8 @@ var _flash_tween: Tween
 const ENEMY_FLASH_TIME := 0.075
 const ENEMY_FLASH_PEAK := 0.58
 const RECOIL_TIME := 0.13
+## Tiered enemy recoil: (lean degrees, squash/shear gain, settle seconds) per tier.
+const RECOIL_TIERS: Array[Vector3] = [Vector3(8.0, 1.0, 0.11), Vector3(-11.0, 0.85, 0.14), Vector3(18.0, 1.6, 0.22)]
 ## Struck foes render above combat VFX (air_fx = 40) while the flash reads.
 const HIT_FLASH_Z := 46
 const FLASH_Z_THRESHOLD := 0.04
@@ -110,7 +112,32 @@ const TELEPORT_JUMP := 160.0
 ## The 2px Hades ink contour is specified in screen pixels at 1080p; the room
 ## camera draws the world at this zoom.
 const OUTLINE_SCREEN_PX := 2.0
-const CAMERA_ZOOM := 1.32
+const CAMERA_ZOOM := 1.44
+## Kaelen never reads shorter than this fraction of his rest stature on any frame.
+const KAELEN_MIN_STATURE := 0.97
+## Painted-scale normalisation per Kaelen strip cell, measured offline from each
+## cell's opaque non-cape body area vs. the idle cells (sqrt area ratio). The
+## lunge/dash cells were painted ~0.68x smaller; this keeps head-to-foot scale
+## constant across clips. Floor 0.97 = never trimmed more than 3%.
+const KAELEN_CELL_NORM := {
+	"idle": [1.002, 0.987, 1.010, 1.002],
+	"run": [0.971, 0.981, 0.972, 0.970, 0.973, 0.970],
+	"hit1": [0.970, 1.084, 1.087, 0.997],
+	"hit2": [0.974, 1.075, 1.072, 1.001],
+	"hit3": [0.987, 1.475, 1.482, 0.995],
+	"dash_strike": [1.123, 1.480, 1.479, 1.079],
+	"dash": [1.145, 1.179, 1.134, 1.002],
+	"cast": [0.970, 0.994, 1.000, 1.002],
+	"special": [0.978, 1.077, 0.979, 1.001],
+	"hitstun": [1.070, 0.970, 1.000],
+}
+## Nyxara holds her last hover cell this long while her hips descend into the
+## windup coil (two anim frames), then eases the crouch cell in.
+const NYX_BRIDGE_TIME := 0.11
+const NYX_SETTLE_RATE := 27.0
+## Follow-through: the first part of every melee recovery holds the last active
+## cell (lunge extended, cape still travelling) before easing to guard.
+const FOLLOW_THROUGH_HOLD := 0.42
 const LOCO_CLIPS: Array[String] = ["run", "move", "dash"]
 const STRIDE_CLIPS: Array[String] = ["run", "move"]
 const PHASES: Array[String] = ["windup", "strike", "recover"]
@@ -164,6 +191,15 @@ var _impact_sq: float = 0.0
 var _hurt_time: float = 0.0
 var _z_boosted: bool = false
 var _dissolve: float = 0.0
+var _recoil_tier: int = 1
+var _recoil_span: float = RECOIL_TIME
+var _bridge_tex: Texture2D
+var _bridge_reg: String = "rest"
+var _bridge_span: float = 0.0
+var _nyx_settle: float = 0.0
+var _nyx_settle_sign: float = 0.0
+var _settle_clip: String = ""
+var _follow_whipped: bool = false
 var _rng := RandomNumberGenerator.new()
 # Secondary motion
 var _cloth_pts: PackedVector2Array = PackedVector2Array()
@@ -210,7 +246,8 @@ func _ready() -> void:
 	_dust_r.resize(DUST_CAP)
 	_glint_poly_a.resize(4)
 	_glint_poly_b.resize(4)
-	stature = 1.75 if identity == "nyxara" else (1.3 if identity == "stygian_brute" else 1.0)
+	# Nyxara stands ~1.45x Kaelen (a Fury over the hero, never swallowing him).
+	stature = 1.365 if identity == "nyxara" else (1.3 if identity == "stygian_brute" else 1.0)
 	height = 126.0
 	match identity:
 		"kaelen":
@@ -222,7 +259,7 @@ func _ready() -> void:
 			recover_art = AssetRegistry.get_texture("sprites/hero_kaelen_recover.png")
 			dash_art = AssetRegistry.get_texture("sprites/hero_kaelen_dash.png")
 		"nyxara":
-			height = 285.0
+			height = 222.0
 			_rest_rim = 0.98
 			# Warm magenta key rim: she is lit by the room, not self-lit lavender.
 			_rim_color = Color("#ff6f9f")
@@ -247,13 +284,13 @@ func _ready() -> void:
 			_side_margin = 51
 	if identity in ["stygian_brute", "shade_stalker", "wraith_weaver", "aegis_hoplite"]:
 		strike_art = AssetRegistry.get_texture("sprites/enemy_%s_attack.png" % identity)
-	var radius := 44.0 if identity == "nyxara" else (30.0 if identity == "kaelen" else 24.0 * stature)
+	var radius := 34.0 if identity == "nyxara" else (30.0 if identity == "kaelen" else 24.0 * stature)
 	_shadow = StyxContactShadow.new(radius)
 	add_child(_shadow)
 	_shadow.set_caster_height(height * (0.82 if identity == "nyxara" else 1.0))
 	var prefix: String = "hero" if identity == "kaelen" else ("boss" if identity == "nyxara" else "enemy")
 	rest_art = AssetRegistry.get_texture("sprites/%s_%s.png" % [prefix, identity])
-	_key_now = {"tex": rest_art, "reg": "rest", "socket": "rest", "sq": 0.0, "rot": 0.0, "off": Vector2.ZERO, "glint": false, "contact": false}
+	_key_now = {"tex": rest_art, "reg": "rest", "socket": "rest", "sq": 0.0, "rot": 0.0, "off": Vector2.ZERO, "glint": false, "contact": false, "norm": 1.0}
 	_build_clips()
 	if rest_art != null:
 		_canvas_w = float(rest_art.get_width())
@@ -273,6 +310,7 @@ func _ready() -> void:
 				sprite.modulate = Color(1.08, 1.0, 1.05)
 				sprite.set_instance_shader_parameter(&"rim_floor", 0.32)
 				sprite.set_instance_shader_parameter(&"ambient_tint", _nyx_ambient("tartarus"))
+				sprite.set_instance_shader_parameter(&"floor_bounce", _nyx_bounce("tartarus"))
 		_build_secondary_back()
 		_set_art(rest_art, "rest")
 		sprite.scale = Vector2.ONE * _rest_scale
@@ -303,7 +341,7 @@ func _key(tex: Texture2D, reg: String, sq: float, rot: float, off: Vector2, flag
 	if tex == null:
 		tex = rest_art
 		reg = "rest"
-	return {"tex": tex, "reg": reg, "socket": reg, "sq": sq, "rot": rot, "off": off, "glint": flags.contains("g"), "contact": flags.contains("c")}
+	return {"tex": tex, "reg": reg, "socket": reg, "sq": sq, "rot": rot, "off": off, "glint": flags.contains("g"), "contact": flags.contains("c"), "norm": 1.0}
 
 
 func _clip(frames: Array, fps: float, loop: bool, segs: Vector2i = Vector2i(-1, -1)) -> Dictionary:
@@ -369,9 +407,9 @@ func _build_kaelen_clips() -> void:
 	], 22.0, false, Vector2i(2, 3))
 	# Hit 3 heavy lunge: deep coiled crouch, long stretch, heavy overshoot.
 	_clips["hit3"] = _clip([
-		_key(w, "windup", 0.050, -0.06, Vector2(-5, 0)),
-		_key(w, "windup", 0.100, -0.12, Vector2(-11, 2)),
-		_key(d, "dash", 0.120, -0.14, Vector2(-14, 3)),
+		_key(w, "windup", 0.050, -0.08, Vector2(-6, 0)),
+		_key(w, "windup", 0.100, -0.16, Vector2(-13, 2)),
+		_key(d, "dash", 0.120, -0.10, Vector2(-12, 3)),
 		_key(l, "strike", -0.160, 0.08, Vector2(12, 0), "g"),
 		_key(l, "strike", -0.060, 0.06, Vector2(22, 0), "g"),
 		_key(l, "strike", 0.090, 0.03, Vector2(26, 1)),
@@ -481,6 +519,7 @@ func _apply_sheet_manifest() -> void:
 	var cell_w: int = int(entry.get("cell_w", 384 if identity == "nyxara" else 256))
 	var cell_h: int = int(entry.get("cell_h", cell_w))
 	var clips: Dictionary = entry.get("clips", {}) as Dictionary
+	var norms: Dictionary = KAELEN_CELL_NORM if identity == "kaelen" else {}
 	for clip_name: Variant in clips.keys():
 		var spec: Dictionary = clips[clip_name] as Dictionary
 		var sheet_path: String = String(spec.get("sheet", ""))
@@ -499,6 +538,9 @@ func _apply_sheet_manifest() -> void:
 			if cell == null:
 				break
 			var key := _key(cell, "rest", 0.0, 0.0, Vector2.ZERO)
+			var norm: Array = norms.get(String(clip_name), []) as Array
+			if i < norm.size():
+				key["norm"] = float(norm[i])
 			if not guide.is_empty():
 				var g: Dictionary = guide[roundi(float(i) * float(guide.size() - 1) / float(maxi(count - 1, 1)))] as Dictionary
 				# The cells carry the pose; keep half the procedural layering for weight.
@@ -536,6 +578,7 @@ func set_biome(biome: String) -> void:
 		# Seat the boss in the chamber light: dimmer warm ambient, hot magenta rim.
 		_rim_color = Color("#ff7a92") if biome in ["tartarus", "fury"] else Color("#ff6fb4")
 		sprite.set_instance_shader_parameter(&"ambient_tint", _nyx_ambient(biome))
+		sprite.set_instance_shader_parameter(&"floor_bounce", _nyx_bounce(biome))
 	elif identity == "kaelen" and biome == "asphodel":
 		_rim_boost = maxf(_rim_boost, 1.0)
 	_update_rim()
@@ -547,7 +590,19 @@ func _nyx_ambient(biome: String) -> Color:
 			return Color(0.97, 0.86, 0.80)
 		"sanctum", "hub":
 			return Color(0.96, 0.92, 0.95)
-	return Color(0.93, 0.83, 0.86)
+	# Tartarus / Fury: cooler obsidian-violet ambient so the magenta rim carries her.
+	return Color(0.88, 0.80, 0.93)
+
+
+## Obsidian-violet floor bounce (alpha = strength) that seats her lower body in
+## the chamber's shadow, so she never reads as a flat self-lit cut-out.
+func _nyx_bounce(biome: String) -> Color:
+	match biome:
+		"asphodel":
+			return Color(0.62, 0.36, 0.40, 0.30)
+		"sanctum", "hub":
+			return Color(0.64, 0.56, 0.74, 0.22)
+	return Color(0.42, 0.28, 0.62, 0.42)
 
 
 func _update_rim() -> void:
@@ -581,9 +636,22 @@ func _track_surround(delta: float) -> void:
 		_update_rim()
 
 
-func _set_art(art: Texture2D, reg: String = "rest") -> void:
+func _set_art(art: Texture2D, reg: String = "rest", norm: float = 1.0) -> void:
 	if art == null or (art == sprite.texture and reg == _reg):
 		return
+	if identity == "nyxara" and _settle_clip != _clip_name:
+		# A cross-clip cell swap eases in over ~0.11s instead of popping.
+		_settle_clip = _clip_name
+		_nyx_settle = 1.0
+		match _clip_name:
+			"windup":
+				_nyx_settle_sign = 1.0
+			"recoil":
+				_nyx_settle_sign = 0.5
+			"idle", "move":
+				_nyx_settle_sign = -0.7
+			_:
+				_nyx_settle_sign = 0.0
 	sprite.texture = art
 	_reg = reg
 	# All Master Kaelen canvases use the same registration and scale; strip cells
@@ -616,6 +684,9 @@ func _set_art(art: Texture2D, reg: String = "rest") -> void:
 	boots *= k
 	headroom *= k
 	_rest_scale = pose_height / (art.get_height() - headroom - 10.0)
+	if art is AtlasTexture:
+		# Painted-scale normalisation (strip cells drawn at different sizes).
+		_rest_scale *= clampf(norm, KAELEN_MIN_STATURE, 1.6)
 	if HEAD_X.has(identity):
 		var columns: Vector2 = HEAD_X[identity]
 		var on_strike := reg == "strike"
@@ -686,7 +757,13 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 	if identity == "kaelen":
 		_track_surround(delta)
 	var key := _sample_key()
-	_set_art(key["tex"] as Texture2D, String(key["reg"]))
+	var art: Texture2D = key["tex"] as Texture2D
+	var art_reg := String(key["reg"])
+	if _bridge_tex != null and _clip_time < _bridge_span:
+		# Nyxara: hips descend on the last hover cell before the crouch cell lands.
+		art = _bridge_tex
+		art_reg = _bridge_reg
+	_set_art(art, art_reg, float(key["norm"]))
 	var dashing := stance == "dash" or (identity == "nyxara" and stance == "strike" and motion.length_squared() > 90000.0)
 	_dash_lift = move_toward(_dash_lift, 1.0 if dashing else 0.0, delta * 14.0)
 	var t_sq: float = key["sq"]
@@ -746,16 +823,27 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 			rotation_now += side * 0.035 * stride * pace
 			squash += 0.028 * absf(stride) * pace
 	var recoil_sq := 0.0
+	var shear := 0.0
 	if hit_recoil > 0.0:
-		var kick := hit_recoil / RECOIL_TIME
-		recoil_sq = (0.15 * absf(_impact_direction.x) - 0.12 * absf(_impact_direction.y)) * kick
-		rotation_now += _impact_direction.x * 0.14 * kick
+		var recoil := _recoil_layer(side)
+		recoil_sq = recoil.x
+		rotation_now += recoil.y
+		shear = recoil.z
 		hit_recoil = maxf(0.0, hit_recoil - delta)
 	squash = clampf(squash, -0.32, 0.32)
 	sprite.flip_h = side < 0
 	var deform := Vector2((1.0 + squash) * (1.0 + wing), (1.0 - 0.25 * wing) / (1.0 + squash))
 	deform *= Vector2(1.0 + recoil_sq, 1.0 / (1.0 + recoil_sq))
+	if identity == "kaelen":
+		# Squash reads through width and lean; head-to-foot never drops >3%.
+		deform.y = maxf(deform.y, KAELEN_MIN_STATURE)
+	elif identity == "nyxara" and _nyx_settle > 0.001:
+		# Exponential vertical blend into the new stance cell (hips descend / rise).
+		var settle := _nyx_settle * _nyx_settle_sign
+		deform *= Vector2(1.0 - 0.03 * settle, 1.0 + 0.08 * settle)
+		_nyx_settle *= exp(-NYX_SETTLE_RATE * maxf(delta, 0.0))
 	sprite.scale = deform * _rest_scale
+	sprite.skew = shear
 	sprite.rotation = rotation_now
 	sprite.position = Vector2(side * _off.x, _off.y + bob)
 	_float_x = side * extra_x
@@ -790,15 +878,21 @@ func _combo_layer() -> Vector4:
 	var e := p * p * (3.0 - 2.0 * p)
 	match _subphase:
 		"windup":
-			return Vector4(0.07 * e, -0.08 * e, -6.0 * e, 0.0) * heavy
+			var coil := Vector4(0.07 * e, -0.08 * e, -6.0 * e, 0.0) * heavy
+			if _clip_name == "hit3":
+				# Finisher tell: rock back and coil, then tip toward the target just before release.
+				var tell := smoothstep(0.62, 1.0, p)
+				coil += Vector4(0.03 * e, -0.07 * sin(PI * minf(p * 1.3, 1.0)) + 0.06 * tell, -5.0 * e + 3.0 * tell, 0.0)
+			return coil
 		"strike":
 			var out := 1.0 - (1.0 - p) * (1.0 - p)
 			var hop := 7.0 * sin(PI * p) if _clip_name == "hit3" else 0.0
 			return Vector4(-0.11 * (1.0 - 0.5 * out) * heavy, 0.09 * heavy, 9.0 * out * heavy, hop)
 		"recover":
 			var land := sin(PI * minf(p * 2.5, 1.0)) * (1.0 - p)
-			var lean := 0.05 * (1.0 - e) - 0.025 * sin(TAU * p) * (1.0 - p)
-			return Vector4(0.06 * land, lean, 9.0 * (1.0 - e), 0.0) * heavy
+			# Damped follow-through: reach and lean carry on, overshoot past guard, settle.
+			var follow := exp(-3.2 * p) * cos(5.2 * p)
+			return Vector4(0.06 * land, 0.05 * follow, 9.0 * follow, 0.0) * heavy
 	return Vector4.ZERO
 
 
@@ -845,11 +939,14 @@ func _nyxara_layer(delta: float) -> Vector4:
 			float_y -= 16.0 * sin(PI * k)
 			rot -= 0.24 * exp(-t * 6.0)
 			sq += 0.07 * exp(-t * 9.0)
-	var glide := 1.0 - exp(-22.0 * dt)
+	# Hips/lean blend in over ~0.11s; the wing tips trail the body (lag).
+	var glide := 1.0 - exp(-NYX_SETTLE_RATE * dt)
+	var wing_follow := 1.0 - exp(-12.0 * dt)
 	if not _pose_ready or _nyx_layer == Vector4.ZERO:
 		glide = 1.0
+		wing_follow = 1.0
 	_nyx_layer = _nyx_layer.lerp(Vector4(sq, rot, fwd, float_y), glide)
-	_nyx_wing = lerpf(_nyx_wing, wing, minf(1.0, glide * 2.0))
+	_nyx_wing = lerpf(_nyx_wing, wing, wing_follow)
 	return _nyx_layer
 
 
@@ -936,6 +1033,11 @@ func _advance_clip(delta: float, speed: float) -> void:
 		return
 	var prior_sub := _subphase
 	if _want_clip != _clip_name:
+		_bridge_tex = null
+		if identity == "nyxara" and sprite != null and _want_clip == "windup" and (_clip_name == "idle" or _clip_name == "move"):
+			_bridge_tex = sprite.texture
+			_bridge_reg = _reg
+			_bridge_span = NYX_BRIDGE_TIME
 		_clip_name = _want_clip
 		_subphase = _want_sub
 		_clip_phase = 0.0
@@ -945,6 +1047,8 @@ func _advance_clip(delta: float, speed: float) -> void:
 	elif _want_sub != _subphase:
 		_subphase = _want_sub
 		_seg_phase = 0.0
+	if _subphase != prior_sub:
+		_follow_whipped = false
 	_clip_time += maxf(delta, 0.0)
 	if _subphase != prior_sub and identity == "kaelen" and _clip_name in ATTACK_CLIPS:
 		# Cape whip: fling the hem back on the active smear, let it drift forward on the coil.
@@ -983,7 +1087,17 @@ func _advance_clip(delta: float, speed: float) -> void:
 		s0 = clampi(s0, 0, last)
 		s1 = clampi(maxi(s1, s0 + 1), 1, count)
 		var span := float(s1 - s0)
-		if _subphase == "recover" and _recover_progress >= 0.0:
+		if _subphase == "recover" and s0 > 0:
+			# Follow-through: hold the last active cell (lunge extended) for the first
+			# part of recovery, blending its body layer toward guard, then ease out.
+			# Locked to the controller's recovery timer when it reports one.
+			var q := _recover_progress if _recover_progress >= 0.0 else minf(_seg_phase / (span + 1.0), 1.0)
+			_sub_progress = q
+			if q < FOLLOW_THROUGH_HOLD:
+				pos = float(s0 - 1) + q / FOLLOW_THROUGH_HOLD * 0.999
+			else:
+				pos = float(s0) + minf((q - FOLLOW_THROUGH_HOLD) / (1.0 - FOLLOW_THROUGH_HOLD) * span, span - 0.001)
+		elif _subphase == "recover" and _recover_progress >= 0.0:
 			# Locked to the controller's recovery timer, not wall-clock fps.
 			_sub_progress = _recover_progress
 			pos = float(s0) + minf(_recover_progress * span, span - 0.001)
@@ -1017,6 +1131,11 @@ func _advance_clip(delta: float, speed: float) -> void:
 	_key_now["off"] = (a["off"] as Vector2).lerp(b["off"] as Vector2, e)
 	_key_now["glint"] = a["glint"]
 	_key_now["contact"] = a["contact"]
+	_key_now["norm"] = a["norm"]
+	if entered and sprite != null and _subphase == "recover" and not _follow_whipped and index >= segs.x + segs.y and identity == "kaelen":
+		# Follow-through ends: the cape overshoots forward past the body, then settles.
+		_follow_whipped = true
+		_whip_cloth(-0.5 * (1.6 if _clip_name == "hit3" else 1.0))
 	if entered and sprite != null:
 		if bool(a["glint"]):
 			_glint = 1.0
@@ -1321,9 +1440,15 @@ func _draw_particles() -> void:
 
 # ------------------------------------------------------------ hit feedback
 
-func hit_flash(direction: Vector2 = Vector2.ZERO) -> void:
+## `tier` shapes the enemy recoil silhouette: 1 = light snappy flinch, 2 =
+## reverse-sweep counter-twist with lateral shear, 3+ = heavy knockback arch
+## (finisher / crit / wall-slam). A default-tier call is escalated from the
+## hero's live combo swing, so legacy hit_flash(dir) callers stay tiered.
+func hit_flash(direction: Vector2 = Vector2.ZERO, tier: int = 1) -> void:
 	if identity != "kaelen":
-		hit_recoil = RECOIL_TIME
+		_recoil_tier = clampi(maxi(tier, _attacker_combo_tier()), 1, 3)
+		_recoil_span = RECOIL_TIERS[_recoil_tier - 1].z
+		hit_recoil = _recoil_span
 		_impact_direction = -facing if direction.is_zero_approx() else direction.normalized()
 		if _flash_tween != null:
 			_flash_tween.kill()
@@ -1335,6 +1460,50 @@ func hit_flash(direction: Vector2 = Vector2.ZERO) -> void:
 	else:
 		_hurt_time = 0.24
 		_set_flash(0.65)
+
+
+func _attacker_combo_tier() -> int:
+	if not is_inside_tree():
+		return 1
+	var hero: Node = get_tree().get_first_node_in_group(&"player")
+	if hero == null:
+		return 1
+	var state: Variant = hero.get("state")
+	if state is String:
+		match String(state):
+			"hit2", "dash_strike":
+				return 2
+			"hit3":
+				return 3
+	return 1
+
+
+## Enemy recoil silhouette for the active tier: (squash, lean radians, shear).
+func _recoil_layer(side: float) -> Vector3:
+	var t := 1.0 - clampf(hit_recoil / maxf(_recoil_span, 0.001), 0.0, 1.0)
+	var spec: Vector3 = RECOIL_TIERS[clampi(_recoil_tier, 1, 3) - 1]
+	var lean := deg_to_rad(spec.x)
+	# Tip away from the blow; a vertical hit still tips away from the facing.
+	var tip := _impact_direction.x if absf(_impact_direction.x) > 0.25 else -side * 0.6
+	var axis := 0.15 * absf(_impact_direction.x) - 0.12 * absf(_impact_direction.y)
+	var fade := 1.0 - t
+	match _recoil_tier:
+		1:
+			# Sharp snappy flinch: peaks on contact, quad ease-out, crisp squash.
+			var snap := fade * fade
+			return Vector3((axis + 0.05) * spec.y * snap, tip * lean * snap, 0.0)
+		2:
+			# Reverse sweep: counter-axis twist with a lateral shear.
+			var twist := minf(t * 5.0, 1.0) * fade * fade * 1.6
+			return Vector3(axis * 0.6 * spec.y * twist, tip * lean * twist, tip * 0.16 * twist)
+	# Heavy: thrown into a deep stretched arch, squashes on the stagger, then
+	# overshoots forward a touch before the long settle.
+	var arch := (1.0 - exp(-t * 18.0)) * (1.0 - smoothstep(0.3, 1.0, t))
+	var land := sin(PI * smoothstep(0.3, 0.9, t))
+	var thrown := 1.0 - smoothstep(0.15, 0.45, t)
+	var sq := axis * arch - 0.10 * spec.y * arch * thrown + 0.12 * spec.y * land
+	var rot := tip * lean * (arch - 0.18 * sin(PI * smoothstep(0.55, 1.0, t)))
+	return Vector3(clampf(sq, -0.3, 0.3), rot, tip * 0.05 * arch)
 
 
 func _set_flash(amount: float) -> void:
