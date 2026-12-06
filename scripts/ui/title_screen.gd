@@ -1,0 +1,219 @@
+extends Control
+
+## Monumental obsidian & gold title: inked underworld gate over a crimson Styx glow,
+## rising embers, shimmering STYXBORN wordmark, gamepad/keyboard/mouse menu.
+
+signal play_requested()
+signal settings_requested()
+signal quit_requested()
+
+const STAGE: Vector2 = Vector2(1920.0, 1080.0)
+
+var _t: float = 0.0
+var _intro: float = 0.0
+var _stage: Control = null
+var _menu: VBoxContainer = null
+var _play_btn: UnderworldButton = null
+var _settings_btn: UnderworldButton = null
+var _quit_btn: UnderworldButton = null
+var _title_font: Font = null
+var _dfont: Font = null
+var _bfont: Font = null
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	theme = UnderworldTheme.get_theme()
+	_title_font = UnderworldTheme.title_font()
+	_dfont = UnderworldTheme.display_font()
+	_bfont = UnderworldTheme.body_font()
+	_stage = Control.new()
+	_stage.name = "Stage"
+	_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage.set_anchors_preset(Control.PRESET_CENTER)
+	_stage.offset_left = -STAGE.x * 0.5
+	_stage.offset_top = -STAGE.y * 0.5
+	_stage.offset_right = STAGE.x * 0.5
+	_stage.offset_bottom = STAGE.y * 0.5
+	add_child(_stage)
+	_menu = VBoxContainer.new()
+	_menu.name = "Menu"
+	_menu.add_theme_constant_override("separation", 18)
+	_stage.add_child(_menu)
+	_menu.position = Vector2(STAGE.x * 0.5 - 250.0, 640.0)
+	_menu.size = Vector2(500.0, 260.0)
+	_play_btn = _make_button("ENTER THE ABYSS")
+	_settings_btn = _make_button("SETTINGS")
+	_quit_btn = _make_button("QUIT")
+	_play_btn.pressed.connect(_on_play)
+	_settings_btn.pressed.connect(_on_settings)
+	_quit_btn.pressed.connect(_on_quit)
+	_play_btn.focus_neighbor_top = _play_btn.get_path_to(_quit_btn)
+	_quit_btn.focus_neighbor_bottom = _quit_btn.get_path_to(_play_btn)
+	for b: UnderworldButton in [_play_btn, _settings_btn, _quit_btn]:
+		b.focus_neighbor_left = b.get_path_to(b)
+		b.focus_neighbor_right = b.get_path_to(b)
+	visibility_changed.connect(_on_visibility_changed)
+
+
+func _make_button(text: String) -> UnderworldButton:
+	var b: UnderworldButton = UnderworldButton.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(500.0, 66.0)
+	b.add_theme_font_size_override("font_size", 30)
+	_menu.add_child(b)
+	return b
+
+
+func open_title() -> void:
+	visible = true
+	_intro = 0.0
+	focus_default()
+
+
+func focus_default() -> void:
+	if is_inside_tree() and visible and _play_btn != null:
+		_play_btn.grab_focus.call_deferred()
+
+
+func _on_visibility_changed() -> void:
+	if visible:
+		focus_default()
+
+
+func _on_play() -> void:
+	play_requested.emit()
+	EventBus.title_play_requested.emit()
+
+
+func _on_settings() -> void:
+	settings_requested.emit()
+
+
+func _on_quit() -> void:
+	quit_requested.emit()
+	get_tree().quit()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if get_viewport().gui_get_focus_owner() == null and (event.is_action_pressed("ui_down") or event.is_action_pressed("ui_up") or event.is_action_pressed("ui_accept") or event.is_action_pressed("move_down") or event.is_action_pressed("move_up")):
+		get_viewport().set_input_as_handled()
+		_play_btn.grab_focus()
+
+
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	_t += delta
+	_intro = minf(1.0, _intro + delta * 0.8)
+	_menu.modulate.a = clampf((_intro - 0.35) / 0.4, 0.0, 1.0)
+	queue_redraw()
+
+
+func _draw() -> void:
+	var w: float = size.x
+	var h: float = size.y
+	var off: Vector2 = _stage.position
+	var cx: float = w * 0.5
+	# Sky-to-Styx gradient.
+	UnderworldTheme.draw_quad_gradient(self, Rect2(0.0, 0.0, w, h * 0.55), Color(0.02, 0.018, 0.03, 1.0), Color(0.06, 0.03, 0.045, 1.0))
+	UnderworldTheme.draw_quad_gradient(self, Rect2(0.0, h * 0.55, w, h * 0.45), Color(0.06, 0.03, 0.045, 1.0), Color(0.22, 0.02, 0.03, 1.0))
+	# Distant emerald abyss haze on the flanks (Tartarus palette).
+	UnderworldTheme.draw_radial_glow(self, Vector2(cx - 760.0, h * 0.62), 520.0, UnderworldTheme.with_alpha(UnderworldTheme.STYX_GREEN, 0.55), 10)
+	UnderworldTheme.draw_radial_glow(self, Vector2(cx + 760.0, h * 0.62), 520.0, UnderworldTheme.with_alpha(UnderworldTheme.STYX_GREEN, 0.55), 10)
+	# Crimson Styx bloom beneath the gate.
+	var pulse: float = 0.85 + 0.15 * sin(_t * 1.3)
+	UnderworldTheme.draw_radial_glow(self, Vector2(cx, h + 40.0), 820.0 * pulse, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, 0.9), 16)
+	_draw_gate(off)
+	UnderworldTheme.draw_ember_particles(self, Rect2(0.0, h * 0.2, w, h * 0.8), _t, 70, Color(1.0, 0.55, 0.2, 0.9), 5)
+	_draw_wordmark(off)
+	# Footer.
+	var foot: String = "An original underworld action roguelike  ·  v0.1"
+	draw_string(_bfont, Vector2(w - 40.0 - _bfont.get_string_size(foot, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20).x, h - 32.0), foot, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.with_alpha(UnderworldTheme.TEXT_DIM, 0.8))
+	var hint: String = "Mouse  ·  Keyboard  ·  Gamepad"
+	draw_string(_bfont, Vector2(40.0, h - 32.0), hint, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.with_alpha(UnderworldTheme.TEXT_DIM, 0.8))
+	# Menu backing plinth.
+	var plinth: Rect2 = Rect2(off + Vector2(STAGE.x * 0.5 - 320.0, 612.0), Vector2(640.0, 316.0))
+	var ma: float = _menu.modulate.a
+	if ma > 0.01:
+		UnderworldTheme.draw_ornate_frame(self, plinth, UnderworldTheme.with_alpha(Color(0.04, 0.032, 0.04, 1.0), 0.86 * ma), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, ma), 22.0, 2.0, true)
+		UnderworldTheme.draw_greek_key(self, Rect2(plinth.position + Vector2(40.0, plinth.size.y - 26.0), Vector2(plinth.size.x - 80.0, 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.7 * ma), 1.4)
+
+
+func _draw_gate(off: Vector2) -> void:
+	var ink: Color = Color(0.03, 0.025, 0.035, 1.0)
+	var stone: Color = Color(0.085, 0.075, 0.09, 1.0)
+	var cx: float = off.x + STAGE.x * 0.5
+	var base_y: float = off.y + STAGE.y
+	for side: float in [-1.0, 1.0]:
+		var px: float = cx + side * 520.0
+		var pillar: Rect2 = Rect2(Vector2(px - 85.0, off.y + 200.0), Vector2(170.0, STAGE.y - 200.0))
+		draw_rect(pillar.grow(5.0), ink)
+		UnderworldTheme.draw_quad_hgradient(self, pillar, stone.lightened(0.05 if side > 0.0 else 0.0), stone.darkened(0.3))
+		# Rim light from the Styx glow.
+		draw_rect(Rect2(Vector2(px + side * -85.0 - (0.0 if side < 0.0 else 4.0), pillar.position.y), Vector2(4.0, pillar.size.y)), UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, 0.35))
+		# Fluting.
+		for k: int in range(4):
+			var fx: float = pillar.position.x + 30.0 + float(k) * 36.0
+			draw_line(Vector2(fx, pillar.position.y + 120.0), Vector2(fx, pillar.end.y - 120.0), UnderworldTheme.with_alpha(ink, 0.8), 3.0)
+		# Capital + Greek-key band.
+		var cap: Rect2 = Rect2(Vector2(px - 110.0, off.y + 186.0), Vector2(220.0, 56.0))
+		draw_rect(cap.grow(4.0), ink)
+		draw_rect(cap, stone.lightened(0.04))
+		UnderworldTheme.draw_greek_key(self, cap.grow(-8.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.75), 2.0)
+		var plinth: Rect2 = Rect2(Vector2(px - 115.0, base_y - 120.0), Vector2(230.0, 120.0))
+		draw_rect(plinth.grow(4.0), ink)
+		draw_rect(plinth, stone)
+		UnderworldTheme.draw_greek_key(self, Rect2(plinth.position + Vector2(10.0, 16.0), Vector2(plinth.size.x - 20.0, 30.0)), UnderworldTheme.with_alpha(UnderworldTheme.STYX_GREEN.lightened(0.3), 0.6), 2.0)
+		# Emerald brazier flame on each plinth.
+		var bc: Vector2 = Vector2(px, base_y - 150.0)
+		UnderworldTheme.draw_radial_glow(self, bc, 140.0, UnderworldTheme.with_alpha(UnderworldTheme.JADE, 0.7), 8)
+		var flick: float = 1.0 + 0.08 * sin(_t * 11.0 + side)
+		UnderworldTheme.draw_emblem(self, "flame", bc + Vector2(0.0, -18.0), 34.0 * flick, UnderworldTheme.JADE, true)
+		draw_rect(Rect2(bc + Vector2(-36.0, 6.0), Vector2(72.0, 20.0)), ink)
+	# Lintel + pediment.
+	var lintel: Rect2 = Rect2(Vector2(cx - 650.0, off.y + 120.0), Vector2(1300.0, 70.0))
+	draw_rect(lintel.grow(5.0), ink)
+	UnderworldTheme.draw_quad_gradient(self, lintel, stone.lightened(0.06), stone.darkened(0.2))
+	UnderworldTheme.draw_greek_key(self, lintel.grow(-12.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.6), 2.2)
+	var ped: PackedVector2Array = PackedVector2Array([Vector2(cx - 690.0, off.y + 120.0), Vector2(cx, off.y - 10.0), Vector2(cx + 690.0, off.y + 120.0)])
+	draw_colored_polygon(ped, stone.darkened(0.25))
+	draw_polyline(UnderworldTheme.closed(ped), ink, 8.0, true)
+	draw_polyline(PackedVector2Array([Vector2(cx - 620.0, off.y + 112.0), Vector2(cx, off.y + 6.0), Vector2(cx + 620.0, off.y + 112.0)]), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.6), 2.0, true)
+	# Steps into the Styx.
+	for s: int in range(3):
+		var st: Rect2 = Rect2(Vector2(cx - 520.0 - float(s) * 60.0, base_y - 40.0 + float(s) * 16.0), Vector2(1040.0 + float(s) * 120.0, 18.0))
+		draw_rect(st, UnderworldTheme.with_alpha(ink, 0.9))
+		draw_line(st.position, Vector2(st.end.x, st.position.y), UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, 0.4), 2.0)
+
+
+func _draw_wordmark(off: Vector2) -> void:
+	var cx: float = off.x + STAGE.x * 0.5
+	var e: float = 1.0 - pow(1.0 - _intro, 3.0)
+	var y: float = off.y + 380.0 + (1.0 - e) * 30.0
+	var a: float = e
+	var title: String = "STYXBORN"
+	var fs: int = 168
+	var tw: float = _title_font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
+	var pos: Vector2 = Vector2(cx - tw * 0.5, y)
+	# Crimson bloom, ink outline, bevelled gold fill.
+	draw_string_outline(_title_font, pos + Vector2(0.0, 8.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 34, UnderworldTheme.with_alpha(UnderworldTheme.BLOOD, 0.55 * a))
+	draw_string_outline(_title_font, pos, title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 18, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
+	draw_string(_title_font, pos + Vector2(0.0, 4.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, a))
+	draw_string(_title_font, pos, title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(UnderworldTheme.GOLD, a))
+	draw_string(_title_font, pos + Vector2(0.0, -2.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, 0.35 * a))
+	var glint_rect: Rect2 = Rect2(Vector2(pos.x, y - float(fs) * 0.72), Vector2(tw, float(fs) * 0.8))
+	UnderworldTheme.draw_shimmer(self, glint_rect, fposmod(_t * 0.22, 1.0) * 1.6 - 0.3, UnderworldTheme.with_alpha(Color(1.0, 0.95, 0.75, 1.0), 0.16 * a), 120.0)
+	# Subtitle with crimson laurels.
+	var sub: String = "DESCENT OF TARTARUS"
+	var sfs: int = 40
+	var sw: float = _dfont.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1.0, sfs).x
+	var sy: float = y + 78.0
+	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, sy), sub, sfs, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT.lightened(0.1), a), 7, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
+	UnderworldTheme.draw_laurel(self, Vector2(cx - sw * 0.5 - 30.0, sy + 14.0), 120.0 * e, PI + 0.25, 6, UnderworldTheme.BLOOD.lightened(0.2), UnderworldTheme.EMBER, true)
+	UnderworldTheme.draw_laurel(self, Vector2(cx + sw * 0.5 + 30.0, sy + 14.0), 120.0 * e, -0.25, 6, UnderworldTheme.BLOOD.lightened(0.2), UnderworldTheme.EMBER, false)
+	UnderworldTheme.draw_filigree_rule(self, Vector2(cx, sy + 52.0), 360.0 * e, UnderworldTheme.with_alpha(UnderworldTheme.GOLD, a))

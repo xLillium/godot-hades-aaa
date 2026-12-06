@@ -1,0 +1,229 @@
+class_name BoonCard
+extends Control
+
+## One ornate Boon choice card: rarity-framed diamond icon, god-tinted title, slot/rarity tags,
+## description and live "Current -> New" stat comparison. Focusable for pad/keyboard.
+
+signal chosen(index: int)
+
+const CARD_SIZE: Vector2 = Vector2(1090.0, 206.0)
+
+var index: int = 0
+var boon: Resource = null
+var rarity: String = "Common"
+var level: int = 1
+var mode: String = "offer" # offer | pom
+var current_entry: Dictionary = {}
+var base_x: float = 0.0
+
+var _hot: float = 0.0
+var _phase: float = 0.0
+var _flash: float = 0.0
+var _icon: Texture2D = null
+var _accent: Color = UnderworldTheme.GOLD
+var _rarity_col: Color = UnderworldTheme.BONE
+var _lines: Array[Dictionary] = []
+var _name_label: Label = null
+var _desc_label: Label = null
+var _t: float = 0.0
+
+
+func _init() -> void:
+	focus_mode = Control.FOCUS_ALL
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	custom_minimum_size = CARD_SIZE
+	size = CARD_SIZE
+
+
+func _ready() -> void:
+	_name_label = Label.new()
+	_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_name_label.position = Vector2(208.0, 20.0)
+	_name_label.size = Vector2(560.0, 50.0)
+	_name_label.clip_text = true
+	_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	add_child(_name_label)
+	_desc_label = Label.new()
+	_desc_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_desc_label.position = Vector2(208.0, 72.0)
+	_desc_label.size = Vector2(CARD_SIZE.x - 248.0, 76.0)
+	_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_desc_label.max_lines_visible = 2
+	_desc_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_desc_label.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.body_medium_font(), 23, UnderworldTheme.BONE)
+	add_child(_desc_label)
+	mouse_entered.connect(_on_mouse_entered)
+	focus_entered.connect(_on_focus_entered)
+
+
+func setup(card_index: int, offer: Dictionary, card_mode: String) -> void:
+	index = card_index
+	mode = card_mode
+	boon = offer.get("boon") as Resource
+	rarity = String(offer.get("rarity", "Common"))
+	level = int(offer.get("level", 1))
+	_accent = BoonPresenter.accent(boon)
+	_rarity_col = UnderworldTheme.rarity_color(rarity)
+	_icon = BoonPresenter.icon_texture(boon)
+	current_entry = {}
+	if mode == "offer":
+		var s: String = BoonPresenter.slot(boon)
+		if s in ["attack", "special", "dash", "cast", "call"]:
+			current_entry = RunManager.get_slot_boon(s)
+		var cur_boon: Resource = current_entry.get("boon") as Resource if not current_entry.is_empty() else null
+		_lines = BoonPresenter.comparison_lines(cur_boon, String(current_entry.get("rarity", "Common")), int(current_entry.get("level", 1)), boon, rarity, 1)
+	else:
+		_lines = BoonPresenter.comparison_lines(boon, rarity, level, boon, rarity, level + 1)
+	if _name_label != null:
+		_apply_labels()
+	queue_redraw()
+
+
+func _apply_labels() -> void:
+	_name_label.text = BoonPresenter.display_name(boon)
+	_name_label.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.display_font(), 34, _accent.lightened(0.1), 5, UnderworldTheme.INK)
+	var desc: String = BoonPresenter.str_field(boon, "description", "A blessing whispered from Olympus.")
+	_desc_label.text = desc.replace("\n", " ")
+
+
+func flash_selected() -> void:
+	_flash = 1.0
+
+
+func _process(delta: float) -> void:
+	_t += delta
+	var target: float = 1.0 if has_focus() else 0.0
+	_hot = move_toward(_hot, target, delta * 8.0)
+	_phase += delta * 0.42
+	_flash = move_toward(_flash, 0.0, delta * 2.2)
+	position.x = base_x - 18.0 * _ease(_hot)
+	queue_redraw()
+
+
+func _ease(v: float) -> float:
+	return 1.0 - pow(1.0 - v, 3.0)
+
+
+func _draw() -> void:
+	var r: Rect2 = Rect2(Vector2.ZERO, size)
+	var hot: float = _ease(_hot)
+	# Focus glow behind the slab.
+	if hot > 0.01:
+		UnderworldTheme.draw_radial_glow(self, Vector2(110.0, r.size.y * 0.5), 210.0, UnderworldTheme.with_alpha(_rarity_col, 0.55 * hot), 8)
+	var fill: Color = UnderworldTheme.OBSIDIAN.lerp(Color(0.13, 0.085, 0.075, 1.0), hot)
+	var trim: Color = UnderworldTheme.GOLD_DIM.lerp(UnderworldTheme.GOLD_BRIGHT, hot)
+	UnderworldTheme.draw_ornate_frame(self, r, UnderworldTheme.with_alpha(fill, 0.97), trim, 18.0, 2.5 + hot, true)
+	# God-tinted wash from the icon side.
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(8.0, 8.0, r.size.x * 0.55, r.size.y - 16.0), UnderworldTheme.with_alpha(_accent, 0.13 + 0.12 * hot), UnderworldTheme.with_alpha(_accent, 0.0))
+	# Greek-key trim strip along the bottom edge.
+	UnderworldTheme.draw_greek_key(self, Rect2(208.0, r.size.y - 20.0, r.size.x - 248.0, 11.0), UnderworldTheme.with_alpha(trim, 0.35 + 0.25 * hot), 1.3)
+	# Icon diamond with rarity frame.
+	var ic: Vector2 = Vector2(108.0, r.size.y * 0.5)
+	var half: float = 72.0 + 4.0 * hot
+	UnderworldTheme.draw_bevel_diamond(self, ic, half, Color(0.06, 0.05, 0.07, 1.0).lerp(_accent.darkened(0.7), 0.6), _rarity_col, 0.25 + 0.35 * hot)
+	if _icon != null:
+		var icon_r: Rect2 = Rect2(ic - Vector2(half, half) * 0.72, Vector2(half, half) * 1.44)
+		UnderworldTheme.draw_texture_fit(self, _icon, icon_r, false)
+	else:
+		UnderworldTheme.draw_emblem(self, UnderworldTheme.emblem_for_slot(BoonPresenter.slot(boon), BoonPresenter.god_id(boon)), ic, half * 0.5, _accent, true)
+	# Rarity gems at the diamond's foot.
+	var gems: int = maxi(1, UnderworldTheme.RARITY_ORDER.find(rarity) + 1)
+	gems = mini(gems, 5)
+	for g: int in range(gems):
+		var gx: float = ic.x + (float(g) - float(gems - 1) * 0.5) * 15.0
+		UnderworldTheme.draw_diamond(self, Vector2(gx, ic.y + half + 12.0), Vector2(5.0, 6.5), _rarity_col, UnderworldTheme.INK, 1.5)
+	# Top-right tags: slot pill + rarity word.
+	var body: Font = UnderworldTheme.display_font()
+	var rarity_text: String = rarity.to_upper()
+	var rw: float = body.get_string_size(rarity_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22).x
+	var rx: float = r.size.x - 36.0 - rw
+	draw_string_outline(body, Vector2(rx, 46.0), rarity_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, 5, UnderworldTheme.INK)
+	draw_string(body, Vector2(rx, 46.0), rarity_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, _rarity_col)
+	var slot_text: String = UnderworldTheme.slot_label(BoonPresenter.slot(boon))
+	var sw: float = body.get_string_size(slot_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17).x
+	var pill: Rect2 = Rect2(rx - sw - 44.0, 25.0, sw + 26.0, 28.0)
+	draw_colored_polygon(UnderworldTheme.chamfer_points(pill, 8.0), UnderworldTheme.with_alpha(_accent.darkened(0.55), 0.95))
+	draw_polyline(UnderworldTheme.closed(UnderworldTheme.chamfer_points(pill, 8.0)), _accent, 1.5, true)
+	draw_string(body, Vector2(pill.position.x + 13.0, pill.position.y + 21.0), slot_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17, UnderworldTheme.BONE)
+	# Stat comparison row.
+	_draw_stat_row(Vector2(208.0, r.size.y - 34.0))
+	# Shimmer + selection flash.
+	if hot > 0.01:
+		UnderworldTheme.draw_shimmer(self, r.grow(-10.0), _phase, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, 0.10 * hot), 140.0)
+		var pip_y: float = r.size.y * 0.5
+		var bob: float = sin(_t * 6.0) * 4.0
+		UnderworldTheme.draw_diamond(self, Vector2(r.size.x + 26.0 + bob, pip_y), Vector2(11.0, 15.0) * hot, UnderworldTheme.GOLD_BRIGHT, UnderworldTheme.INK, 2.0)
+	if _flash > 0.01:
+		draw_colored_polygon(UnderworldTheme.chamfer_points(r, 18.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, 0.45 * _flash))
+
+
+func _draw_stat_row(origin: Vector2) -> void:
+	var f: Font = UnderworldTheme.body_font()
+	var x: float = origin.x
+	var y: float = origin.y
+	var fs: int = 22
+	if mode == "pom":
+		var lv_text: String = "Lv.%d" % level
+		x = _seg(f, x, y, lv_text, fs, UnderworldTheme.TEXT_DIM)
+		x = _arrow(x + 10.0, y - 8.0)
+		x = _seg(f, x + 8.0, y, "Lv.%d" % (level + 1), fs, UnderworldTheme.JADE)
+		x += 30.0
+	if _lines.is_empty():
+		if mode == "offer":
+			_seg(f, x, y, "A unique blessing — no direct stat to compare.", fs, UnderworldTheme.TEXT_DIM)
+		return
+	var shown: int = 0
+	for line: Dictionary in _lines:
+		if shown >= 2:
+			break
+		x = _seg(f, x, y, String(line.get("label", "")) + ":", fs, UnderworldTheme.GOLD.lightened(0.15))
+		x = _seg(f, x + 10.0, y, String(line.get("from", "—")), fs, UnderworldTheme.TEXT_DIM)
+		x = _arrow(x + 10.0, y - 8.0)
+		var good: bool = bool(line.get("improved", true))
+		x = _seg(f, x + 8.0, y, String(line.get("to", "")), fs, UnderworldTheme.JADE if good else UnderworldTheme.CRIMSON_BRIGHT)
+		x += 34.0
+		shown += 1
+	if mode == "offer" and not current_entry.is_empty():
+		var cur: Resource = current_entry.get("boon") as Resource
+		if cur != null and cur != boon:
+			var note: String = "Replaces %s" % BoonPresenter.display_name(cur)
+			var nw: float = f.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 19).x
+			var nx: float = maxf(x, size.x - 40.0 - nw)
+			if nx + nw < size.x - 20.0:
+				_seg(f, nx, y, note, 19, UnderworldTheme.CRIMSON_BRIGHT.lightened(0.1))
+
+
+func _arrow(x: float, y: float) -> float:
+	var pts: PackedVector2Array = PackedVector2Array([Vector2(x, y - 3.0), Vector2(x + 14.0, y - 3.0), Vector2(x + 14.0, y - 9.0), Vector2(x + 26.0, y), Vector2(x + 14.0, y + 9.0), Vector2(x + 14.0, y + 3.0), Vector2(x, y + 3.0)])
+	draw_colored_polygon(pts, UnderworldTheme.GOLD)
+	draw_polyline(UnderworldTheme.closed(pts), UnderworldTheme.INK, 1.5, true)
+	return x + 26.0
+
+
+func _seg(f: Font, x: float, y: float, text: String, fs: int, color: Color) -> float:
+	var w: float = f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
+	if x + w > size.x - 24.0:
+		return x
+	draw_string_outline(f, Vector2(x, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 4, UnderworldTheme.INK)
+	draw_string(f, Vector2(x, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, color)
+	return x + w
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			accept_event()
+			chosen.emit(index)
+	elif event.is_action_pressed("ui_accept") and not event.is_echo():
+		accept_event()
+		chosen.emit(index)
+
+
+func _on_mouse_entered() -> void:
+	grab_focus()
+
+
+func _on_focus_entered() -> void:
+	EventBus.sfx_requested.emit("ui_hover", Vector2.ZERO, 0.06)

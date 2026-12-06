@@ -1,0 +1,192 @@
+extends UnderworldModal
+
+## Victory / Defeat run summary: monumental verdict banner, parchment ledger of run stats
+## (count-up animation), obsidian build panel listing equipped Boons, next-step buttons.
+
+signal descend_again_requested()
+signal return_to_hub_requested()
+
+const LEDGER: Rect2 = Rect2(130.0, 290.0, 760.0, 560.0)
+const BUILD: Rect2 = Rect2(960.0, 280.0, 830.0, 580.0)
+
+var victory: bool = false
+var summary: Dictionary = {}
+var _stats: Array[Dictionary] = []
+var _count: float = 0.0
+var _again_btn: UnderworldButton = null
+var _hub_btn: UnderworldButton = null
+var _scroll: ScrollContainer = null
+var _list: VBoxContainer = null
+
+
+func _build() -> void:
+	cancel_closes = false
+	input_lock_sec = 0.6
+	backdrop_color = Color(0.02, 0.012, 0.02, 0.9)
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	place(_scroll, BUILD.position + Vector2(34.0, 120.0), Vector2(BUILD.size.x - 68.0, BUILD.size.y - 150.0))
+	_list = VBoxContainer.new()
+	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_list.add_theme_constant_override("separation", 4)
+	_scroll.add_child(_list)
+	_again_btn = UnderworldButton.new()
+	_again_btn.text = "DESCEND AGAIN"
+	place(_again_btn, Vector2(STAGE_SIZE.x * 0.5 - 470.0, 930.0), Vector2(440.0, 66.0))
+	_hub_btn = UnderworldButton.new()
+	_hub_btn.text = "RETURN TO THE HOUSE"
+	place(_hub_btn, Vector2(STAGE_SIZE.x * 0.5 + 30.0, 930.0), Vector2(440.0, 66.0))
+	_again_btn.pressed.connect(_on_again)
+	_hub_btn.pressed.connect(_on_hub)
+	_again_btn.focus_neighbor_right = _again_btn.get_path_to(_hub_btn)
+	_again_btn.focus_neighbor_left = _again_btn.get_path_to(_hub_btn)
+	_hub_btn.focus_neighbor_left = _hub_btn.get_path_to(_again_btn)
+	_hub_btn.focus_neighbor_right = _hub_btn.get_path_to(_again_btn)
+	_again_btn.focus_neighbor_top = _again_btn.get_path_to(_again_btn)
+	_again_btn.focus_neighbor_bottom = _again_btn.get_path_to(_again_btn)
+	_hub_btn.focus_neighbor_top = _hub_btn.get_path_to(_hub_btn)
+	_hub_btn.focus_neighbor_bottom = _hub_btn.get_path_to(_hub_btn)
+
+
+func open_summary(is_victory: bool, run_summary: Dictionary) -> void:
+	victory = is_victory
+	summary = run_summary.duplicate(true)
+	_count = 0.0
+	var dur: float = float(summary.get("duration_sec", 0.0))
+	_stats = [
+		{"label": "Time", "value": dur, "fmt": "time"},
+		{"label": "Chamber Reached", "value": float(summary.get("chamber_reached", 1)), "fmt": "roman"},
+		{"label": "Rooms Cleared", "value": float(summary.get("rooms_cleared", 0)), "fmt": "int"},
+		{"label": "Foes Slain", "value": float(summary.get("total_kills", 0)), "fmt": "int"},
+		{"label": "Damage Dealt", "value": float(summary.get("total_damage", 0)), "fmt": "int"},
+		{"label": "Critical Hits", "value": float(summary.get("crits_landed", 0)), "fmt": "int"},
+		{"label": "Wall Slams", "value": float(summary.get("wall_slams", 0)), "fmt": "int"},
+		{"label": "Deflects", "value": float(summary.get("deflects", 0)), "fmt": "int"},
+		{"label": "Obols Kept", "value": float(summary.get("obols_left", 0)), "fmt": "int"},
+		{"label": "Darkness Earned", "value": float(summary.get("darkness_earned", 0)), "fmt": "int"}
+	]
+	_rebuild_build_list()
+	_hub_btn.accent = UnderworldTheme.GOLD_BRIGHT
+	_again_btn.accent = UnderworldTheme.CRIMSON_BRIGHT if not victory else UnderworldTheme.GOLD_BRIGHT
+	open_modal()
+	EventBus.sfx_requested.emit("run_victory" if victory else "run_defeat", Vector2.ZERO, 0.0)
+
+
+func _rebuild_build_list() -> void:
+	for c: Node in _list.get_children():
+		c.queue_free()
+	var added: int = 0
+	for entry: Dictionary in RunManager.active_boons:
+		if entry.get("boon") is Resource:
+			var row: BoonRow = BoonRow.new()
+			row.custom_minimum_size = Vector2(BUILD.size.x - 90.0, 74.0)
+			_list.add_child(row)
+			row.setup(entry, false)
+			added += 1
+	if added == 0:
+		var names: Array = summary.get("boons", []) as Array
+		for n: Variant in names:
+			var l: Label = make_label(String(n), UnderworldTheme.body_font(), 26, UnderworldTheme.BONE, 4)
+			l.custom_minimum_size = Vector2(BUILD.size.x - 90.0, 44.0)
+			_list.add_child(l)
+			added += 1
+	if added == 0:
+		var none: Label = make_label("No blessings carried — a true test of mettle.", UnderworldTheme.body_medium_font(), 24, UnderworldTheme.TEXT_DIM, 0, HORIZONTAL_ALIGNMENT_CENTER)
+		none.custom_minimum_size = Vector2(BUILD.size.x - 90.0, 120.0)
+		none.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_list.add_child(none)
+
+
+func _focus_default() -> void:
+	if is_inside_tree():
+		_again_btn.grab_focus()
+
+
+func _on_again() -> void:
+	if not accepts_input():
+		return
+	descend_again_requested.emit()
+	EventBus.start_new_run_requested.emit()
+	close()
+
+
+func _on_hub() -> void:
+	if not accepts_input():
+		return
+	return_to_hub_requested.emit()
+	EventBus.return_to_hub_requested.emit()
+	close()
+
+
+func _tick(delta: float) -> void:
+	_count = minf(1.0, _count + delta * 0.9)
+
+
+func _fmt(stat: Dictionary, k: float) -> String:
+	var v: float = float(stat.get("value", 0.0)) * k
+	match String(stat.get("fmt", "int")):
+		"time":
+			return UnderworldTheme.format_time(v)
+		"roman":
+			return UnderworldTheme.to_roman(maxi(1, roundi(v)))
+	return str(roundi(v))
+
+
+func _draw() -> void:
+	super._draw()
+	var off: Vector2 = stage.position
+	var accent: Color = UnderworldTheme.GOLD_BRIGHT if victory else UnderworldTheme.CRIMSON_BRIGHT
+	UnderworldTheme.draw_radial_glow(self, off + Vector2(960.0, 140.0), 760.0, UnderworldTheme.with_alpha(accent, 0.45), 12)
+	UnderworldTheme.draw_ember_particles(self, Rect2(off, STAGE_SIZE), _anim_t, 40, UnderworldTheme.with_alpha(accent, 0.75), 41)
+	# Verdict banner.
+	var tf: Font = UnderworldTheme.title_font()
+	var verdict: String = "VICTORY" if victory else "SLAIN"
+	var e: float = 1.0 - pow(1.0 - minf(1.0, _anim_t * 2.0), 3.0)
+	var vs: int = int(lerpf(140.0, 112.0, e))
+	UnderworldTheme.draw_text_centered(self, tf, off + Vector2(960.0, 120.0), verdict, vs, accent, 16)
+	var sub: String = "The Obsidian Fury has fallen. The stair rises before you." if victory else _death_line()
+	UnderworldTheme.draw_text_centered(self, UnderworldTheme.body_font(), off + Vector2(960.0, 202.0), sub, 30, UnderworldTheme.BONE, 6)
+	UnderworldTheme.draw_laurel(self, off + Vector2(700.0, 150.0), 150.0, PI + 0.3, 6, UnderworldTheme.BLOOD.lightened(0.2) if not victory else UnderworldTheme.GOLD_DIM, accent, true)
+	UnderworldTheme.draw_laurel(self, off + Vector2(1220.0, 150.0), 150.0, -0.3, 6, UnderworldTheme.BLOOD.lightened(0.2) if not victory else UnderworldTheme.GOLD_DIM, accent, false)
+	UnderworldTheme.draw_filigree_rule(self, off + Vector2(960.0, 244.0), 460.0, UnderworldTheme.GOLD)
+	_draw_ledger(off)
+	_draw_build_panel(off)
+
+
+func _death_line() -> String:
+	var cause: String = String(summary.get("cause_of_death", ""))
+	if cause.is_empty():
+		return "The Styx drags you home. The House awaits your return."
+	return "Felled by %s. The Styx drags you home." % cause
+
+
+func _draw_ledger(off: Vector2) -> void:
+	var p: Rect2 = Rect2(off + LEDGER.position, LEDGER.size)
+	UnderworldTheme.draw_parchment_frame(self, p, UnderworldTheme.GOLD if victory else UnderworldTheme.CRIMSON, 13)
+	var df: Font = UnderworldTheme.display_font()
+	var bf: Font = UnderworldTheme.body_font()
+	UnderworldTheme.draw_text_centered(self, df, Vector2(p.get_center().x, p.position.y + 46.0), "LEDGER OF THE DESCENT", 30, UnderworldTheme.TEXT_INK, 0)
+	UnderworldTheme.draw_greek_key(self, Rect2(p.position + Vector2(40.0, 72.0), Vector2(p.size.x - 80.0, 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, 0.8), 1.4)
+	var col_w: float = (p.size.x - 80.0) * 0.5
+	var k: float = 1.0 - pow(1.0 - _count, 3.0)
+	for i: int in range(_stats.size()):
+		var col: int = i % 2
+		var row: int = floori(float(i) / 2.0)
+		var cell: Vector2 = p.position + Vector2(40.0 + float(col) * col_w, 112.0 + float(row) * 86.0)
+		var st: Dictionary = _stats[i]
+		draw_string(df, cell + Vector2(14.0, 22.0), String(st["label"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 18, UnderworldTheme.GOLD_DEEP)
+		draw_string(bf, cell + Vector2(14.0, 66.0), _fmt(st, k), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 42, UnderworldTheme.TEXT_INK)
+		draw_line(cell + Vector2(14.0, 78.0), cell + Vector2(col_w - 20.0, 78.0), UnderworldTheme.with_alpha(UnderworldTheme.PARCHMENT_SHADE.darkened(0.2), 0.8), 1.0)
+
+
+func _draw_build_panel(off: Vector2) -> void:
+	var p: Rect2 = Rect2(off + BUILD.position, BUILD.size)
+	UnderworldTheme.draw_ornate_frame(self, p, UnderworldTheme.with_alpha(UnderworldTheme.OBSIDIAN, 0.97), UnderworldTheme.GOLD, 22.0, 3.0, true)
+	var df: Font = UnderworldTheme.display_font()
+	draw_string_outline(df, p.position + Vector2(40.0, 66.0), "FINAL BUILD", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 38, 6, UnderworldTheme.INK)
+	draw_string(df, p.position + Vector2(40.0, 66.0), "FINAL BUILD", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 38, UnderworldTheme.GOLD_BRIGHT)
+	var count: int = RunManager.active_boons.size()
+	var tag: String = "%d BLESSINGS" % count
+	var tw: float = df.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20).x
+	draw_string(df, Vector2(p.end.x - 40.0 - tw, p.position.y + 62.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.TEXT_DIM)
+	UnderworldTheme.draw_greek_key(self, Rect2(p.position + Vector2(40.0, 88.0), Vector2(p.size.x - 80.0, 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.75), 1.3)
