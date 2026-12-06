@@ -47,7 +47,7 @@ func open_shop(items: Array) -> void:
 				"cost": 150, "kind": "boon", "god_id": BoonPresenter.god_id(res), "boon": res
 			})
 	_items = _items.slice(0, 3)
-	_portrait = AssetRegistry.get_texture("portraits/charon.png")
+	_portrait = UnderworldTheme.portrait_texture("charon")
 	for c: ShopCard in _cards:
 		c.queue_free()
 	_cards.clear()

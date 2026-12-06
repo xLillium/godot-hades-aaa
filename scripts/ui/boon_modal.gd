@@ -39,8 +39,22 @@ func open_offer(offer_god_id: String, choices: Array) -> void:
 		if n.get("boon") != null:
 			offers.append(n)
 	if not offers.is_empty() and (god_id == "duo" or god_id.is_empty()):
-		god_id = BoonPresenter.god_id(offers[0].get("boon") as Resource)
+		god_id = _presiding_god(offers)
 	_open_with(offers)
+
+
+func _presiding_god(offers: Array[Dictionary]) -> String:
+	## A Duo-only offer still needs a real Olympian bust: prefer any single-god boon in the
+	## offer, else the first Duo partner god.
+	for o: Dictionary in offers:
+		var gid: String = BoonPresenter.god_id(o.get("boon") as Resource)
+		if gid != "duo" and UnderworldTheme.GOD_COLORS.has(gid):
+			return gid
+	for o2: Dictionary in offers:
+		var partner: String = BoonPresenter.str_field(o2.get("boon") as Resource, "duo_god_a").to_lower()
+		if not partner.is_empty():
+			return partner
+	return "zeus"
 
 
 func open_pom(upgradable: Array) -> void:
@@ -59,7 +73,7 @@ func _open_with(offers: Array[Dictionary]) -> void:
 	_resolving = false
 	_intro = 0.0
 	_accent = UnderworldTheme.CRIMSON_BRIGHT if mode == "pom" else UnderworldTheme.god_color(god_id)
-	_portrait = null if mode == "pom" else AssetRegistry.get_texture("portraits/%s.png" % god_id)
+	_portrait = null if mode == "pom" else UnderworldTheme.portrait_texture(god_id)
 	for c: BoonCard in _cards:
 		c.queue_free()
 	_cards.clear()
@@ -201,6 +215,11 @@ func _draw() -> void:
 	if mode == "pom":
 		_draw_pom(off + Vector2(380.0 - 120.0 * (1.0 - e), 560.0), 190.0)
 	elif _portrait != null:
+		# Soft god-coloured halo hugging the painted bust (head/shoulders), then the bust itself.
+		var halo_c: Vector2 = pr.position + Vector2(pr.size.x * 0.5, pr.size.y * 0.42)
+		var breathe: float = 0.92 + 0.08 * sin(_anim_t * 1.6)
+		UnderworldTheme.draw_radial_glow(self, halo_c, 430.0 * breathe, UnderworldTheme.with_alpha(_accent.lerp(UnderworldTheme.GOLD_BRIGHT, 0.25), 0.7 * e), 10)
+		UnderworldTheme.draw_radial_glow(self, halo_c + Vector2(0.0, -120.0), 240.0, UnderworldTheme.with_alpha(_accent.lightened(0.3), 0.45 * e), 8)
 		UnderworldTheme.draw_texture_fit(self, _portrait, pr, true, Color(1.0, 1.0, 1.0, e))
 	else:
 		UnderworldTheme.draw_portrait_bust(self, god_id, pr, _accent, _anim_t, true)

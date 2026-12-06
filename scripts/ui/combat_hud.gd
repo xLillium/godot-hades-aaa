@@ -595,14 +595,28 @@ func _draw_banner() -> void:
 	while tfs > 26 and _txt_w(_dfont, _banner_title, tfs) > size.x - 200.0:
 		tfs -= 2
 	var tw: float = _txt_w(_dfont, _banner_title, tfs)
-	var band_w: float = (tw + 220.0) * (0.7 + 0.3 * e)
-	var band: Rect2 = Rect2(Vector2(cx - band_w * 0.5, y - 40.0), Vector2(band_w, 104.0))
-	UnderworldTheme.draw_quad_hgradient(self, Rect2(band.position, Vector2(band.size.x * 0.5, band.size.y)), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.0), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.78 * a))
-	UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(cx, band.position.y), Vector2(band.size.x * 0.5, band.size.y)), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.78 * a), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.0))
-	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, y), _banner_title, tfs, UnderworldTheme.with_alpha(_banner_color.lightened(0.1), a), 7, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
-	UnderworldTheme.draw_filigree_rule(self, Vector2(cx, y + 34.0), (tw * 0.5 + 60.0) * e, UnderworldTheme.with_alpha(_banner_color, a))
+	var band_w: float = (tw + 320.0) * (0.7 + 0.3 * e)
+	var band: Rect2 = Rect2(Vector2(cx - band_w * 0.5, y - 48.0), Vector2(band_w, 120.0))
+	# Feathered obsidian scrim: soft radial core + horizontally feathered band, so the title pops
+	# over any combat VFX without reading as a hard box.
+	UnderworldTheme.draw_radial_glow(self, Vector2(cx, y + 8.0), band_w * 0.42, UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.75 * a), 10)
+	var scrim: Color = Color(0.03, 0.024, 0.034, 1.0)
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(band.position, Vector2(band.size.x * 0.5, band.size.y)), UnderworldTheme.with_alpha(scrim, 0.0), UnderworldTheme.with_alpha(scrim, 0.86 * a))
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(cx, band.position.y), Vector2(band.size.x * 0.5, band.size.y)), UnderworldTheme.with_alpha(scrim, 0.86 * a), UnderworldTheme.with_alpha(scrim, 0.0))
+	# Delicate gold hairlines top & bottom (tapered to transparent at the ends).
+	for hy: float in [band.position.y, band.end.y]:
+		var hl: Color = UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.85 * a)
+		var hl0: Color = UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.0)
+		UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(band.position.x, hy - 0.75), Vector2(band.size.x * 0.5, 1.5)), hl0, hl)
+		UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(cx, hy - 0.75), Vector2(band.size.x * 0.5, 1.5)), hl, hl0)
+		UnderworldTheme.draw_diamond(self, Vector2(cx, hy), Vector2(5.0, 5.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, a), UnderworldTheme.with_alpha(UnderworldTheme.INK, a), 1.5)
+	# Brightened sculpted Cinzel title: deep gold drop + bright face.
+	var title_col: Color = _banner_color.lerp(UnderworldTheme.GOLD_BRIGHT, 0.55) if _banner_color == UnderworldTheme.GOLD else _banner_color.lightened(0.2)
+	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, y + 3.0), _banner_title, tfs, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, a), 8, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
+	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, y), _banner_title, tfs, UnderworldTheme.with_alpha(title_col, a), 7, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
+	UnderworldTheme.draw_filigree_rule(self, Vector2(cx, y + 34.0), (tw * 0.5 + 60.0) * e, UnderworldTheme.with_alpha(_banner_color.lightened(0.1), a))
 	if not _banner_sub.is_empty():
-		UnderworldTheme.draw_text_centered(self, _bfont, Vector2(cx, y + 60.0), _banner_sub, 24, UnderworldTheme.with_alpha(UnderworldTheme.BONE, a), 5, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
+		UnderworldTheme.draw_text_centered(self, _bfont, Vector2(cx, y + 60.0), _banner_sub, 24, UnderworldTheme.with_alpha(UnderworldTheme.IVORY, a), 5, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
 
 
 # --- Interact prompt ------------------------------------------------------------------------

@@ -103,7 +103,7 @@ func show_bark(speaker_id: String, text: String = "", context: String = "", at_l
 	_bark_speaker = speaker_id.to_lower()
 	_bark_name = String(sp.get("name", speaker_id.capitalize()))
 	_bark_accent = sp.get("accent", UnderworldTheme.GOLD) as Color
-	_bark_portrait = AssetRegistry.get_texture("portraits/%s.png" % String(sp.get("portrait_id", _bark_speaker)))
+	_bark_portrait = UnderworldTheme.portrait_texture(String(sp.get("portrait_id", _bark_speaker)))
 	_bark_text = line
 	_bark_left = at_left
 	_bark_time = 0.0
@@ -115,6 +115,21 @@ func clear_bark() -> void:
 	_bark_active = false
 	if not is_active:
 		visible = false
+
+
+func finish_current_line() -> void:
+	## Instantly completes the typewriter reveal of the current line (whole words, no
+	## mid-word cut). Does not advance; a second call / input moves to the next line.
+	if not is_active or _text == null:
+		return
+	_reveal = float(_line_len)
+	_text.visible_characters = -1
+	_appear = 1.0
+	queue_redraw()
+
+
+func is_line_complete() -> bool:
+	return is_active and _line_complete()
 
 
 func skip_all() -> void:
@@ -129,7 +144,7 @@ func _set_speaker(speaker_id: String, speaker_name: String, subtitle: String, po
 	_subtitle = subtitle if not subtitle.is_empty() else String(sp.get("subtitle", ""))
 	_portrait_id = portrait_id if not portrait_id.is_empty() else String(sp.get("portrait_id", _speaker_id))
 	_accent = accent_color if accent_color.a > 0.01 else sp.get("accent", UnderworldTheme.GOLD) as Color
-	_portrait = AssetRegistry.get_texture("portraits/%s.png" % _portrait_id)
+	_portrait = UnderworldTheme.portrait_texture(_portrait_id)
 
 
 func _start_line() -> void:
@@ -151,6 +166,20 @@ func _start_line() -> void:
 	_text.visible_characters = 0
 
 
+func _word_safe_count(n: int) -> int:
+	## Reveal whole words only so a paused frame / capture never shows "remembers e".
+	var txt: String = _text.text
+	if n >= txt.length():
+		return -1
+	if n <= 0:
+		return 0
+	var i: int = n
+	while i > 0 and txt[i - 1] != " " and txt[i - 1] != "
+":
+		i -= 1
+	return i if i > 0 else 0
+
+
 func _line_complete() -> bool:
 	return _reveal >= float(_line_len)
 
@@ -159,8 +188,7 @@ func _advance() -> void:
 	if Time.get_ticks_msec() < _input_ready_msec:
 		return
 	if not _line_complete():
-		_reveal = float(_line_len)
-		_text.visible_characters = -1
+		finish_current_line()
 		return
 	_line_idx += 1
 	if _line_idx >= _lines.size():
@@ -189,7 +217,7 @@ func _process(delta: float) -> void:
 		_appear = minf(1.0, _appear + delta * 5.0)
 		if not _line_complete():
 			_reveal = minf(float(_line_len), _reveal + delta * CHARS_PER_SEC)
-			_text.visible_characters = int(_reveal)
+			_text.visible_characters = _word_safe_count(int(_reveal))
 			if _line_complete():
 				_text.visible_characters = -1
 		elif not blocking:
@@ -258,6 +286,12 @@ func _draw_conversation(off: Vector2) -> void:
 	# Parchment box.
 	var box: Rect2 = Rect2(off + BOX.position + Vector2(0.0, slide * 0.4), BOX.size)
 	UnderworldTheme.draw_parchment_frame(self, box, _accent, hash(_speaker_id) & 1023)
+	# Ornate gold corner filigree (sits over the double gold rim) + crimson laurel accent at the foot.
+	UnderworldTheme.draw_corner_filigree(self, box.grow(-16.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD, e), 40.0)
+	var foot_c: Vector2 = Vector2(box.get_center().x, box.end.y + 10.0)
+	UnderworldTheme.draw_laurel(self, foot_c + Vector2(-16.0, 0.0), 120.0 * e, PI - 0.08, 6, UnderworldTheme.BLOOD.lightened(0.25), UnderworldTheme.CRIMSON_BRIGHT, true)
+	UnderworldTheme.draw_laurel(self, foot_c + Vector2(16.0, 0.0), 120.0 * e, 0.08, 6, UnderworldTheme.BLOOD.lightened(0.25), UnderworldTheme.CRIMSON_BRIGHT, false)
+	UnderworldTheme.draw_diamond(self, foot_c, Vector2(9.0, 11.0), UnderworldTheme.CRIMSON, UnderworldTheme.GOLD_BRIGHT, 2.0)
 	# Ink speed-lines along the top rim (reference detail).
 	for k: int in range(4):
 		var lx: float = box.position.x + 470.0 + float(k) * 110.0
