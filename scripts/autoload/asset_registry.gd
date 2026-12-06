@@ -12,7 +12,14 @@ var _prewarm_shaders: Dictionary = {}
 var _sprite_manifest: Dictionary = {}
 var _manifest_loaded: bool = false
 var _prewarmed_shader_count: int = 0
+var _sheet_cells: Dictionary = {}
+var _actor_art_loaded: bool = false
 var prewarm_completed: bool = false
+
+## Master paintings every actor rig may request at spawn.
+const ACTOR_ART_DIR := "res://assets/sprites"
+const ACTOR_ART_PREFIXES: Array[String] = ["hero_", "boss_", "enemy_"]
+const ACTOR_INK_SHADER := "res://scripts/entities/actor_ink.gdshader"
 
 
 func _ready() -> void:
@@ -111,6 +118,65 @@ func get_sheet_texture(rel_path: String) -> Texture2D:
 	return get_texture(full_path)
 
 
+## Shared AtlasTexture view of one cell of a horizontal strip. Rigs of the same
+## archetype reuse the same cells, so spawning a foe allocates no textures.
+func get_sheet_cell(rel_path: String, index: int, cell_w: int, cell_h: int) -> AtlasTexture:
+	var cache_key: String = "%s#%d@%dx%d" % [rel_path, index, cell_w, cell_h]
+	if _sheet_cells.has(cache_key):
+		return _sheet_cells[cache_key] as AtlasTexture
+	var strip: Texture2D = get_sheet_texture(rel_path)
+	if strip == null:
+		return null
+	var cell := AtlasTexture.new()
+	cell.atlas = strip
+	cell.region = Rect2(index * cell_w, 0, cell_w, cell_h)
+	cell.filter_clip = true
+	_sheet_cells[cache_key] = cell
+	return cell
+
+
+## Synchronously loads every manifest strip and actor master painting once, so
+## the first spawn of any foe or the boss never decodes PNGs mid-combat.
+## Returns the strips (for the GPU warm-up draw).
+func preload_actor_art() -> Array[Texture2D]:
+	var strips: Array[Texture2D] = []
+	var manifest: Dictionary = load_sprite_manifest()
+	var actors: Dictionary = manifest.get("actors", {}) as Dictionary
+	for actor_id: Variant in actors.keys():
+		var entry: Dictionary = actors[actor_id] as Dictionary
+		var cell_w: int = int(entry.get("cell_w", 256))
+		var cell_h: int = int(entry.get("cell_h", cell_w))
+		var clips: Dictionary = entry.get("clips", {}) as Dictionary
+		for clip_name: Variant in clips.keys():
+			var spec: Dictionary = clips[clip_name] as Dictionary
+			var sheet_path: String = String(spec.get("sheet", ""))
+			var strip: Texture2D = get_sheet_texture(sheet_path)
+			if strip == null:
+				continue
+			strips.append(strip)
+			if cell_w > 0 and cell_h > 0:
+				var count: int = mini(int(spec.get("frames", 0)), int(float(strip.get_width()) / float(cell_w)))
+				for i: int in count:
+					get_sheet_cell(sheet_path, i, cell_w, cell_h)
+	if not _actor_art_loaded:
+		_actor_art_loaded = true
+		var dir: DirAccess = DirAccess.open(ACTOR_ART_DIR)
+		if dir != null:
+			dir.list_dir_begin()
+			var file_name: String = dir.get_next()
+			while not file_name.is_empty():
+				# Exported builds list "x.png.import"; load through the source name.
+				var source: String = file_name.trim_suffix(".import").trim_suffix(".remap")
+				if not dir.current_is_dir() and source.ends_with(".png"):
+					for prefix: String in ACTOR_ART_PREFIXES:
+						if source.begins_with(prefix):
+							get_texture("sprites/" + source)
+							break
+				file_name = dir.get_next()
+			dir.list_dir_end()
+	return strips
+
+
 func get_prewarmed_shader_count() -> int:
 	return _prewarmed_shader_count
 
@@ -121,6 +187,7 @@ func prewarm_on_node(host: Node) -> void:
 	if prewarm_completed or host == null:
 		return
 	_preload_shaders()
+	var strips: Array[Texture2D] = preload_actor_art()
 	var layer := CanvasLayer.new()
 	layer.name = "ShaderPrewarmLayer"
 	layer.layer = -128
@@ -152,6 +219,20 @@ func prewarm_on_node(host: Node) -> void:
 		holder.add_child(poly)
 		idx += 1
 	_prewarmed_shader_count = idx
+	# Upload every strip through the actor ink pipeline once (tiny, near-invisible).
+	var ink_shader: Shader = _prewarm_shaders.get(ACTOR_INK_SHADER, null) as Shader
+	if ink_shader != null:
+		var ink_mat := ShaderMaterial.new()
+		ink_mat.shader = ink_shader
+		var sheet_idx: int = 0
+		for strip: Texture2D in strips:
+			var warm: Sprite2D = Sprite2D.new()
+			warm.texture = strip
+			warm.material = ink_mat
+			warm.scale = Vector2(0.01, 0.01)
+			warm.position = Vector2(float(sheet_idx) * 4.0, 28.0)
+			holder.add_child(warm)
+			sheet_idx += 1
 	await host.get_tree().process_frame
 	await host.get_tree().process_frame
 	if is_instance_valid(layer):
