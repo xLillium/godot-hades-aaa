@@ -15,7 +15,7 @@ const MIST_MIN_INTENSITY: float = 0.3
 ## biome -> counts (embers, ash, wisps, motes), tints (ember, ash, wisp, mote), wisp rise speed
 const BIOMES: Dictionary = {
 	"tartarus": [[30, 30, 14, 34], [Color(1.0, 0.52, 0.14), Color(0.58, 0.55, 0.6, 0.42), Color(0.25, 1.0, 0.62, 0.045), Color(0.55, 1.0, 0.76, 0.45)], 4.0],
-	"asphodel": [[62, 40, 14, 8], [Color(1.0, 0.45, 0.08), Color(0.30, 0.22, 0.22, 0.55), Color(1.0, 0.42, 0.12, 0.038), Color(1.0, 0.7, 0.35, 0.35)], 30.0],
+	"asphodel": [[34, 40, 14, 8], [Color(0.78, 0.28, 0.06), Color(0.30, 0.22, 0.22, 0.55), Color(0.75, 0.24, 0.10, 0.028), Color(1.0, 0.7, 0.35, 0.28)], 30.0],
 	"sanctum": [[4, 8, 9, 58], [Color(1.0, 0.82, 0.42), Color(0.85, 0.9, 0.8, 0.35), Color(0.35, 1.0, 0.88, 0.03), Color(1.0, 0.9, 0.55, 0.7)], 3.0],
 	"hub": [[18, 8, 0, 52], [Color(1.0, 0.6, 0.2), Color(0.5, 0.42, 0.45, 0.35), Color(0.6, 0.4, 1.0, 0.02), Color(1.0, 0.76, 0.46, 0.55)], 2.0],
 	"fury": [[36, 38, 14, 20], [Color(1.0, 0.36, 0.34), Color(0.5, 0.42, 0.62, 0.45), Color(0.66, 0.3, 1.0, 0.045), Color(0.85, 0.6, 1.0, 0.45)], 5.0],
@@ -133,7 +133,9 @@ func _apply() -> void:
 	for i: int in layers.size():
 		var count := int(float(counts[i]) * _intensity)
 		var on := count > 0 and (layers[i] != _wisps or _intensity > MIST_MIN_INTENSITY)
-		layers[i].amount = maxi(count, 1)
+		# Assigning `amount` restarts a layer, so a chamber with the same air leaves it drifting.
+		if layers[i].amount != maxi(count, 1):
+			layers[i].amount = maxi(count, 1)
 		layers[i].emitting = on
 		layers[i].visible = on
 

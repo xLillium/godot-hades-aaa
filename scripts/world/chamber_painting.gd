@@ -58,11 +58,14 @@ func _draw() -> void:
 				if y == 10:
 					_front_edge(outline[2], outline[3])
 	if volcanic:
+		_basalt_cobbles()
 		# The basalt crowns straddle the last few pixels of the paving.
 		_paint_chasms()
 		_basalt_coast(true)
 	else:
 		_wall_contact()
+		if biome_id == "sanctum":
+			_parapet_shadow()
 		_sculpted_ledges()
 	if biome_id in ["tartarus", "fury", "sanctum"]:
 		_perimeter_meander()
@@ -79,10 +82,7 @@ func _draw() -> void:
 	if biome_id in ["tartarus", "fury", "sanctum"]:
 		_floor_wear()
 	if biome_id == "sanctum":
-		_wash(Vector2(-318, 156), Vector2(590, 242), Color("#06383c66"), -0.39)
-		_wash(Vector2(111, -115), Vector2(936, 126), Color("#e8d08a22"), -0.57)
-		_wash(Vector2(239, -61), Vector2(735, 56), Color("#fff2c316"), -0.57)
-		_wash(Vector2(353, 48), Vector2(630, 163), Color("#78e0c41c"), -0.57)
+		_wash(Vector2(-318, 156), Vector2(590, 242), Color("#042a347a"), -0.39)
 	for trap: TrapHazard in traps:
 		trap.paint_plate(self, trap.position)
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
@@ -178,13 +178,17 @@ func _foreground_pier(at: Vector2, width: float) -> void:
 func _paint_light_pools(canvas: Node2D) -> void:
 	var light := Color("#63cb99")
 	var fire := Color("#ffb268")
+	# Quiet pools: the fighters and their effects carry the brightest values in the room.
+	var spill := 0.82
 	if volcanic:
-		light = Color("#ed8d47")
+		light = Color("#bc6034")
 	elif biome_id == "hub":
 		light = Color("#edba73")
+		spill = 1.0
 	elif biome_id == "sanctum":
-		light = Color("#d7c692")
-		fire = Color("#a5dab1")
+		light = Color("#d9a94e")
+		fire = Color("#ffc25a")
+		spill = 0.85
 	var soft := FxMaterials.soft_dot_texture()
 	for y: int in 11:
 		for x: int in 11:
@@ -193,13 +197,13 @@ func _paint_light_pools(canvas: Node2D) -> void:
 			var foot := StyxChamberData.project(x, y)
 			var radii := Vector2(1.0, 0.48) * StyxPillar.LIGHT_RADIUS
 			var center := foot + Vector2(13, 16)
-			canvas.draw_texture_rect(soft, Rect2(center - radii, radii * 2.0), false, Color(light, 0.09))
+			canvas.draw_texture_rect(soft, Rect2(center - radii, radii * 2.0), false, Color(light, 0.09 * spill))
 			radii *= 0.49
-			canvas.draw_texture_rect(soft, Rect2(center - radii, radii * 2.0), false, Color(light, 0.12))
+			canvas.draw_texture_rect(soft, Rect2(center - radii, radii * 2.0), false, Color(light, 0.12 * spill))
 			if (x + y) % 3 != 1 and not volcanic:
 				var flame := foot + StyxPillar.BRAZIER_FOOT + Vector2(15, 5)
 				var reach := Vector2(136, 68)
-				canvas.draw_texture_rect(soft, Rect2(flame - reach, reach * 2.0), false, Color(fire, 0.20))
+				canvas.draw_texture_rect(soft, Rect2(flame - reach, reach * 2.0), false, Color(fire, 0.20 * spill))
 	for site: Vector2 in _caustic_sites:
 		var id := StyxChamberData.cell(site)
 		var bank := ChamberBuilder.diamond(site)
@@ -222,19 +226,22 @@ func _paint_light_pools(canvas: Node2D) -> void:
 
 
 func _pillar_shadow(foot: Vector2, brazier: bool) -> void:
-	var cast := Vector2(-116, -62) if biome_id != "sanctum" else Vector2(-134, 54)
+	var sunlit := biome_id == "sanctum"
+	var cast := Vector2(-196, 96) if sunlit else Vector2(-116, -62)
 	# Extrude a bevelled footprint perpendicular to the cast direction.
-	var side := cast.normalized().orthogonal() * 33.0
+	var side := cast.normalized().orthogonal() * (47.0 if sunlit else 33.0)
 	var end := foot + cast
 	var shadow := PackedVector2Array([foot - side, foot + side, end + side * 0.83,
 			end + cast * 0.09, end - side * 0.83])
-	var ink := Color("#131622")
-	draw_polygon(shadow, PackedColorArray([Color(ink, 0.60), Color(ink, 0.60),
-			Color(ink, 0.12), Color(ink, 0.18), Color(ink, 0.16)]))
+	var ink := Color("#02141b") if sunlit else Color("#131622")
+	var near := 0.76 if sunlit else 0.60
+	var far := 0.20 if sunlit else 0.12
+	draw_polygon(shadow, PackedColorArray([Color(ink, near), Color(ink, near),
+			Color(ink, far), Color(ink, far * 1.4), Color(ink, far * 1.2)]))
 	if brazier and not volcanic:
 		var flame := foot + StyxPillar.BRAZIER_FOOT
 		_wash(flame, Vector2(36, 16), Color("#170f19b8"))
-	_wash(foot + Vector2.DOWN * 5, Vector2(112, 48), Color("#0c0d16c0"))
+	_wash(foot + Vector2.DOWN * 5, Vector2(176, 76) if sunlit else Vector2(112, 48), Color("#020d12e8") if sunlit else Color("#0c0d16c0"))
 
 
 func _nearest_glyph(target: Vector2, symbol: String, used: PackedVector2Array = [], burning_only: bool = false) -> Vector2:
@@ -256,7 +263,7 @@ func _nearest_glyph(target: Vector2, symbol: String, used: PackedVector2Array = 
 
 func _plan_lighting() -> void:
 	_sources = PackedVector2Array([Vector2(-258, 8), Vector2(214, -135), Vector2(150, 203)])
-	_pigments = PackedColorArray([Color("#2fb394"), Color("#b99362"), Color("#5a9a80")])
+	_pigments = PackedColorArray([Color("#289a8a"), Color("#9c7a68"), Color("#50708c")])
 	match biome_id:
 		"tartarus":
 			# Reflected emerald gathers on the one landmark pit.
@@ -271,12 +278,12 @@ func _plan_lighting() -> void:
 		"asphodel":
 			_sources = PackedVector2Array([Vector2(-335, 195), Vector2(335, 111), Vector2(-70, -250)])
 			_sources[1] = _nearest_glyph(_sources[1], "~")
-			_pigments = PackedColorArray([Color("#ff8c38"), Color("#ffc46a"), Color("#d36b51")])
+			_pigments = PackedColorArray([Color("#94482a"), Color("#a46c40"), Color("#7c3e38")])
 		"hub":
 			_sources[0] = _nearest_glyph(_sources[0], "M")
 			_pigments = PackedColorArray([Color("#ffc779"), Color("#bc734e"), Color("#e4916a")])
 		"fury":
-			_pigments = PackedColorArray([Color("#be93de"), Color("#8adbb6"), Color("#ba7798")])
+			_pigments = PackedColorArray([Color("#86689e"), Color("#4c948a"), Color("#8e5880")])
 
 
 func _backdrop() -> void:
@@ -288,9 +295,9 @@ func _backdrop() -> void:
 	var glint := Color("#55766e")
 	var sunlit := biome_id == "sanctum"
 	if sunlit:
-		deep = Color("#4d6f6a")
-		channel = Color("#c99a4e")
-		glint = Color("#f2dfa8")
+		deep = Color("#2c4a4a")
+		channel = Color("#b0843c")
+		glint = Color("#e6cc8a")
 	# Broken galleries run parallel to the arena. On the near faces their crowns
 	# sit below floor level, so the water is visible through the arches.
 	for spread: float in [1.94, 1.33]:
@@ -319,7 +326,7 @@ func _arcade_bay(a: Vector2, b: Vector2, deep: Color, channel: Color, glint: Col
 	if sunlit:
 		rise += 5.0 * sin(a.x * 0.018 + a.y * 0.012)
 		spring += 3.0 * cos(b.x * 0.021)
-	var stone := Color("#9fb0a0") if sunlit else Color("#354148")
+	var stone := Color("#667e78") if sunlit else Color("#354148")
 	var shade := stone.darkened(0.17 if sunlit else 0.40) if span.x > 0 else stone
 	if sunlit:
 		var pier_foot := a + drop + span * 0.06
@@ -370,11 +377,11 @@ func _stone_light(at: Vector2, base: Color) -> Color:
 		# Grazing light rakes across the face of the stone on the isometric axes.
 		offset.y = (offset.y + offset.x * (0.18 if i == 1 else -0.22)) * 1.65
 		var strength := exp(-offset.length_squared() / (50000.0 if i == 1 else 69000.0))
-		lit = lit.lerp(_pigments[i], 0.36 * strength)
+		lit = lit.lerp(_pigments[i], (0.28 if volcanic else 0.36) * strength)
 	if volcanic:
 		var diamond_radius := absf(at.x) / StyxChamberData.HALF.x + absf(at.y) / StyxChamberData.HALF.y
 		var bounce := smoothstep(10.43, 11.0, diamond_radius)
-		lit = lit.lerp(Color("#f08a44"), 0.46 * bounce)
+		lit = lit.lerp(Color("#a4461f"), 0.38 * bounce)
 	return lit
 
 
@@ -384,25 +391,41 @@ func _tile(x: int, y: int, p: Vector2) -> void:
 		return
 	var road: bool = x == 5 or y == 5
 	var vein := 0.5 + 0.5 * sin(0.47 * x + 0.34 * y + index)
-	# Charred basalt against the lava; obsidian shading into jade in Tartarus.
-	var shadow := Color("#2b242d") if volcanic else Color("#22323a")
-	var mid := Color("#4a383d") if volcanic else Color("#3b5453")
-	var high := Color("#674b44") if volcanic else Color("#577266")
-	if biome_id == "hub":
+	# Charcoal basalt against the lava; obsidian shading through teal and violet in Tartarus.
+	var shadow := Color("#373138") if volcanic else Color("#262c40")
+	var mid := Color("#473f46") if volcanic else Color("#364852")
+	var high := Color("#574b4c") if volcanic else Color("#4a6662")
+	if biome_id == "fury":
+		shadow = Color("#332c42")
+		mid = Color("#414056")
+		high = Color("#485e66")
+	elif biome_id == "hub":
 		shadow = Color("#392f3d")
 		mid = Color("#5d4952")
 		high = Color("#866763")
 	var shade := shadow.lerp(mid, minf(1.0, vein * 2.0)).lerp(high, maxf(0.0, vein * 2.0 - 1.0))
+	var obsidian := biome_id in ["tartarus", "fury"]
+	# The central combat lanes stay quiet; joints and fractures gather toward the rim.
+	var calm := 0.0
+	if obsidian:
+		calm = 1.0 - smoothstep(3.5, 9.0, absf(p.x) / StyxChamberData.HALF.x + absf(p.y) / StyxChamberData.HALF.y)
+	var detail := 1.0 - 0.72 * calm
 	if road and not volcanic:
-		shade = shade.lightened(0.10)
-	shade = shade.lightened(_floor_rng.randf_range(-0.11, 0.10))
-	draw_colored_polygon(ChamberBuilder.diamond(p), Color("#15151f"))
-	var outline: PackedVector2Array = ChamberBuilder.diamond(p, 0.974)
+		shade = shade.lightened(0.10 * detail)
+	var jitter := _floor_rng.randf_range(-0.11, 0.10) * (1.0 - 0.6 * calm)
+	shade = shade.lightened(jitter * (0.4 if volcanic else 1.0))
+	if volcanic:
+		_basalt_ground(p, shade)
+		if (x in [0, 10] or y in [0, 10]) and (x + 2 * y) % 3 != 1:
+			_magma_seam(p, p.direction_to(Vector2.ZERO))
+		return
+	draw_colored_polygon(ChamberBuilder.diamond(p), Color("#15151f").lerp(shade, 0.74 * calm))
+	var outline: PackedVector2Array = ChamberBuilder.diamond(p, lerpf(0.974, 0.988, calm))
 	var vertex_light: PackedColorArray = PackedColorArray()
 	for vertex: Vector2 in outline:
 		var lit := _stone_light(vertex, shade)
 		if index in [1, 2, 4, 8, 9]:
-			lit *= Color(1.12, 1.12, 1.16) if biome_id == "fury" else Color(0.98, 0.98, 1.0)
+			lit *= Color(0.98, 0.94, 1.05) if biome_id == "fury" else Color(0.98, 0.98, 1.0)
 		vertex_light.append(lit)
 	draw_polygon(outline, vertex_light)
 	shade = _stone_light(p, shade)
@@ -410,44 +433,90 @@ func _tile(x: int, y: int, p: Vector2) -> void:
 		var texture_uv: PackedVector2Array = PackedVector2Array()
 		for vertex: Vector2 in outline:
 			texture_uv.append((vertex-p) / 412.0+Vector2(0.25+fposmod(x*0.19, 0.5), 0.25+fposmod(y*0.31, 0.5)))
-		draw_polygon(outline, PackedColorArray([Color(1, 0.85, 0.72, 0.24) if volcanic else Color(0.87, 1, 0.94, 0.22)]), texture_uv, paving)
+		draw_polygon(outline, PackedColorArray([Color(0.84, 0.88, 1.0, 0.22 * lerpf(1.0, 0.6, calm))]), texture_uv, paving)
 	# Fractured flags catch the pools in planes, with a bright lip on the split.
 	var a := outline[0].lerp(outline[3], 0.24 + 0.19*sin(x+y*1.41))
 	var b := outline[1].lerp(outline[2], 0.29 + 0.22*cos(2.31*x-y))
 	var elbow := a.lerp(b, 0.38).lerp(p, 0.18)
-	draw_colored_polygon(PackedVector2Array([a,outline[0],outline[1],b,elbow]), Color(shade.lightened(0.35), 0.21))
-	draw_polyline(PackedVector2Array([a,elbow,b]), Color(shade.darkened(0.54), 0.63), 1.45, true)
-	draw_line(elbow+Vector2.DOWN, b+Vector2.DOWN, Color(shade.lightened(0.37), 0.71), 1.35, true)
-	draw_line(outline[3], outline[0], shade.lightened(0.2), 1.6, true)
-	draw_line(outline[1], outline[2], shade.darkened(0.4), 2, true)
+	draw_colored_polygon(PackedVector2Array([a,outline[0],outline[1],b,elbow]), Color(shade.lightened(0.35), 0.21 * detail))
+	draw_polyline(PackedVector2Array([a,elbow,b]), Color(shade.darkened(0.54), 0.63 * detail), 1.45, true)
+	draw_line(elbow+Vector2.DOWN, b+Vector2.DOWN, Color(shade.lightened(0.37), 0.71 * detail * detail), 1.35, true)
+	draw_line(outline[3], outline[0], Color(shade.lightened(0.2), detail), 1.6, true)
+	draw_line(outline[1], outline[2], Color(shade.darkened(0.4), detail), 2, true)
 	for j: int in 8:
 		var f: float = _floor_rng.randf_range(-0.34, 0.34)
 		var g: float = _floor_rng.randf_range(-0.34, 0.34)
 		var at: Vector2 = StyxChamberData.project(x+f, y+g)
 		var extent: float = _floor_rng.randf_range(3.0, 18.0)
-		draw_colored_polygon(PackedVector2Array([at, at+Vector2(extent, -extent*0.5), at+Vector2(extent*0.64, -extent*0.12)]), shade.lightened(0.11))
+		draw_colored_polygon(PackedVector2Array([at, at+Vector2(extent, -extent*0.5), at+Vector2(extent*0.64, -extent*0.12)]), Color(shade.lightened(0.11), detail))
 		if j%2 == 0:
-			draw_line(at+Vector2(-3, 4), at+Vector2(1, 3), shade.darkened(0.35), 1.2, true)
-	if (x*2+y+index)%4 == 0:
+			draw_line(at+Vector2(-3, 4), at+Vector2(1, 3), Color(shade.darkened(0.35), detail), 1.2, true)
+	if (x*2+y+index)%4 == 0 and calm < 0.6:
 		var chip: Vector2 = p + Vector2(-32, -26)
 		draw_polyline(PackedVector2Array([chip, chip+Vector2(11, 14), chip+Vector2(22, 16), chip+Vector2(28, 27), chip+Vector2(46, 34)]), shade.darkened(0.55), 1.4, true)
 		draw_line(chip+Vector2(22, 16), chip+Vector2(13, 25), shade.darkened(0.38), 1, true)
-	if volcanic:
-		if (x in [0, 10] or y in [0, 10]) and (x + 2 * y) % 3 != 1:
-			_magma_seam(p, p.direction_to(Vector2.ZERO))
-		elif (x * 5 + y * 3 + index) % 7 == 0:
-			_ember_crack(outline)
-	elif road:
+	if road:
 		var along: Vector2 = Vector2(1, 0.524).normalized() if y==5 else Vector2(-1, 0.524).normalized()
 		var side: Vector2 = Vector2(-along.x, along.y)
 		for hand: int in [-1, 1]:
 			var edge: Vector2 = p + side*35.5*hand
 			if ceremonial:
-				draw_line(edge-along*46, edge+along*46, Color("#31393e"), 9, true)
-				draw_line(edge-along*46+side*7, edge+along*46+side*7, Color("#d6bd91"), 2, true)
-			_meander(edge, along, side, Color("#e6c997") if ceremonial else shade.darkened(0.43))
+				draw_line(edge-along*46, edge+along*46, Color("#262338", 0.55 + 0.45 * detail), 9, true)
+				draw_line(edge-along*46+side*7, edge+along*46+side*7, Color("#b99a78", 0.72 * detail), 2, true)
+			_meander(edge, along, side, Color("#c79a86", 0.62 * detail) if ceremonial else Color(shade.darkened(0.43), detail))
 	if not volcanic and (x in [0, 10] or y in [0, 10]):
 		draw_polyline(ChamberBuilder.diamond(p, 0.87), Color("#a0947650"), 1, true)
+
+
+## Volcanic ground has no cut joints: one field of charcoal with grit trodden into it.
+func _basalt_ground(p: Vector2, shade: Color) -> void:
+	var slab := ChamberBuilder.diamond(p, 1.012)
+	var vertex_light := PackedColorArray()
+	for vertex: Vector2 in slab:
+		vertex_light.append(_stone_light(vertex, shade))
+	draw_polygon(slab, vertex_light)
+	if paving != null:
+		var texture_uv := PackedVector2Array()
+		for vertex: Vector2 in slab:
+			texture_uv.append(vertex / 618.0)
+		draw_polygon(slab, PackedColorArray([Color(0.92, 0.80, 0.76, 0.13)]), texture_uv, paving)
+
+
+## Irregular cooled plates, open cracks and loose rubble that ignore the tile grid.
+func _basalt_cobbles() -> void:
+	var step := Vector2(92.0, 50.0)
+	for row: int in range(-10, 11):
+		for column: int in range(-10, 11):
+			var at := Vector2((column + 0.5 * posmod(row, 2)) * step.x, row * step.y)
+			at += Vector2(_floor_rng.randf_range(-24, 24), _floor_rng.randf_range(-12, 12))
+			var plate := PackedVector2Array()
+			var sides := _floor_rng.randi_range(6, 9)
+			var grounded := true
+			for i: int in sides:
+				var ray := Vector2.from_angle(TAU * i / sides + _floor_rng.randf_range(-0.22, 0.22))
+				var vertex := at + ray * Vector2(48.0, 27.0) * _floor_rng.randf_range(0.70, 1.12)
+				var id := StyxChamberData.cell(vertex)
+				grounded = grounded and StyxChamberData.glyph(rows, id.x, id.y) not in ["~", " "]
+				plate.append(vertex)
+			if not grounded:
+				continue
+			var tone := _stone_light(at, Color("#453b42").lerp(Color("#564947"), _floor_rng.randf()))
+			draw_colored_polygon(plate, Color(tone, 0.55))
+			plate.append(plate[0])
+			# A broken run of each rim is a deep crack; its far side catches a dull lip.
+			var first := _floor_rng.randi_range(0, sides - 1)
+			var crack := PackedVector2Array()
+			for i: int in _floor_rng.randi_range(3, 5):
+				crack.append(plate[(first + i) % sides])
+			draw_polyline(crack, Color("#08070acc"), _floor_rng.randf_range(1.8, 3.4), true)
+			draw_line(crack[0] + Vector2(0, 2), crack[1] + Vector2(0, 2), Color(tone.lightened(0.20), 0.55), 1.2, true)
+			var chance := _floor_rng.randf()
+			if chance < 0.14:
+				for i: int in _floor_rng.randi_range(2, 4):
+					_rubble(at + Vector2(_floor_rng.randf_range(-24, 24), _floor_rng.randf_range(-10, 10)),
+							_floor_rng.randf_range(2.5, 6.0), Color("#4a3e43"))
+			elif chance > 0.95 and absf(at.x) / StyxChamberData.HALF.x + absf(at.y) / StyxChamberData.HALF.y > 6.5:
+				_ember_crack(PackedVector2Array([crack[0], crack[1], crack[crack.size() - 1], crack[crack.size() - 2]]))
 
 
 ## A thin live fissure running between two edges of a basalt slab.
@@ -460,9 +529,9 @@ func _ember_crack(slab: PackedVector2Array) -> void:
 		line.append(a.lerp(b, k / 5.0) + across * _floor_rng.randf_range(-9, 9))
 	line.append(b)
 	draw_polyline(line, Color("#120a10d8"), 4.6, true)
-	draw_polyline(line, Color("#c9461fd8"), 1.7, true)
-	draw_line(line[2], line[3], Color("#ffa53e"), 1.2, true)
-	draw_line(line[3], line[3] + across * 15.0 + (b - a) * 0.08, Color("#a8381fb0"), 1.2, true)
+	draw_polyline(line, Color("#9a3418c8"), 1.5, true)
+	draw_line(line[2], line[3], Color("#d0702a"), 1.0, true)
+	draw_line(line[3], line[3] + across * 15.0 + (b - a) * 0.08, Color("#7c2a1890"), 1.2, true)
 
 
 func _marble_tile(x: int, y: int, p: Vector2) -> void:
@@ -472,13 +541,13 @@ func _marble_tile(x: int, y: int, p: Vector2) -> void:
 	for vertex: Vector2 in rim:
 		uv.append(_marble_uv(vertex))
 		var warmth := smoothstep(-540.0, 520.0, vertex.dot(Vector2(0.82, -0.57)))
-		sunlight.append(Color("#134c59", 0.34).lerp(Color("#a9a878", 0.14), warmth))
-	# Alternating slate-jade and sage slabs keep the value low and the pattern readable.
-	var quarry := Color(0.46, 0.68, 0.79) if (x + y) % 2 == 0 else Color(0.59, 0.77, 0.74)
+		sunlight.append(Color("#10425a", 0.32).lerp(Color("#628c80", 0.14), warmth))
+	# Alternating slate and emerald slabs keep the value low and the pattern readable.
+	var quarry := Color(0.45, 0.66, 0.82) if (x + y) % 2 == 0 else Color(0.53, 0.74, 0.76)
 	draw_polygon(rim, PackedColorArray([quarry.darkened(_floor_rng.randf_range(0.0, 0.09))]), uv, paving)
 	draw_polygon(rim, sunlight)
-	draw_line(rim[3], rim[0], Color("#c8d8b83c"), 1.4, true)
-	draw_line(rim[0], rim[1], Color("#c8d8b83c"), 1.4, true)
+	draw_line(rim[3], rim[0], Color("#b4cfb42a"), 1.4, true)
+	draw_line(rim[0], rim[1], Color("#b4cfb42a"), 1.4, true)
 	draw_line(rim[1], rim[2], Color("#06201f78"), 2.0, true)
 	draw_line(rim[2], rim[3], Color("#06201f78"), 2.0, true)
 
@@ -688,10 +757,10 @@ func _magma_seam(p: Vector2, inward: Vector2) -> void:
 	var line := PackedVector2Array([p - inward*19])
 	for k: int in range(1, 6):
 		line.append(p + inward*(k*14-19) + inward.orthogonal()*_floor_rng.randf_range(-8,8))
-	draw_polyline(line, Color("#45272b"), 6, true)
-	draw_polyline(line, Color("#f2703e"), 2.8, true)
-	draw_line(line[1], line[2], Color("#ffd079"), 1.5, true)
-	draw_polyline(PackedVector2Array([line[3], line[3]+inward.orthogonal()*9, line[3]+inward.orthogonal()*20+inward*6]), Color("#d97748"), 1.4, true)
+	draw_polyline(line, Color("#2c171a"), 6, true)
+	draw_polyline(line, Color("#b04420"), 2.4, true)
+	draw_line(line[1], line[2], Color("#da8a3c"), 1.3, true)
+	draw_polyline(PackedVector2Array([line[3], line[3]+inward.orthogonal()*9, line[3]+inward.orthogonal()*20+inward*6]), Color("#92401f"), 1.4, true)
 
 
 func _lava_inset(corner: Vector2, toward: Vector2) -> Vector2:
@@ -743,9 +812,9 @@ func _basalt_shelf(a: Vector2, b: Vector2, out: Vector2, depth: float, drop: flo
 			if not perimeter:
 				down.y = 10.0 + last_inset.normalized().y * 7.0
 		var mid := toe.lerp(next_toe, 0.48)
-		var basalt := Color("#3d3440").lerp(Color("#65504c"), _floor_rng.randf())
-		var ember := Color("#9a523b").lerp(Color("#d87b46"), _floor_rng.randf())
-		_wash(mid + down, Vector2(depth * 1.65 + 18, 16 + drop * 0.74), Color("#f18a494c"), along.angle())
+		var basalt := Color("#282229").lerp(Color("#41332f"), _floor_rng.randf())
+		var ember := Color("#662a1c").lerp(Color("#98461f"), _floor_rng.randf())
+		_wash(mid + down, Vector2(depth * 1.65 + 18, 16 + drop * 0.74), Color("#a4421f40"), along.angle())
 		draw_polygon(PackedVector2Array([toe, next_toe, next_toe + down, toe + face_drop]),
 				PackedColorArray([basalt.darkened(0.42), basalt.darkened(0.52), ember, ember.darkened(0.27)]))
 		var cap := PackedVector2Array([start, end, next_toe, toe])
@@ -761,7 +830,7 @@ func _basalt_shelf(a: Vector2, b: Vector2, out: Vector2, depth: float, drop: flo
 			# Fractured lower edges pick up molten amber in short, uneven lengths.
 			var ember_lip := (toe + face_drop).lerp(next_toe + down, 0.16)
 			var hot_tip := (toe + face_drop).lerp(next_toe + down, _floor_rng.randf_range(0.42, 0.90))
-			draw_line(ember_lip, hot_tip, Color("#eaa055"), 1.8, true)
+			draw_line(ember_lip, hot_tip, Color("#b4662c"), 1.6, true)
 		toe = next_toe
 		face_drop = down
 
@@ -784,7 +853,7 @@ func _basalt_coast(near_bank: bool) -> void:
 				at += out * _floor_rng.randf_range(86, 145)
 				var extent := Vector2(128, 79) * _floor_rng.randf_range(0.81, 1.44)
 				draw_set_transform(at, _floor_rng.randf_range(-0.15, 0.15), Vector2(-1 if spur % 2 else 1, 1))
-				draw_texture_rect(cliff, Rect2(-extent * Vector2(0.5, 0.88), extent), false, Color("#b5a2a3"))
+				draw_texture_rect(cliff, Rect2(-extent * Vector2(0.5, 0.88), extent), false, Color("#85747c"))
 				draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 		_basalt_shelf(a, b, out, 65.0 if front else 85.0, 27.0 if front else 13.0, true)
 		var distance := 0.0
@@ -795,11 +864,11 @@ func _basalt_coast(near_bank: bool) -> void:
 			var height_px := width * _floor_rng.randf_range(0.48, 0.80)
 			var toe := lip + out * (_floor_rng.randf_range(30, 60) + 23.0 * shoal)
 			toe.y += height_px * (0.91 if front else 0.20)
-			_wash(toe + out * 10, Vector2(width * 1.36, height_px * 0.66), Color("#ef834f80"), along.angle())
-			_wash(toe, Vector2(width * 0.90, 17), Color("#ffae4498"), along.angle())
+			_wash(toe + out * 10, Vector2(width * 1.36, height_px * 0.66), Color("#a23c2058"), along.angle())
+			_wash(toe, Vector2(width * 0.90, 17), Color("#cc682870"), along.angle())
 			var flip := -1.0 if _floor_rng.randf() < 0.5 else 1.0
 			draw_set_transform(toe, _floor_rng.randf_range(-0.09, 0.09), Vector2(flip, 1))
-			var tint := Color("#ccbbc1").lerp(Color(1.08, 0.99, 0.90), _floor_rng.randf())
+			var tint := Color("#8e7f88").lerp(Color("#b49c92"), _floor_rng.randf())
 			draw_texture_rect(cliff, Rect2(-width * 0.5, -height_px, width, height_px), false, tint)
 			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 			distance += width * _floor_rng.randf_range(0.35, 0.51)
@@ -808,7 +877,7 @@ func _basalt_coast(near_bank: bool) -> void:
 			var berth := 0.78 if front else (0.63 if side == 0 else 0.40)
 			var anchor := a.lerp(b, berth) + out * (43.0 if front else 54.0)
 			var extent := Vector2.ONE * (170.0 if front else (225.0 if side == 0 else 158.0))
-			_wash(anchor, extent * Vector2(1.04, 0.33), Color("#d881474d"))
+			_wash(anchor, extent * Vector2(1.04, 0.33), Color("#9c4a2640"))
 			draw_set_transform(anchor, -0.035 if front else 0.02, Vector2(-1 if side == 2 else 1, 1))
 			draw_texture_rect(ribs, Rect2(-extent * Vector2(0.5, 0.97), extent), false)
 			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
@@ -1003,10 +1072,24 @@ func _broken_column(foot: Vector2, height_px: float, stone: Color) -> void:
 
 ## Soft ambient occlusion pressed into the paving under everything that stands on it.
 func _contact_occlusion() -> void:
+	var sunlit := biome_id == "sanctum"
 	for mark: Vector3 in footprints:
 		var at := Vector2(mark.x, mark.y)
-		_wash(at, Vector2(mark.z * 2.7, mark.z * 1.40), Color("#04050b80"))
-		_wash(at + Vector2(0, 1), Vector2(mark.z * 1.60, mark.z * 0.78), Color("#030309a8"))
+		_wash(at, Vector2(mark.z * 2.7, mark.z * 1.40), Color("#010a10b0") if sunlit else Color("#04050b80"))
+		_wash(at + Vector2(0, 1), Vector2(mark.z * 1.60, mark.z * 0.78), Color("#010609dc") if sunlit else Color("#030309a8"))
+
+
+## The sun stands to the upper right, so that parapet throws a hard cool shadow over the paving.
+func _parapet_shadow() -> void:
+	var corners := ChamberBuilder.diamond(Vector2.ZERO, 11.0)
+	var a := corners[0]
+	var b := corners[0].lerp(corners[1], 0.92)
+	var cast := Vector2(-124, 62)
+	var ink := Color("#02161e")
+	draw_polygon(PackedVector2Array([a, b, b + cast, a + cast]),
+			PackedColorArray([Color(ink, 0.74), Color(ink, 0.74), Color(ink, 0.34), Color(ink, 0.34)]))
+	draw_polygon(PackedVector2Array([a + cast, b + cast, b + cast * 1.34, a + cast * 1.34]),
+			PackedColorArray([Color(ink, 0.34), Color(ink, 0.34), Color(ink, 0.0), Color(ink, 0.0)]))
 
 
 ## What the last escapees left behind: bones along the walls, votive wax, fallen laurel.
@@ -1050,10 +1133,10 @@ func _story_remains() -> void:
 
 func _marble_parapet(a: Vector2, b: Vector2, drop: Vector2) -> void:
 	var edge := b - a
-	var sage := Color("#83998a")
-	var cream := Color("#b5b79e")
-	var gold := Color("#d2a355")
-	var cool := Color("#4f7470")
+	var sage := Color("#5c766e")
+	var cream := Color("#94957c")
+	var gold := Color("#d8a244")
+	var cool := Color("#2a4a4c")
 	draw_polygon(PackedVector2Array([a,b,b+drop,a+drop]), PackedColorArray([cream,sage,cool,sage]))
 	var cap := Vector2(-signf(edge.y)*6, -6)
 	draw_colored_polygon(PackedVector2Array([a,b,b+cap,a+cap]), cream.lightened(0.23))
@@ -1081,9 +1164,13 @@ func _chasm(x: int, y: int, p: Vector2) -> void:
 	var neighbors: Array[Vector2i] = [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 	var jade := Color("#6de9ac")
 	var rock := Color("#687977")
-	if biome_id == "sanctum":
-		jade = Color("#86e2c6")
-		rock = Color("#b7c2ad")
+	var styx := biome_id in ["tartarus", "fury"]
+	if styx:
+		jade = Color("#35e39a")
+		rock = Color("#46535c")
+	elif biome_id == "sanctum":
+		jade = Color("#6cc8ae")
+		rock = Color("#8a9a8a")
 	for i: int in 4:
 		var n := neighbors[i]
 		if StyxChamberData.glyph(rows, x + n.x, y + n.y) in ["~", " "]:
@@ -1096,13 +1183,13 @@ func _chasm(x: int, y: int, p: Vector2) -> void:
 		var deep_wall := i == 0 or i == 3
 		if volcanic:
 			var ledge := _floor_rng.randf_range(19.0, 31.0) if deep_wall else _floor_rng.randf_range(13.0, 22.0)
-			_wash(middle, Vector2(107, 40), Color("#ff963a70"), span.angle())
+			_wash(middle, Vector2(107, 40), Color("#b8481e4c"), span.angle())
 			var bank_normal := span.orthogonal().normalized()
 			if bank_normal.dot(inward) < 0:
 				bank_normal = -bank_normal
 			_basalt_shelf(a, b, bank_normal, ledge, 17.0 if deep_wall else 5.0)
 			continue
-		var inner := Vector2(0, 42) if deep_wall else inward * 8.0
+		var inner := Vector2(0, 58 if styx else 42) if deep_wall else inward * 8.0
 		var drift := sin(x * 2.71 + y * 1.45 + i * 0.73)
 		var foot := middle + inner + span * drift * 0.16
 		var breach := deep_wall and biome_id == "tartarus" and StyxChamberData.glyph(rows, x, y-1) != "~" and StyxChamberData.glyph(rows, x-1, y) != "~"
@@ -1125,7 +1212,9 @@ func _chasm(x: int, y: int, p: Vector2) -> void:
 						continue
 					var start := a + span * t0
 					var end := a + span * t1
-					var face := rock.darkened(0.14 + 0.10 * sin(x+row*2.7+block*4.1)).lerp(jade, row*0.12)
+					var face := rock.darkened(0.14 + 0.10 * sin(x+row*2.7+block*4.1))
+					# Styx walls fall into shadow, then catch the emerald rising off the water.
+					face = face.darkened(0.30 - 0.12 * row).lerp(jade, 0.05 * row * row) if styx else face.lerp(jade, row*0.12)
 					var stone := PackedVector2Array([start+upper,end+upper,end+lower,start+lower])
 					draw_polygon(stone, PackedColorArray([face, face.darkened(0.09), face.darkened(0.31), face.darkened(0.22)]))
 					draw_line(stone[0], stone[1], face.lightened(0.20), 1.4, true)
@@ -1135,7 +1224,7 @@ func _chasm(x: int, y: int, p: Vector2) -> void:
 						draw_colored_polygon(PackedVector2Array([stone[0], stone[1], stone[1]+tread, stone[0]+tread]), face.lightened(0.22))
 			# Map both soft dabs along the actual wall plane. Neither dab can spill across the coping.
 			var uv := PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN])
-			var bounce := 1.0 if biome_id == "tartarus" and hero_cells.has(Vector2i(x, y)) else 0.10
+			var bounce := 1.0 if biome_id == "tartarus" and hero_cells.has(Vector2i(x, y)) else (0.62 if styx else 0.10)
 			for core: int in 2:
 				var across := span * (0.36 if core == 0 else 0.17) * (0.74 + 0.26 * bounce)
 				var rise := inner * (0.29 if core == 0 else 0.105)
@@ -1165,7 +1254,7 @@ func _mosaic(p: Vector2, r: float) -> void:
 	var sanctum := biome_id == "sanctum"
 	# Incise the motif into the existing flags. The pavement remains visible
 	# between feathers and through the worn high spots of the carving.
-	var ground := Color("#5d7d7a") if sanctum else Color("#5b6a70")
+	var ground := Color("#466a66") if sanctum else Color("#6a3a86")
 	var ink := Color(ground.darkened(0.42), 0.56)
 	var relief := Color(ground.lightened(0.14 if sanctum else 0.32), 0.34 if sanctum else 0.48)
 	draw_set_transform(p, -0.02, Vector2(1, 0.60))

@@ -9,7 +9,7 @@ const IDS: Array[String] = [
 	"chamber_06_midboss_sanctum", "chamber_07_charon_crossing", "chamber_08_labyrinth_traps",
 	"chamber_09_fury_sanctum"
 ]
-const NAMES: Array[String] = ["Obsidian Hall", "The Vestibule", "Emerald Chasm", "Pillar Colonnade", "The Twin Bridges", "Crucible Pit", "Sanctum of Ash", "Charon's Crossing", "Labyrinth of Thorns", "The Fury Sanctum"]
+const NAMES: Array[String] = ["Obsidian Hall", "The Vestibule", "Emerald Chasm", "Pillar Colonnade", "The Twin Bridges", "Crucible Pit", "Elysian Sanctum", "Charon's Crossing", "Labyrinth of Thorns", "The Fury Sanctum"]
 const LAYOUTS: Array = [
 	["..u..D..u..",".#.......#.","...#...#...","u.........u",".M.........","......@....","...#...#...","...........","u.~~...~~.u",".#~~...~~#.","..~~...~~.."],
 	["..u..D...u.",".#.....s.#.","...s.......",".....#...u.","....u......","D...^...s..","..#.....#..","u..........","....@....u.",".#.......#.","..u.....u.."],

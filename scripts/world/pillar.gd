@@ -4,6 +4,9 @@ extends StaticBody2D
 const BRAZIER_FOOT := Vector2(43, 16)
 const LIGHT_RADIUS := 260.0
 const BASE_FACTOR := 0.55
+## Opacity of a column while a fighter stands behind it.
+const OCCLUDED_ALPHA := 0.44
+const FIGHTER_HALF_WIDTH := 30.0
 const CAP_LIGHT := preload("res://scripts/world/pillar_cap.gdshader")
 static var _relief_materials: Dictionary[String, ShaderMaterial] = {}
 static var _relief_textures: Dictionary[String, CanvasTexture] = {}
@@ -17,6 +20,9 @@ var stone: Sprite2D
 var bronze: Sprite2D
 var stone_tint: Color
 static var _pool_texture: GradientTexture2D
+## The enemy list, gathered once per frame and shared by every pillar.
+static var _foes: Array = []
+static var _foes_frame: int = -1
 var cover_alpha := 1.0
 var beam_dir: Vector2
 var beam_clock: float = 0.0
@@ -27,6 +33,8 @@ var bronze_art: Texture2D
 var flame: BrazierFlame
 ## Number of this pillar's paintings lit through a normal map.
 var normal_mapped: int = 0
+## Half width and height of the painted column above its footing.
+var _cover_size := Vector2(52, 190)
 
 
 func _ready() -> void:
@@ -66,6 +74,9 @@ func _ready() -> void:
 		stone.flip_h = sin(position.x + position.y) < 0
 		stone.self_modulate = stone_tint
 		stone.material = _relief_material(biome_id)
+		# Opaque share of each painting's canvas, measured from the art.
+		var painted := 0.63 if biome_id == "sanctum" else (0.75 if biome_id == "asphodel" else 0.66)
+		_cover_size = Vector2(extent.x * painted * 0.5, extent.y - 22.0) * lerpf(0.94, 1.06, variation)
 	if brazier and biome_id != "asphodel" and bronze_art != null:
 		var extent := Vector2(60, 83) if biome_id == "hub" else Vector2(40, 55)
 		if biome_id == "sanctum":
@@ -92,7 +103,10 @@ func _art_sprite(texture: Texture2D, extent: Vector2, base: Vector2) -> Sprite2D
 
 ## Wraps a painted prop with a normal map carved from its own values, built once per painting.
 static func relief_texture(art: Texture2D) -> Texture2D:
+	# Runtime textures have no path, so they are told apart by instance.
 	var key := art.resource_path
+	if key.is_empty():
+		key = "instance:%d" % art.get_instance_id()
 	if _relief_textures.has(key):
 		return _relief_textures[key]
 	var height := art.get_image()
@@ -190,16 +204,18 @@ func _process(dt: float) -> void:
 
 
 func refresh_cover(dt: float) -> void:
+	if not is_inside_tree():
+		return
 	var covers_player := _covers(get_tree().get_first_node_in_group("player") as Node2D)
-	var obscured := covers_player or _covers(get_tree().get_first_node_in_group("boss") as Node2D)
-	var target := 0.36 if obscured else 1.0
+	var obscured := covers_player or _covers(get_tree().get_first_node_in_group("boss") as Node2D) or _covers_foe()
+	var target := OCCLUDED_ALPHA if obscured else 1.0
 	if covers_player and biome_id == "hub":
 		var room := get_parent().get_parent() as ChamberBuilder
 		if room != null and is_instance_valid(room.dialogue_overlay) and room.dialogue_overlay.is_visible_in_tree():
 			target = 0.0
 	if cover_alpha == target:
 		return
-	cover_alpha = target if dt == 0.0 or target == 0.0 else lerpf(cover_alpha, target, 1.0 - exp(-14.0 * dt))
+	cover_alpha = target if dt == 0.0 or target == 0.0 else lerpf(cover_alpha, target, 1.0 - exp(-11.0 * dt))
 	if absf(cover_alpha - target) < 0.002:
 		cover_alpha = target
 	if stone != null:
@@ -216,7 +232,18 @@ func _covers(actor: Node2D) -> bool:
 	if not is_instance_valid(actor):
 		return false
 	var relative := actor.global_position - global_position
-	return relative.y < 0 and relative.y > -190 and absf(relative.x) < 78
+	return relative.y < 0 and relative.y > -_cover_size.y and absf(relative.x) < _cover_size.x + FIGHTER_HALF_WIDTH
+
+
+func _covers_foe() -> bool:
+	var frame := Engine.get_process_frames()
+	if frame != _foes_frame:
+		_foes_frame = frame
+		_foes = get_tree().get_nodes_in_group("enemies")
+	for foe: Variant in _foes:
+		if is_instance_valid(foe) and _covers(foe as Node2D):
+			return true
+	return false
 
 
 func _physics_process(dt: float) -> void:

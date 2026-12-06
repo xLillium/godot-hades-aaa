@@ -13,17 +13,12 @@ const MIN_FIXED_LIGHTS := 4
 const MAX_FIXED_LIGHTS := 5
 const COMBAT_LIGHTS := 3
 const PULSE_LIFE := 0.24
-## Combat flashes bounced off the stone: effect id -> energy, radius, drop to the floor.
-const PULSES: Dictionary = {
-	"slash_1": [0.85, 230.0, 12.0], "slash_2": [0.95, 245.0, 12.0], "slash_3": [1.3, 300.0, 12.0],
-	"dash_strike": [1.1, 270.0, 12.0], "dash_burst": [0.55, 190.0, 0.0], "hit_spark": [0.7, 185.0, 32.0],
-	"crit_burst": [1.35, 290.0, 34.0], "explosion": [1.9, 390.0, 0.0], "nova": [1.5, 360.0, 0.0],
-	"nova_burst": [1.5, 360.0, 0.0], "chain_lightning": [1.75, 340.0, 34.0], "doom_drop": [1.5, 320.0, 0.0],
-	"boon_burst": [1.2, 340.0, 0.0], "death_defiance": [1.9, 430.0, 0.0], "deflect": [0.9, 220.0, 0.0],
-	"wall_slam": [1.0, 240.0, 0.0], "tide_wave": [1.1, 300.0, 0.0], "blade_rift": [1.0, 260.0, 0.0],
-}
 # Include the backdrop beyond the camera's maximum follow offset and shake.
 const BAKE_WORLD_SCALE := 1.24
+## Elysian sun: the light shafts and the warm pools beneath them share these chamber-space lanes.
+const SUN_SLANT := 0.62
+const SUN_CENTER := Vector3(-420.0, 30.0, 450.0)
+const SUN_WIDTH := Vector3(125.0, 170.0, 100.0)
 const CARDINALS: Array[Vector2i] = [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 var index: int
 var biome_id: String
@@ -51,6 +46,11 @@ var _fixed_lights := 0
 var _combat_lights: Array[PointLight2D] = []
 var _pulse_age := PackedFloat32Array()
 var _pulse_peak := PackedFloat32Array()
+var _floor_paint: ShaderMaterial
+var _pit_centers := PackedVector2Array()
+var _bounce_at := Vector2.ZERO
+var _bounce_level := 0.45
+var _pending_bake := Callable()
 
 
 func build(room_index: int) -> void:
@@ -158,8 +158,8 @@ func build(room_index: int) -> void:
 	_add_atmosphere_layers()
 	_add_combat_lights()
 	_bake_chamber()
-	EventBus.vfx_requested.connect(_on_vfx_requested)
-	set_process(false)
+	# Only the fury sanctum has to track its boss every frame; combat pulses wake the rest.
+	set_process(biome_id == "fury")
 	_bind_dialogue.call_deferred()
 
 
@@ -230,7 +230,17 @@ func _space_volcanic_pillars(layout: Array) -> Array:
 	return spaced
 
 
+func _exit_tree() -> void:
+	# The director detaches a chamber before freeing it, so nothing outside may still call into it.
+	if is_instance_valid(dialogue_overlay) and dialogue_overlay.visibility_changed.is_connected(_refresh_dialogue_props):
+		dialogue_overlay.visibility_changed.disconnect(_refresh_dialogue_props)
+	if _pending_bake.is_valid() and RenderingServer.frame_post_draw.is_connected(_pending_bake):
+		RenderingServer.frame_post_draw.disconnect(_pending_bake)
+
+
 func _bind_dialogue() -> void:
+	if not is_inside_tree():
+		return
 	dialogue_overlay = get_node_or_null("../../UiRoot/DialogueOverlay") as Control
 	if dialogue_overlay != null:
 		dialogue_overlay.visibility_changed.connect(_refresh_dialogue_props)
@@ -238,6 +248,8 @@ func _bind_dialogue() -> void:
 
 
 func _refresh_dialogue_props() -> void:
+	if not is_inside_tree():
+		return
 	for actor: Node in actors.get_children():
 		if actor is ChamberInteractable:
 			actor.queue_redraw()
@@ -268,6 +280,7 @@ func _find_hero_pit() -> void:
 						seen[next] = true
 						group.append(next)
 			centre /= float(group.size())
+			_pit_centers.append(centre)
 			var score := group.size() - centre.length() * 0.006
 			if score > best_score:
 				best_score = score
@@ -292,9 +305,9 @@ func _add_depth() -> void:
 func _light_chamber() -> void:
 	var fire := Color("#ff9a48")
 	match biome_id:
-		"asphodel": fire = Color("#ff8234")
+		"asphodel": fire = Color("#ee7a38")
 		"hub": fire = Color("#ffab4c")
-		"sanctum": fire = Color("#ffd488")
+		"sanctum": fire = Color("#ffc76a")
 		"fury": fire = Color("#ff9366")
 	match biome_id:
 		"tartarus":
@@ -304,13 +317,14 @@ func _light_chamber() -> void:
 			_add_light(self, StyxChamberData.project(1.5, 4.2), Color("#b79cff"), 0.95, 300.0, 64.0)
 		"asphodel":
 			# Amber rim light climbing from the lava on both shoulders of the island.
-			_add_light(self, StyxChamberData.project(0.2, 9.0), Color("#ff6a1e"), 1.05, 520.0, 42.0)
-			_add_light(self, StyxChamberData.project(9.4, 0.6), Color("#ff7c28"), 0.95, 500.0, 42.0)
+			_add_light(self, StyxChamberData.project(0.2, 9.0), Color("#d9481a"), 0.85, 520.0, 42.0)
+			_add_light(self, StyxChamberData.project(9.4, 0.6), Color("#d45a22"), 0.75, 500.0, 42.0)
 		"sanctum":
-			_add_light(self, StyxChamberData.project(4.0, 7.0), Color("#54ffd9"), 0.85, 440.0, 90.0)
-			_add_light(self, StyxChamberData.project(7.0, 2.6), Color("#ffd27a"), 0.75, 420.0, 90.0)
+			# Cool jade fill on the near side, golden key under the shafts.
+			_add_light(self, StyxChamberData.project(4.0, 7.0), Color("#2bb9c4"), 0.68, 440.0, 90.0)
+			_add_light(self, StyxChamberData.project(7.0, 2.6), Color("#ffbc4e"), 1.0, 420.0, 90.0)
 		"fury":
-			_add_light(self, StyxChamberData.project(5.0, 5.0), Color("#a878ff"), 0.7, 470.0, 90.0)
+			_add_light(self, StyxChamberData.project(5.0, 5.0), Color("#c450cc"), 0.8, 470.0, 90.0)
 
 	var painted_flames := biome_id in ["asphodel", "hub"]
 	var candidates: Array[StyxPillar] = []
@@ -339,7 +353,7 @@ func _light_chamber() -> void:
 		var bowl := pillar.flame_anchor()
 		if bowl == Vector2.INF:
 			if lit:
-				_add_light(pillar, Vector2(0, 20), fire, 0.9, 290.0, 58.0)
+				_add_light(pillar, Vector2(0, 20), fire, 0.80 if biome_id == "asphodel" else 0.9, 290.0, 58.0)
 			continue
 		var flame_px := pillar.flame_extent()
 		var floor_offset := Vector2(bowl.x, 26.0) - bowl
@@ -388,12 +402,19 @@ func _add_flame(host: Node, at: Vector2, flame_px: Vector2) -> BrazierFlame:
 func _add_atmosphere_layers() -> void:
 	if not _hero_cells.is_empty():
 		if biome_id in ["tartarus", "fury"]:
-			_add_mist(_hero_center, Vector2(410, 360), Color("#27d99a"), Color("#a8ffd2"), 0.62, 3.0)
+			_add_mist(_hero_center, Vector2(410, 360), Color("#1fd391"), Color("#a8ffd2"), 0.62, 3.0)
 			_add_mist(_hero_center + Vector2(46, 20), Vector2(250, 250), Color("#58efb0"), Color("#e2ffd9"), 0.42, 17.0)
+			# Fainter vapour rises from up to three of the other openings.
+			var wisps := 0
+			for mouth: Vector2 in _pit_centers:
+				if wisps == 3 or mouth.is_equal_approx(_hero_center):
+					continue
+				_add_mist(mouth, Vector2(240, 210), Color("#17b57e"), Color("#86f5c4"), 0.36, 23.0 + wisps * 9.0)
+				wisps += 1
 		elif biome_id == "asphodel":
-			_add_mist(_hero_center, Vector2(360, 280), Color("#e8622a"), Color("#ffc46a"), 0.17, 9.0)
+			_add_mist(_hero_center, Vector2(360, 280), Color("#a83a1c"), Color("#d9843c"), 0.11, 9.0)
 	if biome_id == "sanctum":
-		_add_light_shafts(Color("#ffdb8a"), Color("#4fe6d6"), 0.30, 0.62, 8.0)
+		_add_light_shafts(Color("#ffc24a"), Color("#2fe0cf"), 0.085, SUN_SLANT, 8.0, true)
 	elif biome_id == "hub":
 		_add_light_shafts(Color("#ffbd72"), Color("#9c86d8"), 0.15, -0.42, 6.0)
 		_frame_mirror()
@@ -411,7 +432,7 @@ func _add_mist(mouth: Vector2, size_px: Vector2, body: Color, crest: Color, opac
 	paint.set_shader_parameter("seed", seed_value)
 
 
-func _add_light_shafts(warm: Color, cool: Color, strength: float, slant: float, beams: float) -> void:
+func _add_light_shafts(warm: Color, cool: Color, strength: float, slant: float, beams: float, bold: bool = false) -> void:
 	var size_px := Vector2(2100, 1320)
 	var shafts := _effect_quad(GOD_RAYS, size_px)
 	shafts.name = "LightShafts"
@@ -424,6 +445,10 @@ func _add_light_shafts(warm: Color, cool: Color, strength: float, slant: float, 
 	paint.set_shader_parameter("slant", slant)
 	paint.set_shader_parameter("beam_count", beams)
 	paint.set_shader_parameter("quad_size", size_px)
+	paint.set_shader_parameter("hero_shafts", bold)
+	paint.set_shader_parameter("quad_origin", shafts.position)
+	paint.set_shader_parameter("shaft_center", SUN_CENTER)
+	paint.set_shader_parameter("shaft_width", SUN_WIDTH)
 
 
 func _effect_quad(shader: Shader, size_px: Vector2) -> Sprite2D:
@@ -521,15 +546,9 @@ func pulse_combat_light(world_pos: Vector2, color: Color, energy: float = 1.4, r
 	set_process(true)
 
 
-func _on_vfx_requested(effect_id: String, world_pos: Vector2, _direction: Vector2, tint: Color, scale_factor: float) -> void:
-	var recipe: Variant = PULSES.get(effect_id)
-	if recipe == null:
-		return
-	var size_k := clampf(scale_factor, 0.75, 1.3)
-	pulse_combat_light(world_pos + Vector2(0.0, float(recipe[2])), tint, float(recipe[0]) * size_k, float(recipe[1]) * size_k)
-
-
 func _process(delta: float) -> void:
+	if biome_id == "fury":
+		_follow_boss(delta)
 	var burning := false
 	for i: int in _combat_lights.size():
 		var flash := _combat_lights[i]
@@ -543,8 +562,23 @@ func _process(delta: float) -> void:
 		else:
 			flash.energy = _pulse_peak[i] * left * left
 			burning = true
-	if not burning:
+	if not burning and biome_id != "fury":
 		set_process(false)
+
+
+## The violet pool rests on the seal and then travels with Nyxara, brightening under her feet.
+func _follow_boss(delta: float) -> void:
+	var fury := get_tree().get_first_node_in_group("boss") as Node2D
+	var target := Vector2.ZERO
+	var level := 0.45
+	if is_instance_valid(fury):
+		target = to_local(fury.global_position)
+		level = 1.0
+	var blend := 1.0 - exp(-9.0 * delta)
+	_bounce_at = _bounce_at.lerp(target, blend)
+	_bounce_level = lerpf(_bounce_level, level, blend)
+	_floor_paint.set_shader_parameter("bounce_pos", _bounce_at)
+	_floor_paint.set_shader_parameter("bounce_strength", _bounce_level)
 
 
 func get_lookdev_telemetry() -> Dictionary:
@@ -572,7 +606,8 @@ func _bake_chamber() -> void:
 	var floor_sprite := Sprite2D.new()
 	floor_sprite.name = "PaintedChamber"
 	floor_sprite.texture = surface
-	floor_sprite.material = _floor_material()
+	_floor_paint = _floor_material()
+	floor_sprite.material = _floor_paint
 	floor_sprite.light_mask = LIT_MASK
 	floor_sprite.scale = Vector2.ONE * BAKE_WORLD_SCALE
 	floor_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -598,7 +633,8 @@ func _bake_chamber() -> void:
 	carve.material = _relief_material(bake.get_texture())
 	relief.add_child(carve)
 	bake.render_target_update_mode = SubViewport.UPDATE_ONCE
-	RenderingServer.frame_post_draw.connect(_bake_relief.bind(painting, relief), CONNECT_ONE_SHOT)
+	_pending_bake = _bake_relief.bind(painting, relief)
+	RenderingServer.frame_post_draw.connect(_pending_bake, CONNECT_ONE_SHOT)
 
 
 func _bake_relief(painting: ChamberPainting, relief: SubViewport) -> void:
@@ -624,23 +660,42 @@ func _floor_material() -> ShaderMaterial:
 	var paint := ShaderMaterial.new()
 	paint.shader = OPAQUE_FLOOR
 	paint.set_shader_parameter("linear_canvas", _linear_canvas)
+	paint.set_shader_parameter("bake_scale", BAKE_WORLD_SCALE)
+	paint.set_shader_parameter("half_tile", StyxChamberData.HALF)
 	match biome_id:
 		"tartarus":
-			paint.set_shader_parameter("grime_tint", Vector3(0.46, 0.58, 0.50))
+			paint.set_shader_parameter("grime_tint", Vector3(0.50, 0.56, 0.58))
+			paint.set_shader_parameter("floor_tint", Vector3(1.25, 1.17, 1.34))
+			paint.set_shader_parameter("rim_shade", 0.34)
+			paint.set_shader_parameter("spec_strength", 0.11)
+			paint.set_shader_parameter("drift_amount", 0.18)
 		"fury":
 			paint.set_shader_parameter("grime_tint", Vector3(0.52, 0.48, 0.66))
+			paint.set_shader_parameter("floor_tint", Vector3(1.74, 1.74, 1.62))
+			paint.set_shader_parameter("rim_shade", 0.34)
+			paint.set_shader_parameter("spec_strength", 0.11)
+			paint.set_shader_parameter("drift_amount", 0.18)
+			paint.set_shader_parameter("bounce_strength", _bounce_level)
 		"asphodel":
-			paint.set_shader_parameter("grime_tint", Vector3(0.50, 0.40, 0.42))
-			paint.set_shader_parameter("spec_strength", 0.18)
-			paint.set_shader_parameter("seam_glow", Vector3(0.62, 0.17, 0.02))
+			paint.set_shader_parameter("grime_tint", Vector3(0.68, 0.60, 0.64))
+			paint.set_shader_parameter("floor_tint", Vector3(1.28, 1.38, 1.52))
+			paint.set_shader_parameter("rim_shade", 0.12)
+			paint.set_shader_parameter("spec_strength", 0.10)
+			paint.set_shader_parameter("seam_glow", Vector3(0.30, 0.06, 0.008))
 		"hub":
 			paint.set_shader_parameter("grime_tint", Vector3(0.60, 0.50, 0.52))
 			paint.set_shader_parameter("spec_strength", 0.36)
 		"sanctum":
 			paint.set_shader_parameter("grime_tint", Vector3(0.62, 0.74, 0.76))
+			paint.set_shader_parameter("floor_tint", Vector3(0.92, 0.94, 1.06))
+			paint.set_shader_parameter("rim_shade", 0.18)
+			paint.set_shader_parameter("sun_strength", 1.0)
+			paint.set_shader_parameter("sun_slant", SUN_SLANT)
+			paint.set_shader_parameter("sun_center", SUN_CENTER)
+			paint.set_shader_parameter("sun_width", SUN_WIDTH)
 			paint.set_shader_parameter("drift_amount", 0.20)
 			paint.set_shader_parameter("key_strength", 0.34)
-			paint.set_shader_parameter("spec_strength", 0.42)
+			paint.set_shader_parameter("spec_strength", 0.30)
 			paint.set_shader_parameter("relief_gain", 1.6)
 	return paint
 
@@ -657,10 +712,17 @@ func _relief_material(albedo: Texture2D) -> ShaderMaterial:
 	paint.set_shader_parameter("world_size", Vector2(PAINT_SIZE) * BAKE_WORLD_SCALE)
 	paint.set_shader_parameter("half_tile", StyxChamberData.HALF)
 	match biome_id:
+		"tartarus", "fury":
+			# Shallow joints: the combat lanes stay quiet beneath the fighters.
+			paint.set_shader_parameter("bevel_width", 9.0)
+			paint.set_shader_parameter("bevel_strength", 0.34)
+			paint.set_shader_parameter("carve_strength", 1.15)
 		"asphodel":
-			paint.set_shader_parameter("bevel_width", 15.0)
+			# Broken facets carry the relief; the flag grid itself nearly vanishes.
+			paint.set_shader_parameter("bevel_width", 11.0)
+			paint.set_shader_parameter("bevel_strength", 0.10)
 			paint.set_shader_parameter("carve_strength", 1.25)
-			paint.set_shader_parameter("facet_strength", 0.46)
+			paint.set_shader_parameter("facet_strength", 0.52)
 		"sanctum":
 			paint.set_shader_parameter("bevel_width", 7.0)
 			paint.set_shader_parameter("bevel_strength", 0.34)
