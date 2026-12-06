@@ -136,6 +136,19 @@ func is_line_complete() -> bool:
 	return is_active and _line_complete()
 
 
+func involves_speaker(speaker_id: String) -> bool:
+	## True when the active conversation opens with, or any line is spoken by, `speaker_id`.
+	var want: String = speaker_id.to_lower()
+	if not is_active:
+		return false
+	if _origin_speaker.to_lower() == want or _speaker_id == want:
+		return true
+	for entry: Variant in _lines:
+		if entry is Dictionary and String((entry as Dictionary).get("speaker_id", "")).to_lower() == want:
+			return true
+	return false
+
+
 func skip_all() -> void:
 	if is_active:
 		_finish()

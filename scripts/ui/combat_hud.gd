@@ -42,6 +42,18 @@ const DRAIN_SNAP_DROP: float = 0.35
 const DRAIN_CHIP_COLOR: Color = Color(1.0, 0.94, 0.82, 0.55)
 ## Warm ivory (#fff2d6) HP readout, legible over the crimson low-HP vignette.
 const HP_TEXT_IVORY: Color = Color(1.0, 0.949, 0.839, 1.0)
+## Feathered obsidian top-edge backing strip behind the boss name + bar (fades out downward and
+## toward both sides) so the boss title always pops over bright arenas.
+const BOSS_SCRIM_H: float = 110.0
+const BOSS_SCRIM_A: float = 0.62
+const BOSS_SCRIM_CORE_W: float = 1040.0
+const BOSS_SCRIM_FEATHER_W: float = 320.0
+## Soft dark left-edge scrim behind the Boon stack so diamonds + Lv. badges pop on high-key
+## (sunlit Elysium / Sanctum marble) floors.
+const STACK_SCRIM_W: float = 210.0
+const STACK_SCRIM_A: float = 0.42
+const STACK_SCRIM_FEATHER_H: float = 90.0
+const SCRIM_INK: Color = Color(0.016, 0.012, 0.024, 1.0)
 
 
 ## Plain Control whose _draw() is delegated to a painter Callable (lets the HUD paint the Boon
@@ -509,6 +521,11 @@ func _is_animating() -> bool:
 
 func _draw() -> void:
 	var h: float = size.y
+	# Scrims first: the HUD's own draw sits under its children, so the cached Boon stack bake
+	# (a child TextureRect) still composites on top of its backing scrim.
+	_draw_stack_scrim(h)
+	if _boss_alpha > 0.01:
+		_draw_boss_scrim(_boss_alpha)
 	_draw_player_cluster(h)
 	_draw_currencies()
 	if _boss_alpha > 0.01:
@@ -816,6 +833,49 @@ func _draw_currency_ribbon(right_mid: Vector2, content_w: float, band_h: float, 
 	var hl0: Color = UnderworldTheme.with_alpha(trim, 0.0)
 	var hl: Color = UnderworldTheme.with_alpha(trim.lerp(UnderworldTheme.GOLD, 0.5), 0.55)
 	UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(solid.position.x - feather * 0.5, top - 0.75), Vector2(solid_w + feather * 0.5, 1.5)), hl0, hl)
+
+
+# --- Scrims -------------------------------------------------------------------------------
+func _scrim(alpha: float) -> Color:
+	return UnderworldTheme.with_alpha(SCRIM_INK, alpha)
+
+
+func _quad(r: Rect2, tl: Color, tr: Color, br: Color, bl: Color) -> void:
+	var pts: PackedVector2Array = PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)])
+	draw_primitive(pts, PackedColorArray([tl, tr, br, bl]), PackedVector2Array())
+
+
+func _draw_stack_scrim(h: float) -> void:
+	## Left-edge dark scrim spanning the whole Boon column (core + passive), feathered to zero
+	## toward the right and at its top/bottom ends.
+	var y0: float = clampf(h * 0.5 - STACK_STEP * 2.4, 150.0, 400.0)
+	var top: float = y0 - STACK_HALF - 40.0
+	var bot: float = y0 + STACK_STEP * 4.5 + STACK_HALF + 40.0
+	var f: float = STACK_SCRIM_FEATHER_H
+	var core: Color = _scrim(STACK_SCRIM_A)
+	var clear: Color = _scrim(0.0)
+	_quad(Rect2(0.0, top - f, STACK_SCRIM_W, f), clear, clear, clear, core)
+	_quad(Rect2(0.0, top, STACK_SCRIM_W, bot - top), core, clear, clear, core)
+	_quad(Rect2(0.0, bot, STACK_SCRIM_W, f), core, clear, clear, clear)
+
+
+func _draw_boss_scrim(a: float) -> void:
+	## 110px obsidian top-edge strip (0.62 -> 0 downward, eased via a mid stop), feathered sideways.
+	var cx: float = size.x * 0.5
+	var x1: float = cx - BOSS_SCRIM_CORE_W * 0.5
+	var x2: float = cx + BOSS_SCRIM_CORE_W * 0.5
+	var fw: float = BOSS_SCRIM_FEATHER_W
+	var ys: PackedFloat32Array = PackedFloat32Array([0.0, BOSS_SCRIM_H * 0.5, BOSS_SCRIM_H])
+	var al: PackedFloat32Array = PackedFloat32Array([BOSS_SCRIM_A * a, BOSS_SCRIM_A * 0.42 * a, 0.0])
+	var clear: Color = _scrim(0.0)
+	for k: int in range(2):
+		var ya: float = ys[k]
+		var hh: float = ys[k + 1] - ya
+		var ca: Color = _scrim(al[k])
+		var cb: Color = _scrim(al[k + 1])
+		_quad(Rect2(x1 - fw, ya, fw, hh), clear, ca, cb, clear)
+		_quad(Rect2(x1, ya, x2 - x1, hh), ca, ca, cb, cb)
+		_quad(Rect2(x2, ya, fw, hh), ca, clear, clear, cb)
 
 
 # --- Boss bar -------------------------------------------------------------------------------

@@ -137,6 +137,28 @@ static func rarity_text_color(rarity: String) -> Color:
 	return RARITY_TEXT_COLORS["Common"] as Color
 
 
+## Boon card TITLE tints, driven strictly by rarity (matches the Victory ledger): luminous enough to
+## stay high-contrast on the dark (and selected) card slab — Duo is a bright pale mint-ivory, never a
+## dark green that recedes into the obsidian.
+const RARITY_TITLE_COLORS: Dictionary = {
+	"Common": Color(1.0, 0.957, 0.863, 1.0), # #fff4dc warm ivory
+	"Rare": Color(0.588, 0.863, 1.0, 1.0), # #96dcff sky-blue
+	"Epic": Color(0.918, 0.749, 1.0, 1.0), # #eabfff lavender
+	"Heroic": Color(1.0, 0.620, 0.714, 1.0), # #ff9eb6 rose-crimson
+	"Legendary": Color(1.0, 0.80, 0.44, 1.0), # #ffcc70 amber-gold
+	"Duo": Color(0.824, 1.0, 0.902, 1.0) # #d2ffe6 pale mint-ivory
+}
+## Unified Olympian modal header: god name in gleaming antique gold-ivory, epithet in parchment-gold.
+const HEADER_NAME_GOLD: Color = Color(1.0, 0.902, 0.639, 1.0) # #ffe6a3
+const HEADER_EPITHET_GOLD: Color = Color(0.886, 0.784, 0.588, 1.0) # #e2c896
+
+
+static func rarity_title_color(rarity: String) -> Color:
+	if RARITY_TITLE_COLORS.has(rarity):
+		return RARITY_TITLE_COLORS[rarity] as Color
+	return RARITY_TITLE_COLORS["Common"] as Color
+
+
 ## Deep crisp plum plate (#241236) behind EPIC pills so the lavender-white text punches like
 ## HEROIC / DUO; other rarities keep the near-opaque ink plate.
 const EPIC_PILL_PLATE: Color = Color(0.141, 0.071, 0.212, 0.96)
