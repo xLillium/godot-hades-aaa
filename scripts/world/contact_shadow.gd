@@ -8,8 +8,8 @@ static var _disc: GradientTexture2D
 func _init(radius: float = 20.0) -> void:
 	if _disc == null:
 		var ramp := Gradient.new()
-		ramp.offsets = PackedFloat32Array([0.0, 0.77, 0.91, 1.0])
-		ramp.colors = PackedColorArray([Color.WHITE, Color.WHITE, Color(1,1,1,0.82), Color.TRANSPARENT])
+		ramp.offsets = PackedFloat32Array([0.0, 0.32, 0.72, 1.0])
+		ramp.colors = PackedColorArray([Color(1, 1, 1, 0.68), Color(1, 1, 1, 0.63), Color(1, 1, 1, 0.24), Color(1, 1, 1, 0.0)])
 		_disc = GradientTexture2D.new()
 		_disc.width = 64
 		_disc.height = 64
@@ -21,6 +21,6 @@ func _init(radius: float = 20.0) -> void:
 	scale = Vector2(1.0, 0.37) * (radius / 32.0)
 	rotation = -0.07
 	position.y = 1.0
-	self_modulate = Color("#100e19ec")
+	self_modulate = Color("#05060b")
 	z_as_relative = false
 	z_index = 1

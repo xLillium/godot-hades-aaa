@@ -20,14 +20,29 @@ var strike: float = 0.0
 var flash: float = 0.0
 var anticipation: bool = false
 var sprite: Sprite2D
-var flash_mat: ShaderMaterial
+const ACTOR_INK := preload("res://scripts/entities/actor_ink.gdshader")
+static var _ink: ShaderMaterial
 var stature: float = 1.0
 var height: float = 112.0
 var _rest_scale: float = 1.0
-var _rest_rim: float = 0.0
+var _rest_rim := 0.45
 var _rest_outline := 0.0
 var _side_margin := 4
-var _rim_color := Color("#ff5c38")
+var _rim_color := Color("#c84228")
+var _shadow: StyxContactShadow
+var _rear_foot: Vector2
+var _lead_foot: Vector2
+# Boot positions on the source canvases, including the flying figures' ground projection.
+const FOOTPRINTS := {
+	"kaelen": Vector4(70, 244, 167, 224),
+	"cinder_skull": Vector4(77, 249, 167, 249),
+	"stygian_brute": Vector4(106, 215, 191, 244),
+	"aegis_hoplite": Vector4(108, 199, 193, 244),
+	"ashen_bombardier": Vector4(76, 244, 181, 222),
+	"wraith_weaver": Vector4(98, 249, 151, 249),
+	"shade_stalker": Vector4(77, 196, 209, 246),
+	"nyxara": Vector4(175, 372, 227, 372),
+}
 var rest_art: Texture2D
 var strike_art: Texture2D
 var dash_art: Texture2D
@@ -36,14 +51,12 @@ var dash_art: Texture2D
 func _ready() -> void:
 	stature = 1.75 if identity == "nyxara" else (1.3 if identity == "stygian_brute" else 1.0)
 	height = 142.0
-	_rest_rim = 0.53
-	_rim_color = Color("#ff8833")
 	match identity:
 		"kaelen":
 			height = 156.0
-			_rest_rim = 0.72
-			_rest_outline = 0.25
-			_rim_color = Color("#ffcf6e")
+			_rest_rim = 0.88
+			_rest_outline = 0.20
+			_rim_color = Color("#fff8eb")
 			strike_art = AssetRegistry.get_texture("sprites/hero_kaelen_slash.png")
 			dash_art = AssetRegistry.get_texture("sprites/hero_kaelen_dash.png")
 		"nyxara":
@@ -59,38 +72,34 @@ func _ready() -> void:
 			height = 176.0
 			_side_margin = 26
 		"shade_stalker":
-			_side_margin = 22
-			_rim_color = Color("#c46eff")
+			_side_margin = 13
+			_rim_color = Color("#9854e8")
 		"wraith_weaver":
-			_side_margin = 45
-			_rim_color = Color("#c46eff")
+			_side_margin = 30
+			_rim_color = Color("#9854e8")
 		"aegis_hoplite":
 			_side_margin = 17
-			_rim_color = Color("#ffd166")
+			_rim_color = Color("#c48d3b")
 		"ashen_bombardier":
 			_side_margin = 51
 	var radius := 44.0 if identity == "nyxara" else (30.0 if identity == "kaelen" else 24.0 * stature)
-	add_child(StyxContactShadow.new(radius))
+	_shadow = StyxContactShadow.new(radius)
+	add_child(_shadow)
 	var prefix: String = "hero" if identity == "kaelen" else ("boss" if identity == "nyxara" else "enemy")
 	rest_art = AssetRegistry.get_texture("sprites/%s_%s.png" % [prefix, identity])
-	flash_mat = AssetRegistry.make_shader_material("hit_flash")
-	if flash_mat != null:
-		flash_mat.set_shader_parameter("rim_strength", _rest_rim)
-		flash_mat.set_shader_parameter("rim_color", _rim_color)
-		flash_mat.set_shader_parameter("outline_amount", _rest_outline)
-		flash_mat.set_shader_parameter("outline_color", _rim_color)
-		flash_mat.set_shader_parameter("outline_px", 2.0)
-		flash_mat.set_shader_parameter("hdr_boost", 1.0)
-		flash_mat.set_shader_parameter("detail_keep", 0.90)
-		flash_mat.set_shader_parameter("flash_color", Color("#ffe4c5"))
 	if rest_art != null:
+		if _ink == null:
+			_ink = ShaderMaterial.new()
+			_ink.shader = ACTOR_INK
 		sprite = Sprite2D.new()
-		sprite.modulate = Color(1.16, 1.12, 1.08) if identity == "kaelen" else Color(1.12, 1.10, 1.08)
+		sprite.material = _ink
+		sprite.set_instance_shader_parameter("rim_strength", _rest_rim)
+		sprite.set_instance_shader_parameter("rim_color", _rim_color)
+		sprite.set_instance_shader_parameter("outline_amount", _rest_outline)
+		sprite.modulate = Color(1.24, 1.20, 1.16) if identity == "kaelen" else Color.WHITE
 		_set_art(rest_art)
 		add_child(sprite)
-		sprite.material = flash_mat
-	else:
-		material = flash_mat
+		_ground_shadow(1.0)
 
 
 func _set_art(art: Texture2D) -> void:
@@ -116,8 +125,18 @@ func _set_art(art: Texture2D) -> void:
 	sprite.region_rect = Rect2(_side_margin, headroom-6, art.get_width()-2*_side_margin, art.get_height()-headroom+2)
 	sprite.scale = Vector2.ONE * _rest_scale
 	sprite.offset.y = 6.0 - sprite.region_rect.size.y * 0.5
-	if flash_mat != null:
-		flash_mat.set_shader_parameter("rim_px", clampf(2.0 / _rest_scale, 0.5, 6.0))
+	var boots: Vector4 = FOOTPRINTS.get(identity, Vector4(104, 246, 147, 246))
+	if identity == "kaelen":
+		if art == strike_art:
+			boots = Vector4(20, 244, 175, 237)
+		elif art == dash_art:
+			boots = Vector4(68, 244, 150, 232)
+	elif identity == "nyxara" and art == strike_art:
+		boots = Vector4(146, 372, 189, 372)
+	var foot_origin := Vector2(art.get_width() * 0.5, art.get_height() - 10.0)
+	_rear_foot = Vector2(boots.x, boots.y) - foot_origin
+	_lead_foot = Vector2(boots.z, boots.w) - foot_origin
+	sprite.set_instance_shader_parameter("rim_px", clampf(2.0 / _rest_scale, 0.5, 6.0))
 
 
 func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: float, stance: String = "") -> void:
@@ -125,16 +144,17 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 		facing = look
 	pace = minf(motion.length() / 360.0, 1.0)
 	gait += delta * (3.3 + pace * 11.0)
-	strike = reach
 	var changed_pose := winding != anticipation
+	var footprint_changed := changed_pose or reach != strike
+	strike = reach
 	anticipation = winding
 	if flash > 0.0:
 		flash = maxf(0.0, flash - delta * 13.0)
-		if flash_mat != null:
-			flash_mat.set_shader_parameter("flash_amount", flash)
-	if flash_mat != null and changed_pose:
-		flash_mat.set_shader_parameter("rim_strength", 1.0 if winding else _rest_rim)
-		flash_mat.set_shader_parameter("outline_amount", 0.82 if winding else _rest_outline)
+		if sprite != null:
+			sprite.set_instance_shader_parameter("flash_amount", flash)
+	if sprite != null and changed_pose:
+		sprite.set_instance_shader_parameter("rim_strength", 0.95 if winding else _rest_rim)
+		sprite.set_instance_shader_parameter("outline_amount", 0.38 if winding else _rest_outline)
 	var side: float = -1.0 if facing.x < 0.0 else 1.0
 	if sprite != null:
 		var art := rest_art
@@ -144,24 +164,45 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 			art = strike_art
 		_set_art(art)
 		var compression := 0.17 if winding else 0.045 * strike
+		footprint_changed = footprint_changed or sprite.flip_h != (side < 0)
 		sprite.flip_h = side < 0
 		sprite.scale = Vector2(1.09 if winding else 1.0, 1.0 - compression + 0.022 * pace * sin(gait)) * _rest_scale
 		sprite.rotation = -side * 0.10 if winding else clampf(motion.x * 0.00009 + side * strike * 0.07, -0.15, 0.15)
 		sprite.position = Vector2(side * (-9.0 if winding else 10.0 * strike), sin(gait) * (1.0 + pace * 2.0))
+		if identity == "kaelen" and art == strike_art:
+			# Twist the torso around the leading boot. Its contact point holds on a hitstop frame.
+			sprite.rotation = side * lerpf(-0.14, 0.16, strike)
+			sprite.scale = Vector2(1.0 + 0.09 * strike, 1.0 - 0.055 * strike) * _rest_scale
+			var planted := Vector2(side * lerpf(21.0, 35.0, strike), -4)
+			sprite.position = planted - (_lead_foot * Vector2(side, 1) * sprite.scale).rotated(sprite.rotation)
+		# A breathing or hovering loop leaves the shadow planted on the stone.
+		if footprint_changed or identity in ["kaelen", "nyxara"]:
+			_ground_shadow(side)
 	else:
 		queue_redraw()
 
 
+func _ground_shadow(side: float) -> void:
+	var facing_scale := Vector2(side, 1)
+	var rear := sprite.transform * (_rear_foot * facing_scale)
+	var lead := sprite.transform * (_lead_foot * facing_scale)
+	_shadow.position = (rear + lead) * 0.5 + Vector2.DOWN * 2.0
+	var axis := lead - rear
+	_shadow.rotation = axis.angle()
+	var width := axis.length() + (50.0 if identity == "nyxara" else 30.0)
+	_shadow.scale = Vector2(width, clampf(width * 0.29, 17.0, 35.0)) / 64.0
+
+
 func hit_flash() -> void:
 	flash = 0.65
-	if flash_mat != null:
-		flash_mat.set_shader_parameter("flash_amount", flash)
+	if sprite != null:
+		sprite.set_instance_shader_parameter("flash_amount", flash)
 	else:
 		queue_redraw()
 
 
 func _plate(points: PackedVector2Array, tint: Color, width: float = 2.2) -> void:
-	draw_colored_polygon(points, tint.lerp(Color.WHITE, flash) if flash_mat == null else tint)
+	draw_colored_polygon(points, tint.lerp(Color.WHITE, flash))
 	var loop: PackedVector2Array = points.duplicate()
 	loop.append(points[0])
 	draw_polyline(loop, INK, width, true)
@@ -175,10 +216,6 @@ func _shape(coords: Array, tint: Color, width: float = 2.2) -> void:
 
 
 func _draw() -> void:
-	if identity == "kaelen":
-		draw_set_transform(Vector2(0, 1), -0.07, Vector2(1.0, 0.37))
-		draw_arc(Vector2.ZERO, 32.0, 0, TAU, 56, Color("#482b28e6"), 4.0, true)
-		draw_arc(Vector2.ZERO, 32.0, 0, TAU, 56, Color("#ffe4a0da"), 2.0, true)
 	if sprite != null:
 		return
 	var sign_x: float = -1.0 if facing.x < 0.0 else 1.0

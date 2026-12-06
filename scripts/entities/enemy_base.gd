@@ -405,10 +405,10 @@ func _tick_effects(dt: float) -> void:
 
 func telegraph_color() -> Color:
 	match pattern:
-		"ashen_bombardier": return Color("#ffc056")
-		"shade_stalker", "fury_dash", "triple_dash", "spiral", "nova", "summon": return Color("#c68cff")
-		"fan", "wraith_weaver": return Color("#dd91e7")
-		_: return Color("#ff5064")
+		"ashen_bombardier": return Color("#e9a23c")
+		"shade_stalker", "fury_dash", "triple_dash", "spiral", "nova", "summon": return Color("#af68df")
+		"fan", "wraith_weaver": return Color("#be72c8")
+		_: return Color("#eb5357")
 
 
 func _draw() -> void:
