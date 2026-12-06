@@ -8,6 +8,7 @@ const GAME_WORLD_SCENE: PackedScene = preload("res://scenes/chambers/game_world.
 const UI_ROOT_SCENE: PackedScene = preload("res://scenes/ui/ui_root.tscn")
 
 var world_env: WorldEnvironment
+var post_process_rig: StyxPostProcessRig
 var vfx_manager: VfxManager
 var game_world: Node2D
 var director: ChamberDirector
@@ -23,14 +24,18 @@ func _ready() -> void:
 
 	world_env = WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"
-	world_env.environment = VfxManager.make_hdr_environment()
+	world_env.environment = StyxPostProcessRig.make_hdr_environment()
 	add_child(world_env)
+
+	post_process_rig = StyxPostProcessRig.new()
+	post_process_rig.name = "PostProcessRig"
+	add_child(post_process_rig)
 
 	vfx_manager = VfxManager.new()
 	vfx_manager.name = "VfxManager"
 	vfx_manager.emit_event_sfx = false
 	vfx_manager.decal_z_index = 1
-	vfx_manager.ground_fx_z_index = 2
+	vfx_manager.ground_fx_z_index = 4
 	vfx_manager.air_fx_z_index = 40
 	add_child(vfx_manager)
 
@@ -139,6 +144,10 @@ func _resolve_player_damage(hero: PlayerController, enemy: EnemyBase, slot: Stri
 	if is_crit:
 		EventBus.vfx_requested.emit("crit_burst", enemy.global_position + Vector2.UP * 36.0, hero.aim, Color("#4dff9a"), 1.15)
 		EventBus.sfx_requested.emit("hit_crit", enemy.global_position, 0.06)
+		if is_instance_valid(post_process_rig):
+			post_process_rig.trigger_crit_ca(0.85 if backstab else 0.65)
+			if backstab or hero.state == "hit3":
+				post_process_rig.trigger_impact_frame(0.022, Color("#fff2cc"))
 
 	var proc_type: String = String(calc.get("proc_type", ""))
 	var proc_dmg: int = int(calc.get("bonus_proc_damage", 0))
@@ -222,6 +231,9 @@ func _on_boss_encounter_started(_boss_name: String, _subtitle: String, _max_hp: 
 func _on_boss_phase_changed(new_phase: int, _boss_name: String) -> void:
 	if new_phase >= 2:
 		EventBus.music_state_requested.emit("boss_p2")
+		if is_instance_valid(post_process_rig):
+			post_process_rig.trigger_crit_ca(1.0)
+			post_process_rig.trigger_impact_frame(0.032, Color("#ffd8f2"))
 		if ui_root != null and not _capture_mode:
 			ui_root.show_bark("nyxara", "", "boss_phase2", false)
 

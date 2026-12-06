@@ -103,6 +103,10 @@ func _run() -> void:
 	_check(seen_clips.size() >= 2, "Kaelen transitions across distinct combat clips (%s)" % str(seen_clips.keys()))
 
 	# 4. Boss Nyxara multi-frame clips & hit-flash z-boost above VFX (z_index > 40)
+	var wait_ticks: int = 0
+	while director.boss == null and wait_ticks < 240:
+		await get_tree().physics_frame
+		wait_ticks += 1
 	var boss: Node = director.boss
 	_check(boss != null and boss.get("rig") != null, "Boss Nyxara spawned with rig")
 	if boss != null and boss.get("rig") != null:
