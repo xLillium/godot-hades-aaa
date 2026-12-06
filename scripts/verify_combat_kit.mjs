@@ -11,7 +11,7 @@ if (!fs.existsSync(simScript)) {
 
 const out = execFileSync(
   "godot_console",
-  ["--headless", "--path", ".", "--script", "res://tests/verify_combat_sim.gd"],
+  ["--headless", "--path", ".", "res://tests/verify_combat_sim.tscn"],
   { cwd: root, encoding: "utf8" }
 );
 console.log(out.trim());
