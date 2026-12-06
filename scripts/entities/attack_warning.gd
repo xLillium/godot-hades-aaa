@@ -4,7 +4,8 @@ extends Node2D
 ## One reusable paint surface per attack. The chamber mask clips paint to walkable tiles.
 enum Shape { DISC, CONE, LANE, PLATE, PHASE_SIGIL }
 const FLOOR_SCALE := Vector2(1.0, 0.50)
-const MAX_OPACITY := 0.78
+const MAX_OPACITY := 0.92
+const REACH_SAMPLES := 49
 const ORIGIN_RADIUS := 26.0
 const DEFAULT_EDGE := Color("#ffe49c")
 var _ink := ShaderMaterial.new()
@@ -19,8 +20,17 @@ var _release_time: float = 0.0
 var _bounds: Rect2
 var _source_offset := Vector2.ZERO
 
+var _shape: Shape
+var _reach: float
+var _half_width: float
+var _half_arc: float
+var _reach_samples := PackedFloat32Array()
+var _ray := PhysicsRayQueryParameters2D.new()
+
 
 func _init() -> void:
+	_reach_samples.resize(REACH_SAMPLES)
+	_ray.hit_from_inside = true
 	_ink.shader = FLOOR_RUNE
 	material = _ink
 
@@ -67,18 +77,19 @@ static func _new_rune(parent: Node2D, pool: RunePool) -> StyxAttackWarning:
 	return warning
 
 
-static func paint(host: Node2D, room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color, edge: Color = DEFAULT_EDGE) -> StyxAttackWarning:
+static func paint(host: Node2D, room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color, edge: Color = DEFAULT_EDGE, blocker_mask: int = 1) -> StyxAttackWarning:
 	var warning: StyxAttackWarning
 	if is_instance_valid(room) and is_instance_valid(room.warning_layer):
 		var pool := prewarm(room)
 		warning = _new_rune(pool, pool) if pool.idle.is_empty() else pool.idle.pop_back() as StyxAttackWarning
 	else:
 		warning = _new_rune(host.get_parent() as Node2D, null)
-	warning.setup(room, origin, heading, shape, reach, half_width, arc, tint, edge)
+	warning._ray.exclude = [(host as CollisionObject2D).get_rid()] if host is CollisionObject2D else []
+	warning.setup(room, origin, heading, shape, reach, half_width, arc, tint, edge, blocker_mask)
 	return warning
 
 
-func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color, edge: Color = DEFAULT_EDGE) -> void:
+func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color, edge: Color = DEFAULT_EDGE, blocker_mask: int = 1) -> void:
 	_source_offset = Vector2.ZERO
 	self_modulate.a = MAX_OPACITY if _pool == null else 1.0
 	show()
@@ -93,14 +104,19 @@ func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape
 		elif room.biome_id == "asphodel":
 			edge = Color("#ff4d88") if shape == Shape.DISC else Color("#ffe8a0")
 	# Geometry is in world pixels so the feather width stays consistent at every attack range.
-	var half_arc := deg_to_rad(arc * 0.5)
+	_shape = shape
+	_reach = reach
+	_half_width = half_width
+	_half_arc = deg_to_rad(arc * 0.5)
+	_ray.collision_mask = blocker_mask
+	_update_occlusion()
 	var pad := 8.0
 	var extent := Vector2.ONE * (reach + pad)
 	_bounds = Rect2(-extent, extent * 2.0)
 	if shape == Shape.PLATE:
 		_bounds = Rect2(-reach - pad, -half_width - pad, 2.0 * (reach + pad), 2.0 * (half_width + pad))
 	elif shape in [Shape.CONE, Shape.LANE]:
-		var lateral := maxf(ORIGIN_RADIUS, half_width if shape == Shape.LANE else reach * sin(half_arc))
+		var lateral := maxf(ORIGIN_RADIUS, half_width if shape == Shape.LANE else reach * sin(_half_arc))
 		_bounds = Rect2(-ORIGIN_RADIUS, -lateral - pad, ORIGIN_RADIUS + maxf(reach, ORIGIN_RADIUS) + pad, 2.0 * (lateral + pad))
 	_ink.set_shader_parameter("wave_only", false)
 	_ink.set_shader_parameter("mark_origin", true)
@@ -109,11 +125,32 @@ func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape
 	_ink.set_shader_parameter("floor_axis", heading.normalized())
 	_ink.set_shader_parameter("reach", reach)
 	_ink.set_shader_parameter("half_width", half_width)
-	_ink.set_shader_parameter("cone_normal", Vector2(-sin(half_arc), cos(half_arc)))
+	_ink.set_shader_parameter("cone_normal", Vector2(-sin(_half_arc), cos(_half_arc)))
 	_ink.set_shader_parameter("pigment", tint)
 	_ink.set_shader_parameter("leading_color", edge)
 	charge(0.0)
 	queue_redraw()
+
+
+## A fan casts radial rays; a lane casts parallel rays across its full width.
+## Sample only when planted or displaced. Open water can still be crossed by volleys.
+func _update_occlusion() -> void:
+	if _shape != Shape.CONE and _shape != Shape.LANE:
+		return
+	var space := get_world_2d().direct_space_state
+	for i: int in REACH_SAMPLES:
+		var across := 2.0 * float(i) / float(REACH_SAMPLES - 1) - 1.0
+		var start := Vector2.ZERO
+		var axis := Vector2.RIGHT
+		if _shape == Shape.CONE:
+			axis = axis.rotated(across * _half_arc)
+		else:
+			start.y = across * _half_width
+		_ray.from = to_global(start)
+		_ray.to = to_global(start + axis * _reach)
+		var hit := space.intersect_ray(_ray)
+		_reach_samples[i] = _reach if hit.is_empty() else maxf(0.0, _ray.from.distance_to(hit.position) - 2.0)
+	_ink.set_shader_parameter("occlusion_reach", _reach_samples)
 
 
 static func floor_distance(a: Vector2, b: Vector2) -> float:
@@ -123,6 +160,7 @@ static func floor_distance(a: Vector2, b: Vector2) -> float:
 func follow_origin(at: Vector2) -> void:
 	if global_position.distance_squared_to(at) > 1.0:
 		global_position = at
+		_update_occlusion()
 
 
 ## A mortar locks its impact disc to the target, but launches from a different

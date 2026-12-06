@@ -443,9 +443,10 @@ func _on_chamber_cleared(_chamber_id: String, reward_type: String) -> void:
 	_show_event_banner("CHAMBER CLEARED", sub, UnderworldTheme.JADE, 2.0)
 
 
-func _on_wave_started(_chamber_id: String, wave_index: int, total_waves: int) -> void:
+func _on_wave_started(_chamber_id: String, wave_number: int, total_waves: int) -> void:
+	var wave_index := maxi(0, wave_number - 1)
 	if total_waves > 1 and wave_index > 0:
-		_show_event_banner("WAVE %d / %d" % [wave_index + 1, total_waves], "More shades rise.", UnderworldTheme.CRIMSON_BRIGHT, 1.4)
+		_show_event_banner("WAVE %d / %d" % [mini(wave_index + 1, total_waves), total_waves], "More shades rise.", UnderworldTheme.CRIMSON_BRIGHT, 1.4)
 
 
 func _on_prompt(visible_flag: bool, prompt_text: String, world_pos: Vector2) -> void:

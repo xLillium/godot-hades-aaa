@@ -4,7 +4,8 @@ extends Camera2D
 @export var look_ahead: float = 24.0
 @export var follow_response: float = 7.5
 @export var trauma_pixels: float = 17.0
-@export var zoom_factor: float = 1.32
+@export var zoom_factor: float = 1.44
+@export var deadzone := Vector2(30.0, 20.0)
 var target: PlayerController
 var boss_subject: BossNyxara
 const BOSS_HUD_BOTTOM := 153.0
@@ -13,6 +14,8 @@ var room_bias := Vector2.ZERO
 var trauma: float = 0.0
 var _direction: Vector2 = Vector2.RIGHT
 var _age: float = 0.0
+var _anchor := Vector2.ZERO
+var _lead_velocity := Vector2.ZERO
 var _lead := Vector2.ZERO
 var _kick := Vector2.ZERO
 
@@ -27,6 +30,8 @@ func _ready() -> void:
 func follow(player: PlayerController, snap: bool = true) -> void:
 	target = player
 	if snap:
+		_anchor = player.global_position
+		_lead_velocity = Vector2.ZERO
 		_lead = Vector2.ZERO
 		_kick = Vector2.ZERO
 		global_position = _focus()
@@ -50,10 +55,19 @@ func _process(dt: float) -> void:
 	if not is_instance_valid(target):
 		return
 	_age += dt
-	var desired := (target.aim * look_ahead + target.velocity * 0.027).limit_length(40.0)
+	var drift := target.global_position - _anchor
+	_anchor += drift - drift.clamp(-deadzone, deadzone)
+	var desired := Vector2.ZERO
+	if target.state in ["idle", "dash"]:
+		var pace := smoothstep(40.0, target.config.move_speed, target.velocity.length())
+		desired = (target.aim * look_ahead + target.velocity * 0.027).limit_length(40.0) * pace
 	if is_instance_valid(boss_subject) and not boss_subject.dead:
 		desired += ((boss_subject.global_position - target.global_position) * 0.20).limit_length(88.0)
-	_lead = _lead.lerp(desired, 1.0 - exp(-5.5 * dt))
+	var error := _lead - desired
+	var spring := _lead_velocity + error * follow_response
+	var decay := exp(-follow_response * dt)
+	_lead = desired + (error + spring * dt) * decay
+	_lead_velocity = (_lead_velocity - spring * follow_response * dt) * decay
 	var focus: Vector2 = _focus()
 	trauma = maxf(0.0, trauma-dt*3.0)
 	var amount := float(SaveManager.data.settings.get("screen_shake", 1.0))
@@ -75,6 +89,6 @@ func _process(dt: float) -> void:
 
 
 func _focus() -> Vector2:
-	var focus := target.global_position + Vector2.UP * 38.0 + _lead + room_bias
+	var focus := _anchor + Vector2.UP * 38.0 + _lead + room_bias
 	var center := (target.get_parent() as Node2D).global_position
 	return center + (focus - center).clamp(Vector2(-480, -280), Vector2(480, 250))

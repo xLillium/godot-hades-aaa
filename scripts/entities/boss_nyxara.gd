@@ -7,8 +7,13 @@ const TITLE: String = "Nyxara"
 const EPITHET: String = "The Obsidian Fury"
 const PHASE_ONE: Array[String] = ["fury_dash", "fan", "summon"]
 const PHASE_TWO: Array[String] = ["triple_dash", "spiral", "nova"]
-const PHASE_TWO_FILL := Color("#ff3868")
-const PHASE_TWO_EDGE := Color("#ffd67a")
+const PHASE_TWO_FILL := Color("#e52965")
+const PHASE_TWO_EDGE := Color("#db90ff")
+const SIGIL_RADIUS := 282.0
+const WHIP_HEIGHT := 56.0
+const WHIP_BEAT := 0.145
+var _whip_shot: CombatProjectile
+var _whip_time := 0.0
 @export var transition_duration: float = 1.8
 @export var nova_radius: float = 375.0
 var phase: int = 1
@@ -37,6 +42,8 @@ func telegraph_color() -> Color:
 
 
 func _art_stance() -> String:
+	if rig.hit_recoil > 0.0:
+		return "recoil"
 	match mode:
 		"windup", "transition":
 			return "windup"
@@ -58,7 +65,7 @@ func _health_changed() -> void:
 		clock = transition_duration
 		warning_edge = PHASE_TWO_EDGE
 		_nova_wave = StyxAttackWarning.paint(self, chamber, global_position, facing,
-				StyxAttackWarning.Shape.PHASE_SIGIL, 144.0, 0.0, 0.0, PHASE_TWO_FILL, warning_edge)
+				StyxAttackWarning.Shape.PHASE_SIGIL, SIGIL_RADIUS, 0.0, 0.0, PHASE_TWO_FILL, warning_edge)
 		_pattern_index = 0
 		_chain_left = 0
 		impulse = Vector2.ZERO
@@ -71,6 +78,10 @@ func _health_changed() -> void:
 
 
 func _brain(dt: float) -> void:
+	if mode in ["recover", "transition", "spiral", "nova"]:
+		var toward := global_position.direction_to(hero.global_position)
+		if not toward.is_zero_approx():
+			facing = toward
 	match mode:
 		"transition":
 			if is_instance_valid(_nova_wave):
@@ -114,7 +125,8 @@ func _choose_attack() -> void:
 	_chain_left = 3 if next == "triple_dash" else 1
 	if next == "nova":
 		_nova_center = _floor_point(global_position)
-	_telegraph(next, 0.8 if next in ["summon", "nova"] else 0.56, nova_radius if next == "nova" else 0.0)
+	var area := nova_radius if next == "nova" else (SIGIL_RADIUS if next == "spiral" else 0.0)
+	_telegraph(next, 0.8 if next in ["summon", "nova"] else 0.56, area)
 
 
 func _execute_attack() -> void:
@@ -140,6 +152,53 @@ func _execute_attack() -> void:
 			_warning = null
 			if is_instance_valid(_nova_wave):
 				_nova_wave.begin_nova_wave()
+
+
+func _shot_floor_origin(_heading: Vector2) -> Vector2:
+	var side := -1.0 if rig.facing.x < 0.0 else 1.0
+	if absf(facing.x) > 0.07:
+		side = signf(facing.x)
+	return global_position + Vector2(side * 36.0, 0.0)
+
+
+func _warning_origin() -> Vector2:
+	return _shot_floor_origin(locked_dir) if pattern == "fan" else global_position
+
+
+func _shot(kind: String, heading: Vector2, rate: float) -> CombatProjectile:
+	var orb := super._shot(kind, heading, rate)
+	orb.flight_height = WHIP_HEIGHT
+	_whip_shot = orb
+	_whip_time = WHIP_BEAT
+	queue_redraw()
+	return orb
+
+
+func _physics_process(dt: float) -> void:
+	super._physics_process(dt)
+	if _whip_time > 0.0:
+		_whip_time = maxf(0.0, _whip_time - dt)
+		queue_redraw()
+
+
+func _draw() -> void:
+	super._draw()
+	if _whip_time <= 0.0 or not is_instance_valid(_whip_shot):
+		return
+	var hand := to_local(_shot_floor_origin(facing) + Vector2.UP * WHIP_HEIGHT)
+	var orb := to_local(_whip_shot.global_position + Vector2.UP * _whip_shot.flight_height)
+	var span := orb - hand
+	if span.length_squared() < 4.0:
+		return
+	var curl := span.normalized().orthogonal() * minf(18.0, span.length() * 0.32)
+	var lash := PackedVector2Array()
+	for i: int in 13:
+		var t := i / 12.0
+		lash.append(hand.lerp(orb, t) + curl * sin(t * TAU) * (1.0 - t))
+	var alpha := smoothstep(0.0, 0.055, _whip_time)
+	draw_polyline(lash, Color("#221226", alpha), 7.0, true)
+	draw_polyline(lash, Color("#ff509c", alpha), 4.5, true)
+	draw_polyline(lash, Color("#ffe4c8", alpha), 1.6, true)
 
 
 func _end_lunge() -> void:

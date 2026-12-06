@@ -23,9 +23,9 @@ var _freeze: float = 0.0
 var _impact_frame_count: int = 0
 var _last_hitstop_tier: String = ""
 var _combo_heat: float = 0.0
-# Reparented death paintings can outlive their combat body for these two frames.
+const ACCENT_BEAT_USEC := 14000
 var _accent_sprites: Array[Sprite2D] = []
-var _accent_frames: Array[int] = []
+var _accent_until: Array[int] = []
 var _accent_colors: Array[Color] = []
 var _prompt: ChamberInteractable
 var _load_queued: bool = false
@@ -86,6 +86,7 @@ func load_chamber_by_id(id: String) -> void:
 			player.reparent(self)
 		remove_child(chamber)
 		chamber.queue_free()
+	_update_accents(true)
 	_pending.clear()
 	_freeze = 0
 	_combo_heat = 0.0
@@ -129,18 +130,30 @@ func load_chamber_by_id(id: String) -> void:
 	EventBus.music_state_requested.emit("hub" if index == 0 else ("boss_p1" if index == 9 else "combat"))
 
 
-func _process(_dt: float) -> void:
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED:
+		_update_accents(true)
+
+
+func _update_accents(clear: bool = false) -> void:
+	var now := Time.get_ticks_usec()
 	for i: int in range(_accent_sprites.size() - 1, -1, -1):
-		_accent_frames[i] -= 1
+		var remaining := _accent_until[i] - now
 		if is_instance_valid(_accent_sprites[i]):
 			var art := _accent_sprites[i]
-			if _accent_frames[i] >= 0:
-				art.modulate = _accent_colors[i] * (Color(0.28, 0.21, 0.32) if _accent_frames[i] > 0 else Color(2.4, 1.95, 1.62))
+			if not clear and remaining > 0:
+				var tint := Color(0.28, 0.21, 0.32) if remaining > ACCENT_BEAT_USEC else Color(2.4, 1.95, 1.62)
+				art.modulate = _accent_colors[i] * tint
 				continue
 			art.modulate = _accent_colors[i]
 		_accent_sprites.remove_at(i)
-		_accent_frames.remove_at(i)
+		_accent_until.remove_at(i)
 		_accent_colors.remove_at(i)
+
+
+func _process(_dt: float) -> void:
+	if not _accent_sprites.is_empty():
+		_update_accents()
 	if is_instance_valid(player):
 		var nearest: ChamberInteractable = player.nearby_interactable()
 		if nearest != _prompt:
@@ -383,15 +396,17 @@ func _impact_accent(foe: EnemyBase, frames: int) -> void:
 	_impact_frame_count += frames
 	impact_frame_requested.emit(frames)
 	var art := foe.rig.sprite
-	if art == null:
+	if art == null or get_tree().paused:
 		return
+	var until := Time.get_ticks_usec() + frames * ACCENT_BEAT_USEC
 	var index := _accent_sprites.find(art)
 	if index >= 0:
-		_accent_frames[index] = maxi(frames, _accent_frames[index])
+		_accent_until[index] = maxi(until, _accent_until[index])
 		return
 	_accent_sprites.append(art)
-	_accent_frames.append(frames)
+	_accent_until.append(until)
 	_accent_colors.append(art.modulate)
+	_update_accents()
 
 
 func _phase_changed(phase: int, _name: String) -> void:
