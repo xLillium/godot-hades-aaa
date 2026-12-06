@@ -626,10 +626,3 @@ func _draw() -> void:
 		var tint: Color = Color(0.54, 0.32, 0.86, float(ghost.life) * 2.0)
 		draw_colored_polygon(PackedVector2Array([Vector2(-30, 0), Vector2(-18, -45), Vector2(-28, -73), Vector2(-6, -94), Vector2(12, -94), Vector2(28, -72), Vector2(16, -40), Vector2(27, 0), Vector2(1, -17)]), tint)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	if _is_melee() and _step_time >= _windup and _step_time <= _windup + _active:
-		var t: float = clampf((_step_time - _windup) / _active, 0.0, 1.0)
-		var half: float = deg_to_rad(_arc * 0.5)
-		var lead: float = _swing_dir.angle() + lerpf(-half, half, 1.0 - t if state == "hit2" else t)
-		var tail: float = lead + (1.0 if state == "hit2" else -1.0) * half
-		draw_arc(Vector2(0, -29), _reach * 0.82, tail, lead, 30, Color("#ff9037cf"), 11, true)
-		draw_arc(Vector2(0, -29), _reach * 0.84, tail, lead, 30, Color("#fff4d2"), 4, true)

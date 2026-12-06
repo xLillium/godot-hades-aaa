@@ -249,18 +249,21 @@ func _retire() -> void:
 
 static func show_ring(host: Node, center: Vector2, radius: float, tint: Color) -> void:
 	var ring: Line2D = Line2D.new()
-	ring.width = 3.5
-	ring.default_color = tint
+	ring.width = 2.4
+	ring.default_color = Color(tint.r, tint.g, tint.b, minf(tint.a, 0.42))
 	ring.closed = true
 	ring.antialiased = true
-	for i: int in 64:
-		ring.add_point(Vector2.from_angle(TAU * i / 64.0) * radius)
+	ring.z_as_relative = false
+	ring.z_index = 2
+	for i: int in 48:
+		var p: Vector2 = Vector2.from_angle(TAU * i / 48.0) * radius
+		ring.add_point(Vector2(p.x, p.y * 0.56))
 	host.add_child(ring)
 	ring.global_position = center
-	ring.scale = Vector2.ONE * 0.16
+	ring.scale = Vector2.ONE * 0.22
 	var tw: Tween = ring.create_tween().set_parallel(true)
-	tw.tween_property(ring, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(ring, "modulate:a", 0.0, 0.3)
+	tw.tween_property(ring, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(ring, "modulate:a", 0.0, 0.20)
 	tw.chain().tween_callback(ring.queue_free)
 
 
