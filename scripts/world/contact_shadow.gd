@@ -15,7 +15,7 @@ const GROUND_TOLERANCE := 12.0
 ## Key light hangs up-left of the room, so bodies throw shadow down-right.
 const CAST_DIRECTION := Vector2(0.88, 0.47)
 const CAST_LENGTH := 0.46
-const CAST_ALPHA := 0.34
+const CAST_ALPHA := 0.38
 const CORE_SCALE := Vector2(0.52, 0.56)
 
 var grounded: bool = true
@@ -29,8 +29,9 @@ var _cast_xform: Transform2D = Transform2D.IDENTITY
 
 func _init(radius: float = 20.0) -> void:
 	if _disc == null:
-		_disc = _make_disc(PackedFloat32Array([0.0, 0.42, 0.74, 1.0]), PackedColorArray([Color(1, 1, 1, 0.52), Color(1, 1, 1, 0.46), Color(1, 1, 1, 0.17), Color(1, 1, 1, 0.0)]))
-		_core_disc = _make_disc(PackedFloat32Array([0.0, 0.46, 0.72, 1.0]), PackedColorArray([Color(1, 1, 1, 0.78), Color(1, 1, 1, 0.66), Color(1, 1, 1, 0.16), Color(1, 1, 1, 0.0)]))
+		# Richer, crisper contact: ~0.68 penumbra peak with a tighter falloff edge.
+		_disc = _make_disc(PackedFloat32Array([0.0, 0.46, 0.78, 1.0]), PackedColorArray([Color(1, 1, 1, 0.68), Color(1, 1, 1, 0.60), Color(1, 1, 1, 0.20), Color(1, 1, 1, 0.0)]))
+		_core_disc = _make_disc(PackedFloat32Array([0.0, 0.48, 0.70, 1.0]), PackedColorArray([Color(1, 1, 1, 0.84), Color(1, 1, 1, 0.72), Color(1, 1, 1, 0.16), Color(1, 1, 1, 0.0)]))
 		_cast_disc = _make_disc(PackedFloat32Array([0.0, 0.30, 0.68, 1.0]), PackedColorArray([Color(1, 1, 1, 0.62), Color(1, 1, 1, 0.48), Color(1, 1, 1, 0.14), Color(1, 1, 1, 0.0)]))
 	texture = _disc
 	scale = FOOTPRINT_SCALE * (radius / 32.0)
