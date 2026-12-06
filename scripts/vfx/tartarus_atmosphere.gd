@@ -8,7 +8,12 @@ extends Node2D
 
 const AREA_SIZE: Vector2 = Vector2(2800.0, 1700.0)
 ## Peak (feathered, radial) alpha of a single mist wisp; additive layers never stack past a faint haze.
-const WISP_PEAK_ALPHA: float = 0.1
+const WISP_PEAK_ALPHA: float = 0.045
+## Mist wisps spawn on a ring this far from the screen centre (the protagonist) and drift only ~200 px, so
+## they stay peripheral and never hover over the hero's chest.
+const WISP_RING_RADIUS: float = 780.0
+## At or below this atmosphere intensity (the Hub) the green Tartarus mist is suppressed entirely.
+const MIST_MIN_INTENSITY: float = 0.3
 
 @export var follow_camera: bool = true
 @export var ember_amount: int = 40
@@ -29,10 +34,12 @@ func _ready() -> void:
 	_wisps.texture = FxMaterials.soft_dot_texture()
 	_wisps.material = FxMaterials.additive_material()
 	_wisps.z_index = wisp_z_index
+	_wisps.emission_shape = CPUParticles2D.EMISSION_SHAPE_SPHERE_SURFACE
+	_wisps.emission_sphere_radius = WISP_RING_RADIUS
 	_wisps.direction = Vector2(1.0, -0.25)
-	_wisps.spread = 40.0
-	_wisps.initial_velocity_min = 8.0
-	_wisps.initial_velocity_max = 26.0
+	_wisps.spread = 180.0
+	_wisps.initial_velocity_min = 5.0
+	_wisps.initial_velocity_max = 18.0
 	_wisps.gravity = Vector2(0.0, -4.0)
 	# delicate, varied feathered wisps: soft radial alpha peaks at <= 0.20 and sizes stay small and
 	# spread out, so the mist adds depth without ever merging into an opaque green blob
@@ -89,6 +96,9 @@ func set_intensity(factor: float) -> void:
 		_ash.amount = maxi(int(float(ash_amount) * f), 1)
 	if _wisps != null:
 		_wisps.amount = maxi(int(float(wisp_amount) * f), 1)
+		var mist_on: bool = f > MIST_MIN_INTENSITY
+		_wisps.emitting = mist_on
+		_wisps.visible = mist_on
 
 
 func _recenter() -> void:
