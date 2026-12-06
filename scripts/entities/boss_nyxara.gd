@@ -45,7 +45,7 @@ func _art_stance() -> String:
 		"recover":
 			if pattern == "fan" and clock > 0.62:
 				return "strike"
-	return ""
+	return super._art_stance()
 
 
 func _health_changed() -> void:
@@ -97,7 +97,7 @@ func _brain(dt: float) -> void:
 			var d := StyxAttackWarning.floor_distance(_nova_center, hero.global_position)
 			if not did_hit and d >= prev - 16.0 and d <= _nova_time * nova_radius + 16.0:
 				did_hit = true
-				hero.take_damage(28, _nova_center.direction_to(hero.global_position)*430.0, TITLE)
+				hero.take_damage(28, _nova_center.direction_to(hero.global_position)*430.0, TITLE, self)
 			if _nova_time >= 1.0:
 				if is_instance_valid(_nova_wave):
 					_nova_wave.impact()
@@ -152,7 +152,8 @@ func _end_lunge() -> void:
 
 func die() -> void:
 	if is_instance_valid(_nova_wave):
-		_nova_wave.queue_free()
+		_nova_wave.dismiss()
+		_nova_wave = null
 	if not dead:
 		EventBus.boss_defeated.emit(TITLE)
 	super.die()

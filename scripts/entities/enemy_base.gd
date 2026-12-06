@@ -54,9 +54,13 @@ var reach: float
 var windup: float
 var dash_speed: float
 var did_hit: bool
+var _sight := PhysicsRayQueryParameters2D.new()
 var _path_dir: Vector2
 var _path_refresh: float = 0.0
 var chamber: ChamberBuilder
+var impact_tier: String = "light"
+var _hold := CombatConfig.ImpactHold.new()
+var _multi_frame_rig: bool
 var _warning: StyxAttackWarning
 var navigation: Callable # (origin, destination) -> Vector2 direction
 
@@ -88,15 +92,34 @@ func _ready() -> void:
 	rig = StyxActorRig.new()
 	rig.identity = archetype
 	add_child(rig)
+	_multi_frame_rig = rig.has_method("get_animation_telemetry")
 	rig.head_socket.draw.connect(_draw_health)
 	if chamber != null:
 		rig.set_biome(chamber.biome_id)
 	hero = get_tree().get_first_node_in_group("player") as PlayerController
+	if is_instance_valid(hero):
+		hero.threats.append(self)
 	clock = 0.35 + RunManager.rng.randf_range(0.0, 0.3)
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(hero):
+		hero.threats.erase(self)
+
+
+func hold_impact(seconds: float, displacement: Vector2) -> void:
+	_hold.begin(seconds, displacement)
 
 
 func _physics_process(dt: float) -> void:
 	if dead:
+		return
+	if _hold.remaining > 0.0:
+		_hold.advance(dt)
+		rig.position = _hold.offset
+		if _hold.remaining <= 0.0 and not _multi_frame_rig and rig.sprite != null:
+			rig.sprite.z_as_relative = true
+			rig.sprite.z_index = 0
 		return
 	var previous_mode := mode
 	var had_stones := not stones.is_empty()
@@ -111,6 +134,8 @@ func _physics_process(dt: float) -> void:
 		return
 	if not is_instance_valid(hero):
 		hero = get_tree().get_first_node_in_group("player") as PlayerController
+		if is_instance_valid(hero):
+			hero.threats.append(self)
 	velocity = Vector2.ZERO
 	if stagger > 0.0:
 		stagger -= dt
@@ -136,7 +161,6 @@ func _physics_process(dt: float) -> void:
 				impulse = Vector2.ZERO
 				RunManager.wall_slams_landed += 1
 				EventBus.wall_slam_triggered.emit(contact.get_position(), contact.get_normal(), slam)
-				EventBus.hitstop_requested.emit(config.hitstop_heavy, 0.8)
 				_apply_damage(slam, false, false, true, contact.get_normal())
 				break
 	impulse = impulse.move_toward(Vector2.ZERO, dt * 1380.0)
@@ -150,19 +174,27 @@ func _physics_process(dt: float) -> void:
 			_warning.charge((duration - clock) / total)
 		else:
 			_cancel_warning()
-	rig.pose(velocity, facing, 1.0 if mode == "lunge" else 0.0, mode == "windup", dt, _art_stance())
+	var stance := _art_stance()
+	if not _multi_frame_rig and stance == "windup" and rig.windup_art == null:
+		stance = "strike"
+	rig.pose(velocity, facing, 1.0 if mode == "lunge" else 0.0, mode == "windup", dt, stance)
+	if rig.sprite != null:
+		var anticipation := mode == "windup" and (duration - clock < 0.055 or clock < 0.07)
+		rig.sprite.self_modulate = Color(1.65, 1.24, 1.08) if anticipation else Color.WHITE
 	if previous_mode != mode or mode == "nova" or had_stones:
 		queue_redraw()
 
 
 func _art_stance() -> String:
+	if stagger > 0.0:
+		return "recoil"
 	match mode:
-		"windup", "lunge", "cast":
-			return "strike"
+		"windup": return "windup"
+		"lunge", "cast": return "strike"
 		"recover":
 			if archetype == "wraith_weaver" and clock > 0.80:
 				return "strike"
-	return ""
+	return "move" if velocity.length_squared() > 1.0 else "idle"
 
 
 func _brain(dt: float) -> void:
@@ -175,8 +207,10 @@ func _brain(dt: float) -> void:
 			var sight := false
 			if distance < reach and (clock <= 0.0 or ranged):
 				var sight_mask := 1 if ranged or archetype == "nyxara" else 3
-				var ray := PhysicsRayQueryParameters2D.create(global_position, hero.global_position, sight_mask)
-				sight = get_world_2d().direct_space_state.intersect_ray(ray).is_empty()
+				_sight.from = global_position
+				_sight.to = hero.global_position
+				_sight.collision_mask = sight_mask
+				sight = get_world_2d().direct_space_state.intersect_ray(_sight).is_empty()
 			if clock <= 0.0 and distance < reach and sight:
 				_choose_attack()
 				return
@@ -203,7 +237,7 @@ func _brain(dt: float) -> void:
 			velocity = locked_dir * dash_speed
 			if not did_hit and global_position.distance_to(hero.global_position) <= _contact_reach():
 				did_hit = true
-				hero.take_damage(attack_damage, locked_dir * 350.0, archetype.capitalize())
+				hero.take_damage(attack_damage, locked_dir * 350.0, archetype.capitalize(), self)
 			if clock <= 0.0:
 				_end_lunge()
 		"recover":
@@ -214,8 +248,7 @@ func _brain(dt: float) -> void:
 
 func _separation() -> Vector2:
 	var away := Vector2.ZERO
-	for node: Node in get_tree().get_nodes_in_group("enemies"):
-		var peer := node as EnemyBase
+	for peer: EnemyBase in hero.threats:
 		if peer == self or peer == null or peer.dead:
 			continue
 		var offset := global_position - peer.global_position
@@ -280,7 +313,7 @@ func _telegraph(attack_id: String, seconds: float, area_radius: float = 0.0) -> 
 
 func _cancel_warning() -> void:
 	if is_instance_valid(_warning):
-		_warning.queue_free()
+		_warning.dismiss()
 		_warning = null
 
 
@@ -348,7 +381,7 @@ func _fan(count: int, spread: float, rate: float) -> void:
 		_shot("enemy_orb", locked_dir.rotated(angle), rate)
 
 
-func receive_hit(amount: int, knockback: Vector2, origin: Vector2, crit: bool = false, backstab: bool = false) -> bool:
+func receive_hit(amount: int, knockback: Vector2, origin: Vector2, crit: bool = false, backstab: bool = false, tier: String = "light", attacker: PlayerController = null) -> bool:
 	if dead or invulnerable or amount <= 0:
 		return false
 	if archetype == "aegis_hoplite" and mode != "recover" and facing.dot(global_position.direction_to(origin)) > 0.34:
@@ -358,7 +391,7 @@ func receive_hit(amount: int, knockback: Vector2, origin: Vector2, crit: bool = 
 		return false
 	var had_armor: bool = armor > 0
 	var recoil := knockback if not knockback.is_zero_approx() else origin.direction_to(global_position)
-	_apply_damage(amount, crit, backstab, false, recoil)
+	_apply_damage(amount, crit, backstab, false, recoil, tier, attacker)
 	if not dead and not invulnerable and armor == 0:
 		impulse = knockback
 		if archetype != "nyxara":
@@ -369,7 +402,7 @@ func receive_hit(amount: int, knockback: Vector2, origin: Vector2, crit: bool = 
 	return true
 
 
-func _apply_damage(amount: int, crit: bool, backstab: bool, wall: bool, recoil: Vector2 = Vector2.ZERO) -> void:
+func _apply_damage(amount: int, crit: bool, backstab: bool, wall: bool, recoil: Vector2 = Vector2.ZERO, tier: String = "light", attacker: PlayerController = null) -> void:
 	if dead or invulnerable:
 		return
 	var absorb: int = mini(armor, amount)
@@ -379,17 +412,35 @@ func _apply_damage(amount: int, crit: bool, backstab: bool, wall: bool, recoil: 
 	if actual > 0:
 		_trail_hold = 0.14
 	rig.hit_flash(recoil)
+	if not _multi_frame_rig and rig.sprite != null:
+		rig.sprite.z_as_relative = false
+		rig.sprite.z_index = 46
+	rig.pose(velocity, facing, 0.0, false, 0.0, "recoil")
 	rig.head_socket.queue_redraw()
 	RunManager.total_damage_dealt += actual + absorb
 	if crit:
 		RunManager.crits_landed += 1
 	var kind: String = "wall_slam" if wall else ("crit" if crit else ("backstab" if backstab else "normal"))
+	impact_tier = tier
+	if hp <= 0:
+		impact_tier = "kill"
+	elif crit:
+		impact_tier = "crit"
+	elif wall:
+		impact_tier = "wall_slam"
+	var seconds := config.impact_duration(impact_tier)
+	var direction := recoil.normalized() if not recoil.is_zero_approx() else -facing
+	hold_impact(seconds, direction * clampf(amount * 0.08, 2.4, 6.0))
+	if is_instance_valid(attacker):
+		attacker.hold_impact(seconds, -direction * 1.8)
+	EventBus.hitstop_requested.emit(seconds, clampf(float(amount) / 80.0, 0.15, 1.0))
 	EventBus.enemy_damaged.emit(self, actual + absorb, crit, backstab, wall)
 	EventBus.damage_number_requested.emit(global_position + Vector2.UP * 65, actual + absorb, kind, Color("#ffd87d") if crit or absorb > 0 else Color.WHITE)
-	EventBus.camera_trauma_requested.emit(clampf(amount / 180.0, 0.1, 0.7), -facing)
-	EventBus.sfx_requested.emit("hit_heavy" if amount >= 38 else "hit_light", global_position, 0.1)
-	var spark_dir: Vector2 = recoil.normalized() if not recoil.is_zero_approx() else -facing
-	EventBus.vfx_requested.emit("hit_spark", global_position + Vector2.UP * 34, spark_dir, Color("#ffcc8f"), 0.95)
+	EventBus.camera_trauma_requested.emit(clampf(amount / 180.0, 0.1, 0.7), direction)
+	var cue := "hit_crit" if crit else ("hit_heavy" if amount >= 38 else "hit_light")
+	EventBus.sfx_requested.emit("wall_slam" if wall else cue, global_position, 0.06)
+	var contact := global_position + Vector2.UP * (rig.height * 0.37) - direction * body_radius * 0.72
+	EventBus.vfx_requested.emit("hit_spark", contact, direction, Color("#ffcc8f"), 0.95)
 	_health_changed()
 	if hp <= 0:
 		die()
@@ -453,7 +504,11 @@ func _tick_effects(dt: float) -> void:
 		if stones[i] <= 0.0:
 			stones.remove_at(i)
 			BloodstonePickup.drop(get_parent(), global_position)
-	for id: String in statuses.keys():
+	if statuses.is_empty():
+		return
+	for id: String in STATUS_COLORS:
+		if not statuses.has(id):
+			continue
 		var entry: Dictionary = statuses[id]
 		entry.ttl = float(entry.ttl) - dt
 		if id == "rupture" and velocity.length() > 30.0:

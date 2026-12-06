@@ -34,8 +34,20 @@ var _dash_time: float = 0.0
 var _dash_dir: Vector2
 var _last_floor: Vector2
 var _recharge: float = 0.0
-var _ghost_time: float = 0.0
-var _ghosts: Array[Dictionary] = []
+var _last_ribbon_point: Vector2
+var _corner_nudges: int = 0
+var _thrust_carry: Vector2
+var _landing_offset: Vector2
+var _hold := CombatConfig.ImpactHold.new()
+var _multi_frame_rig: bool
+var _weapon_tip: Node2D
+var _actor_root: Node
+var _interactables: Array[ChamberInteractable] = []
+var _urns: Array[DestructibleUrn] = []
+var _projectiles: Array[CombatProjectile] = []
+var _sight := PhysicsRayQueryParameters2D.new()
+var _slash_pending: bool
+var threats: Array[EnemyBase] = []
 var _combo: int = 0
 var _combo_window: float = 0.0
 var _windup: float
@@ -51,11 +63,13 @@ var _dash_contacts: Dictionary = {}
 var _push: Vector2
 var _probe: PhysicsShapeQueryParameters2D
 var _special_lock: float = 0.0
-const ACTIONS: Array[String] = ["dash", "attack", "special", "cast", "call_wrath", "interact"]
+const ACTIONS: Array[String] = ["dash", "call_wrath", "special", "cast", "attack", "interact"]
 
 
 func _ready() -> void:
 	add_to_group("player")
+	set_process(false)
+	Input.use_accumulated_input = false
 	CombatProjectile.prewarm_orbs()
 	if config == null:
 		config = CombatConfig.new()
@@ -81,6 +95,9 @@ func _ready() -> void:
 	rig.identity = "kaelen"
 	rig.position = -FOOT_SORT_BIAS
 	sort_anchor.add_child(rig)
+	_multi_frame_rig = rig.has_method("get_animation_telemetry")
+	_weapon_tip = rig.get_node_or_null("WeaponTip") as Node2D
+	_sight.collision_mask = 1
 	_refresh_room_lighting()
 	max_charges = SaveManager.get_dash_charge_count()
 	dash_charges = max_charges
@@ -106,15 +123,20 @@ func enter_room(where: Vector2, new_life: bool) -> void:
 	_script_actions.clear()
 	rig.position = -FOOT_SORT_BIAS
 	rig.impact_frames = 0
-	rig.pose(Vector2.ZERO, aim, 0.0, false, 0.0)
+	if not _multi_frame_rig and rig.sprite != null:
+		rig.sprite.z_as_relative = true
+		rig.sprite.z_index = 0
+	rig.pose(Vector2.ZERO, aim, 0.0, false, 0.0, "idle")
 	_refresh_room_lighting()
 	state = "idle"
 	_dash_time = 0.0
 	_iframes = 0.0
 	_combo_window = 0.0
 	_buffer.clear()
-	_ghosts.clear()
-	queue_redraw()
+	_hold.remaining = 0.0
+	_hold.offset = Vector2.ZERO
+	_landing_offset = Vector2.ZERO
+	_thrust_carry = Vector2.ZERO
 	_touched.clear()
 	_dash_contacts.clear()
 	_special_lock = 0.0
@@ -128,19 +150,53 @@ func enter_room(where: Vector2, new_life: bool) -> void:
 
 
 func _refresh_room_lighting() -> void:
-	var room := get_parent().get_parent() as ChamberBuilder
+	var parent := get_parent()
+	if parent != _actor_root:
+		if is_instance_valid(_actor_root):
+			_actor_root.child_entered_tree.disconnect(_actor_entered)
+			_actor_root.child_exiting_tree.disconnect(_actor_exited)
+		_actor_root = parent
+		_interactables.clear()
+		_urns.clear()
+		_projectiles.clear()
+		for child: Node in parent.get_children():
+			_actor_entered(child)
+		parent.child_entered_tree.connect(_actor_entered)
+		parent.child_exiting_tree.connect(_actor_exited)
+	var room := parent.get_parent() as ChamberBuilder
 	if room != null:
 		rig.set_biome(room.biome_id)
+
+
+func _actor_entered(actor: Node) -> void:
+	if actor is ChamberInteractable:
+		_interactables.append(actor)
+	elif actor is DestructibleUrn:
+		_urns.append(actor)
+	elif actor is CombatProjectile:
+		_projectiles.append(actor)
+
+
+func _actor_exited(actor: Node) -> void:
+	if actor is ChamberInteractable:
+		_interactables.erase(actor)
+	elif actor is DestructibleUrn:
+		_urns.erase(actor)
+	elif actor is CombatProjectile:
+		_projectiles.erase(actor)
 
 
 func set_scripted_input(move_vec: Vector2, aim_world: Vector2, actions: Dictionary) -> void:
 	_scripted = true
 	_move_input = move_vec.limit_length()
+	if _move_input != Vector2.ZERO and velocity.dot(_move_input) <= 0.0:
+		set_process(true)
 	_aim_world = aim_world
 	for action: String in ACTIONS:
 		if bool(actions.get(action, false)) and not bool(_script_actions.get(action, false)):
 			_buffer[action] = config.input_buffer_sec
-	_script_actions = actions.duplicate()
+			set_process(true)
+		_script_actions[action] = bool(actions.get(action, false))
 
 
 func clear_scripted_input() -> void:
@@ -157,73 +213,143 @@ func _input(event: InputEvent) -> void:
 func capture_input(event: InputEvent) -> void:
 	if _scripted:
 		return
+	if event is InputEventJoypadMotion or event is InputEventKey:
+		set_process(true)
 	if event is InputEventMouseMotion or event is InputEventMouseButton:
 		_pad_aim = false
-	if event is InputEventJoypadButton or (event is InputEventJoypadMotion and absf((event as InputEventJoypadMotion).axis_value) > 0.2):
+	if event is InputEventJoypadButton or (event is InputEventJoypadMotion and absf((event as InputEventJoypadMotion).axis_value) > config.stick_deadzone):
 		_pad_aim = true
 	for action: String in ACTIONS:
 		if event.is_action_pressed(action):
 			_buffer[action] = config.input_buffer_sec
+			set_process(true)
+
+
+func _stick(left: StringName, right: StringName, up: StringName, down: StringName) -> Vector2:
+	var raw := Input.get_vector(left, right, up, down, 0.0)
+	var scaled := inverse_lerp(config.stick_deadzone, 1.0, raw.length())
+	return raw.normalized() * pow(maxf(0.0, scaled), config.stick_exponent)
 
 
 func _read_aim() -> void:
+	var direction: Vector2
 	if _scripted:
-		var script_dir: Vector2 = global_position.direction_to(_aim_world)
-		if script_dir != Vector2.ZERO:
-			aim = script_dir
+		direction = global_position.direction_to(_aim_world)
+	else:
+		_move_input = _stick("move_left", "move_right", "move_up", "move_down")
+		if _pad_aim:
+			direction = _stick("aim_left", "aim_right", "aim_up", "aim_down").normalized()
+			if direction == Vector2.ZERO:
+				direction = _move_input.normalized()
+		else:
+			direction = global_position.direction_to(get_global_mouse_position())
+	if direction == Vector2.ZERO:
 		return
-	_move_input = Input.get_vector("move_left", "move_right", "move_up", "move_down")
-	var stick: Vector2 = Input.get_vector("aim_left", "aim_right", "aim_up", "aim_down")
-	if _pad_aim:
-		if stick.length() > 0.2:
-			aim = stick.normalized()
-		elif _move_input.length() > 0.2:
-			aim = _move_input.normalized()
-		if stick.length() > 0.2 and bool((SaveManager.data.get("settings", {}) as Dictionary).get("aim_assist", true)):
-			var best: float = cos(deg_to_rad(config.aim_magnetism_cone_deg))
-			var lock_dir: Vector2 = aim
-			for entity: Node in get_tree().get_nodes_in_group("enemies"):
-				var offset: Vector2 = (entity as Node2D).global_position - global_position
-				var dot: float = aim.dot(offset.normalized())
-				if dot > best and offset.length() <= config.aim_magnetism_range:
-					best = dot
-					lock_dir = offset.normalized()
-			aim = aim.slerp(lock_dir, 0.25)
-	elif get_local_mouse_position().length_squared() > 1.0:
-		aim = global_position.direction_to(get_global_mouse_position())
-
-## Render-aligned sweep makes even a frame between 120 Hz physics ticks responsive.
+	aim = direction
+	if threats.is_empty() or not SaveManager.data.settings.get("aim_assist", true):
+		return
+	var threshold := cos(deg_to_rad(config.aim_magnetism_cone_deg))
+	var best := 0.0
+	for foe: EnemyBase in threats:
+		var offset := foe.global_position - global_position
+		var distance := offset.length()
+		if foe.dead or distance < 1.0 or distance >= config.aim_magnetism_range:
+			continue
+		var toward := offset / distance
+		var alignment := direction.dot(toward)
+		var weight := inverse_lerp(threshold, 1.0, alignment) * (1.0 - distance / config.aim_magnetism_range)
+		if weight > best:
+			best = weight
+			aim = direction.slerp(toward, weight * (0.25 if _pad_aim else 0.12))
 
 
-func _process(delta: float) -> void:
+## An input can arrive between two physics ticks on a fast display. Present its
+## first pose now; the next fixed tick owns movement, collision and expenditure.
+func _process(_dt: float) -> void:
+	set_process(false)
+	if state == "dead" or _hold.remaining > 0.0:
+		return
+	_read_aim()
+	for action: String in ACTIONS:
+		if not _buffer.has(action) or not _can_start(action):
+			continue
+		var stance := action
+		var winding := false
+		if action == "attack":
+			var thrust := state == "dash"
+			winding = not thrust
+			stance = "dash_strike" if thrust else "hit%d" % (1 if _combo_window <= 0.0 else _combo % 3 + 1)
+			if not _multi_frame_rig:
+				stance = "strike" if thrust else "windup"
+		elif action == "call_wrath":
+			stance = "cast"
+		elif action == "interact":
+			return
+		var look := _move_input.normalized() if action == "dash" and _move_input != Vector2.ZERO else aim
+		rig.pose(velocity, look, 0.0, winding, 0.0, stance)
+		return
+	if state == "idle" and _move_input != Vector2.ZERO and velocity.dot(_move_input) <= 0.0:
+		var step := _move_input * Vector2(1.0, config.iso_y_scale) * config.move_speed * first_step_speed_fraction
+		rig.position = _landing_offset - FOOT_SORT_BIAS + step / float(Engine.physics_ticks_per_second)
+		rig.pose(step, aim, 0.0, false, 0.0, "run")
+
+
+func _physics_process(dt: float) -> void:
+	set_process(false)
 	if state == "dead":
 		return
 	_read_aim()
-	var had_stroke := _is_melee() or not _ghosts.is_empty()
-	var remaining: float = minf(delta, 0.1)
-	while remaining > 0.00001:
-		var step: float = minf(remaining, 1.0 / 120.0)
-		_tick(step)
-		remaining -= step
-		if not can_process():
-			break
+	var held := _hold.remaining > 0.0
+	_process_buffer(dt, held)
+	if held:
+		_hold.advance(dt)
+		if _hold.remaining <= 0.0 and not _multi_frame_rig and rig.sprite != null:
+			rig.sprite.z_as_relative = true
+			rig.sprite.z_index = 0
+	else:
+		_tick(dt)
+	_landing_offset = _landing_offset.move_toward(Vector2.ZERO, dt * 2200.0)
+	rig.position = _landing_offset - FOOT_SORT_BIAS + _hold.offset
+	if not held:
+		_pose(dt)
+
+
+func _pose(dt: float) -> void:
 	var stance := state
-	var look := _swing_dir if _is_melee() else (_dash_dir if state == "dash" else aim)
+	var melee := _is_melee()
+	var winding := melee and _step_time < _windup
+	var look := _swing_dir if melee else (_dash_dir if state == "dash" else aim)
 	var extension := 0.0
-	if _is_melee():
-		# Anticipate, plant through the damage window, then unwind in recovery.
+	if melee:
 		var plant := smoothstep(_windup * 0.67, _windup + _active * 0.24, _step_time)
 		var recoil := smoothstep(_windup + _active, _windup + _active + _recovery, _step_time)
 		extension = plant * (1.0 - recoil * 0.80)
-		if _step_time < _windup:
-			stance = "windup"
-		elif _step_time <= _windup + _active or rig.impact_frames > 0:
-			stance = "strike"
+		if not _multi_frame_rig:
+			stance = "windup" if winding else ("strike" if recoil <= 0.0 or rig.impact_frames > 0 else "recover")
+	elif state == "idle":
+		stance = "run" if velocity.length_squared() > 1.0 else "idle"
+	elif state == "call_wrath":
+		stance = "cast"
+	rig.pose(velocity, look, extension, winding, dt, stance)
+	if melee and not winding and _slash_pending:
+		_slash_pending = false
+		_emit_slash()
+
+
+func _process_buffer(dt: float, held: bool) -> void:
+	var consumed := held
+	for action: String in ACTIONS:
+		if not _buffer.has(action):
+			continue
+		if not consumed and _consume(action):
+			consumed = true
+			_buffer.erase(action)
+			continue
+		var ttl := float(_buffer[action]) - dt
+		if ttl <= 0.0:
+			_buffer.erase(action)
 		else:
-			stance = "recover"
-	rig.pose(velocity, look, extension, stance == "windup", delta, stance)
-	if had_stroke or _is_melee() or not _ghosts.is_empty():
-		queue_redraw()
+			_buffer[action] = ttl
 
 
 func _tick(dt: float) -> void:
@@ -240,47 +366,18 @@ func _tick(dt: float) -> void:
 			_recharge = config.dash_cooldown if dash_charges < max_charges else 0.0
 		if replenished or old_step != ceili(32.0 * _recharge / config.dash_cooldown):
 			EventBus.player_dash_changed.emit(dash_charges, max_charges, 1.0 - _recharge / config.dash_cooldown)
-	for action: String in ACTIONS:
-		if _buffer.has(action):
-			if _consume(action):
-				_buffer.erase(action)
-			else:
-				var ttl: float = float(_buffer[action]) - dt
-				if ttl <= 0.0:
-					_buffer.erase(action)
-				else:
-					_buffer[action] = ttl
 	var desired: Vector2 = _move_input * Vector2(1.0, config.iso_y_scale) * config.move_speed
 	_step_time += dt
 	var speed: Vector2 = desired
-	if _dash_time > 0.0:
+	if _dash_time > 0.0 and state == "dash":
 		speed = _dash_dir * config.dash_speed
-		if state == "dash_strike" and _step_time <= _windup + _active:
-			_sweep()
-		_ghost_time -= dt
-		if _ghost_time <= 0.0:
-			_ghost_time = config.dash_ghost_interval
-			var ghost_pose := Transform2D.IDENTITY
-			var ghost_art: Texture2D
-			if rig.sprite != null:
-				ghost_pose = rig.sprite.get_relative_transform_to_parent(self)
-				if rig.sprite.flip_h:
-					ghost_pose.x = -ghost_pose.x
-				ghost_art = rig.sprite.texture
-			_ghosts.append({"at": global_position, "life": 0.18, "pose": ghost_pose, "art": ghost_art})
-			EventBus.vfx_requested.emit("dash_ghost", global_position, _dash_dir, Color("#ae7bfa"), 1.0)
-		if grants_deflect("dash"):
-			_deflect_near(90.0, _dash_dir)
-		if not RunManager.get_slot_boon("dash").is_empty():
-			for node: Node in get_tree().get_nodes_in_group("enemies"):
-				var foe: EnemyBase = node as EnemyBase
-				if not _dash_contacts.has(foe) and global_position.distance_to(foe.global_position) < foe.body_radius+43.0:
-					_dash_contacts[foe] = true
-					strike_enemy(foe,"dash", 6, _dash_dir*175.0)
 	elif _is_melee():
-		speed = desired * 0.32
+		speed = desired * 0.32 + _thrust_carry
+		_thrust_carry *= exp(-config.thrust_drag * dt)
 		if _step_time >= _windup and _step_time < _windup + _active:
 			speed += _swing_dir * _lunge
+			if state == "dash_strike":
+				speed = speed.limit_length(config.dash_speed)
 			_sweep()
 		elif _step_time >= _windup + _active + _recovery:
 			state = "idle"
@@ -288,38 +385,104 @@ func _tick(dt: float) -> void:
 		speed *= 0.35
 		if _step_time >= _recovery:
 			state = "idle"
+	if _dash_time > 0.0:
+		_tick_dash_contacts()
 	if state == "idle":
 		if not speed.is_zero_approx() and velocity.dot(speed) <= 0.0:
 			velocity = speed * first_step_speed_fraction
-		var rate: float = config.friction * release_friction_scale if desired.is_zero_approx() else config.acceleration
+		var speed_ratio := clampf(velocity.length() / config.move_speed, 0.0, 1.0)
+		var rate := config.acceleration * lerpf(1.35, 0.9, speed_ratio)
+		if desired.is_zero_approx():
+			rate = config.friction * release_friction_scale * (1.0 + speed_ratio * 0.55)
 		velocity = velocity.move_toward(speed, dt * rate)
 	else:
 		velocity = speed
 	var travel: Vector2 = (velocity + _push) * dt
 	_push = _push.move_toward(Vector2.ZERO, dt * 2200.0)
 	if travel.length_squared() > 0.0:
-		var contact: KinematicCollision2D = move_and_collide(travel)
-		if contact != null:
-			var slide: Vector2 = contact.get_remainder().slide(contact.get_normal())
-			if slide.length_squared() > 0.00001:
-				move_and_collide(slide)
+		if _dash_time > 0.0 and _dash_time <= dt * 2.0 and collision_mask == 1:
+			# Crossing water is legal. Near touchdown, steer along the bank if the
+			# last step would carry a grounded dash off the walkable corner.
+			if not _valid_floor(global_position + velocity * _dash_time) and _valid_floor(global_position):
+				collision_mask = 3
+		_move_with_clearance(travel)
+		if _dash_time > 0.0 and global_position.distance_to(_last_ribbon_point) >= config.dash_ribbon_spacing:
+			var segment := global_position - _last_ribbon_point
+			EventBus.vfx_requested.emit("dash_ghost", global_position, segment, Color("#b56097"), 1.0)
+			_last_ribbon_point = global_position
 	if _dash_time > 0.0:
 		_dash_time -= dt
 		if _dash_time <= 0.0:
 			_finish_dash()
-	for i: int in range(_ghosts.size() - 1, -1, -1):
-		_ghosts[i]["life"] = float(_ghosts[i]["life"]) - dt
-		if float(_ghosts[i]["life"]) <= 0.0:
-			_ghosts.remove_at(i)
+
+
+func _tick_dash_contacts() -> void:
+	var dash_boon := RunManager.get_slot_boon("dash").get("boon") as BoonData
+	if dash_boon == null:
+		return
+	if dash_boon.grants_deflect:
+		_deflect_near(90.0, _dash_dir)
+	for foe: EnemyBase in threats:
+		if not foe.dead and not _dash_contacts.has(foe) and global_position.distance_to(foe.global_position) < foe.body_radius + 43.0:
+			_dash_contacts[foe] = true
+			strike_enemy(foe, "dash", 6, _dash_dir * 175.0)
+
+
+func _move_with_clearance(travel: Vector2) -> void:
+	var contact := move_and_collide(travel)
+	if contact == null:
+		return
+	var remaining := contact.get_remainder()
+	var heading := travel.normalized()
+	var normal := contact.get_normal()
+	if heading.dot(normal) < -0.5:
+		var side := heading.orthogonal()
+		if side.dot(normal) < 0.0:
+			side = -side
+		# Check both approaches before steering. Never translate through a collider.
+		for step: int in range(1, 4):
+			var distance := config.corner_clearance * step / 3.0
+			for attempt: int in 2:
+				var lateral := side * (distance if attempt == 0 else -distance)
+				if test_move(global_transform, lateral):
+					continue
+				var shifted := global_transform.translated(lateral)
+				if test_move(shifted, heading * maxf(8.0, remaining.length())):
+					continue
+				move_and_collide(lateral.limit_length(travel.length()))
+				move_and_collide(remaining)
+				_corner_nudges += 1
+				return
+	var slide := remaining.slide(normal)
+	if slide.length_squared() > 0.00001:
+		move_and_collide(slide)
+
+
+func _can_start(action: String) -> bool:
+	match action:
+		"dash":
+			return dash_charges > 0 and _dash_time <= 0.0 and (not _is_melee() or _step_time >= _windup)
+		"attack":
+			return state == "idle" or state == "dash"
+		"interact":
+			return state == "idle"
+	if state != "idle" and not (_is_melee() and _step_time >= _windup + _active):
+		return false
+	match action:
+		"special": return _special_lock <= 0.0
+		"cast": return bloodstones > 0
+		"call_wrath": return wrath >= 25.0
+	return false
 
 
 func _consume(action: String) -> bool:
-	if action == "dash" and dash_charges > 0 and _dash_time <= 0.0:
+	if not _can_start(action):
+		return false
+	if action == "dash":
 		_dash_dir = (_move_input * Vector2(1, config.iso_y_scale)).normalized() if _move_input != Vector2.ZERO else aim
 		_last_floor = global_position
 		_dash_contacts.clear()
 		state = "dash"
-		rig.pose(velocity, _dash_dir, 0.0, false, 0.0, "dash")
 		dash_charges -= 1
 		if _recharge <= 0.0:
 			_recharge = config.dash_cooldown
@@ -327,34 +490,27 @@ func _consume(action: String) -> bool:
 		collision_mask = 1
 		_dash_time = config.dash_duration
 		_iframes = maxf(_iframes, config.dash_iframe_duration)
-		_ghost_time = 0.0
+		_last_ribbon_point = global_position
+		_thrust_carry = Vector2.ZERO
+		AudioManager.trigger_haptic("dash", 0.055)
 		var dash_tint: Color = _slot_tint("dash", Color("#9a6bff"))
 		EventBus.sfx_requested.emit("dash_whoosh", global_position, 0.04)
 		EventBus.vfx_requested.emit("dash_burst", global_position, _dash_dir, dash_tint, 1.0)
-		EventBus.decal_requested.emit("dash_trail", global_position, _dash_dir.angle(), dash_tint)
 		return true
-	if action == "attack" and (state == "idle" or state == "dash"):
+	if action == "attack":
 		_start_swing(state == "dash")
 		return true
-	if state != "idle":
-		return false
 	match action:
 		"special":
-			if _special_lock > 0.0:
-				return false
 			_special_lock = config.special_cooldown
 			_throw("chakram_special", config.special_damage, 940.0)
 			_recovery = config.special_cooldown * 0.72
 		"cast":
-			if bloodstones == 0:
-				return false
 			bloodstones -= 1
 			EventBus.player_bloodstones_changed.emit(bloodstones, RunManager.max_bloodstones)
 			_throw("bloodstone", config.cast_damage, config.cast_speed)
 			_recovery = 0.16
 		"call_wrath":
-			if wrath < 25.0:
-				return false
 			var greater: bool = wrath >= 100.0
 			add_wrath(-100.0 if greater else -25.0)
 			var radius: float = call_radius * (1.8 if greater else 1.0)
@@ -370,6 +526,10 @@ func _consume(action: String) -> bool:
 			return true
 		_:
 			return false
+	if _dash_time > 0.0:
+		_dash_time = 0.0
+		_finish_dash()
+	_thrust_carry = Vector2.ZERO
 	state = action
 	_step_time = 0.0
 	return true
@@ -378,8 +538,7 @@ func _consume(action: String) -> bool:
 func nearby_interactable() -> ChamberInteractable:
 	var best: ChamberInteractable
 	var distance: float = 112.0
-	for node: Node in get_tree().get_nodes_in_group("interactables"):
-		var obj: ChamberInteractable = node as ChamberInteractable
+	for obj: ChamberInteractable in _interactables:
 		var d: float = global_position.distance_to(obj.global_position)
 		if obj.unlocked and not obj.is_queued_for_deletion() and d < distance:
 			distance = d
@@ -408,16 +567,18 @@ func _finish_dash() -> void:
 				break
 		var correction: Vector2 = global_position - landing
 		global_position = landing
-		rig.position = correction - FOOT_SORT_BIAS
-		create_tween().tween_property(rig, "position", -FOOT_SORT_BIAS, 0.065)
+		_landing_offset = correction
 	collision_mask = 3
 	if state == "dash":
 		state = "idle"
-	velocity = Vector2.ZERO
+		velocity = Vector2.ZERO
 
 
 func _start_swing(dash_strike: bool) -> void:
-	if not dash_strike:
+	if dash_strike:
+		_thrust_carry = velocity
+	else:
+		_thrust_carry = Vector2.ZERO
 		_combo = 1 if _combo_window <= 0.0 else _combo % 3 + 1
 	state = "dash_strike" if dash_strike else "hit%d" % _combo
 	var prefix: String = "hit%d_" % (1 if dash_strike else _combo)
@@ -433,11 +594,21 @@ func _start_swing(dash_strike: bool) -> void:
 	_step_time = 0.0
 	_touched.clear()
 	rig.impact_frames = 0
-	rig.pose(velocity, _swing_dir, 0.0, not dash_strike, 0.0, "strike" if dash_strike else "windup")
-	var slash_id: String = "dash_strike" if dash_strike else "slash_%d" % _combo
-	var slash_tint: Color = _slot_tint("attack", Color("#ff8a34"))
+	_slash_pending = true
 	EventBus.sfx_requested.emit("blade_swing_%d" % (1 if dash_strike else _combo), global_position, 0.06)
-	EventBus.vfx_requested.emit(slash_id, global_position + _swing_dir * 38.0, _swing_dir, slash_tint, (_reach / 138.0) * (1.22 if _combo == 3 and not dash_strike else 1.05))
+
+
+func _emit_slash() -> void:
+	var thrust := state == "dash_strike"
+	var slash_id := "dash_strike" if thrust else "slash_%d" % _combo
+	var tip := global_position + Vector2.UP * 48.0 + _swing_dir * (_reach * 0.76)
+	if is_instance_valid(_weapon_tip):
+		tip = _weapon_tip.global_position
+	elif rig.sprite != null and rig.sprite.texture == rig.strike_art:
+		# Sword endpoint (243,156) registered against the original 256px painting.
+		var socket := Vector2(-115.0 if rig.sprite.flip_h else 115.0, -90.0)
+		tip = rig.sprite.to_global(socket)
+	EventBus.vfx_requested.emit(slash_id, tip, _swing_dir, _slot_tint("attack", Color("#ff8a34")), _reach / 145.0)
 
 
 func _slot_tint(slot: String, fallback: Color) -> Color:
@@ -448,30 +619,34 @@ func _slot_tint(slot: String, fallback: Color) -> Color:
 
 
 func _is_melee() -> bool:
-	return state.begins_with("hit") or state == "dash_strike"
+	return state in ["hit1", "hit2", "hit3", "dash_strike"]
 
 
 func _sweep() -> void:
-	for group: String in ["enemies", "urns"]:
-		for node: Node in get_tree().get_nodes_in_group(group):
-			var target: Node2D = node as Node2D
-			var offset: Vector2 = target.global_position - global_position
-			if _touched.has(target) or offset.length() > _reach or absf(_swing_dir.angle_to(offset)) > deg_to_rad(_arc * 0.5):
-				continue
-			if not clear_path_to(target.global_position):
-				continue
-			_touched[target] = true
-			if target is EnemyBase:
-				strike_enemy(target as EnemyBase, "attack", _power, _swing_dir * (config.hit3_knockback if state == "hit3" else 260.0))
-			elif target is DestructibleUrn:
-				(target as DestructibleUrn).shatter()
+	for foe: EnemyBase in threats:
+		if not foe.dead and _within_sweep(foe):
+			strike_enemy(foe, "attack", _power, _swing_dir * (config.hit3_knockback if state == "hit3" else 260.0))
+	for urn: DestructibleUrn in _urns:
+		if not urn.broken and _within_sweep(urn):
+			urn.shatter()
 	if grants_deflect("attack"):
 		_deflect_near(_reach, _swing_dir)
 
 
+func _within_sweep(target: Node2D) -> bool:
+	var offset := target.global_position - global_position
+	if _touched.has(target) or offset.length_squared() > _reach * _reach:
+		return false
+	if absf(_swing_dir.angle_to(offset)) > deg_to_rad(_arc * 0.5) or not clear_path_to(target.global_position):
+		return false
+	_touched[target] = true
+	return true
+
+
 func clear_path_to(point: Vector2) -> bool:
-	var ray: PhysicsRayQueryParameters2D = PhysicsRayQueryParameters2D.create(global_position, point, 1)
-	return get_world_2d().direct_space_state.intersect_ray(ray).is_empty()
+	_sight.from = global_position
+	_sight.to = point
+	return get_world_2d().direct_space_state.intersect_ray(_sight).is_empty()
 
 
 func grants_deflect(slot: String) -> bool:
@@ -480,14 +655,15 @@ func grants_deflect(slot: String) -> bool:
 
 
 func _deflect_near(radius: float, heading: Vector2) -> void:
-	for node: Node in get_tree().get_nodes_in_group("projectiles"):
-		var shot: CombatProjectile = node as CombatProjectile
+	for shot: CombatProjectile in _projectiles:
 		if global_position.distance_to(shot.global_position) <= radius:
 			shot.deflect(heading)
 
 
 func _throw(kind: String, damage: int, speed: float) -> void:
 	EventBus.sfx_requested.emit("cast_fire" if kind == "bloodstone" else "special_throw", global_position, 0.06)
+	if kind == "bloodstone":
+		EventBus.vfx_requested.emit("cast_orb", global_position, aim, _slot_tint("cast", Color("#e66c87")), 1.0)
 	var shot: CombatProjectile = CombatProjectile.new()
 	shot.configure(kind, self, aim, damage, speed)
 	shot.position = position
@@ -498,12 +674,10 @@ func burst(center: Vector2, radius: float, damage: int, slot: String) -> void:
 	EventBus.vfx_requested.emit("nova", center, Vector2.UP, Color("#ffdf88"), radius / 120.0)
 	CombatProjectile.show_ring(get_parent(), center, radius, Color("#ffe39c"))
 	if grants_deflect(slot):
-		for node: Node in get_tree().get_nodes_in_group("projectiles"):
-			var projectile: CombatProjectile = node as CombatProjectile
+		for projectile: CombatProjectile in _projectiles:
 			if center.distance_to(projectile.global_position) <= radius:
 				projectile.deflect(center.direction_to(projectile.global_position))
-	for node: Node in get_tree().get_nodes_in_group("enemies"):
-		var foe: EnemyBase = node as EnemyBase
+	for foe: EnemyBase in threats:
 		if center.distance_to(foe.global_position) <= radius:
 			strike_enemy(foe, slot, damage, center.direction_to(foe.global_position) * 465.0, center)
 
@@ -518,7 +692,8 @@ func strike_enemy(enemy: EnemyBase, slot: String, base: int, impulse: Vector2, i
 	else:
 		hit = _resolve_damage(enemy, slot, base, impulse, origin)
 	var amount: int = int(hit.get("damage", base))
-	var landed: bool = enemy.receive_hit(amount, hit.get("knockback", impulse), origin, bool(hit.get("crit", false)), bool(hit.get("backstab", false)))
+	var tier := "finisher" if slot == "attack" and state == "hit3" else ("heavy" if slot in ["special", "call"] else "light")
+	var landed: bool = enemy.receive_hit(amount, hit.get("knockback", impulse), origin, bool(hit.get("crit", false)), bool(hit.get("backstab", false)), tier, self if slot in ["attack", "dash"] else null)
 	if landed:
 		if slot == "attack" and _is_melee():
 			rig.impact_frames = 2
@@ -528,12 +703,6 @@ func strike_enemy(enemy: EnemyBase, slot: String, base: int, impulse: Vector2, i
 				status_resolver.call(enemy, status, amount)
 			else:
 				enemy.apply_status(status, amount)
-		var freeze: float = config.hitstop_light
-		if state == "hit3" or bool(hit.get("crit", false)):
-			freeze = config.hitstop_finisher_crit
-		elif slot in ["special", "call"]:
-			freeze = config.hitstop_heavy
-		EventBus.hitstop_requested.emit(freeze, float(amount) / 80.0)
 	return landed
 
 
@@ -570,15 +739,24 @@ func _resolve_damage(enemy: EnemyBase, slot: String, base: int, impulse: Vector2
 	return {"damage": roundi((base * (1.0 + bonus) + flat) * (3.0 if crit else 1.0)), "knockback": impulse * push_mult, "crit": crit, "backstab": back, "statuses": statuses}
 
 
-func take_damage(amount: int, knockback: Vector2, source_name: String) -> void:
+func take_damage(amount: int, knockback: Vector2, source_name: String, attacker: EnemyBase = null) -> void:
 	if _iframes > 0.0 or state == "dead" or amount <= 0:
 		return
 	var before: int = RunManager.current_hp
 	RunManager.current_hp = maxi(0, before - amount)
 	_push = knockback
 	_iframes = 0.32
-	rig.hit_flash()
-	EventBus.hitstop_requested.emit(config.hitstop_heavy if amount >= 18 else config.hitstop_light, 0.42)
+	rig.hit_flash(knockback)
+	if not _multi_frame_rig and rig.sprite != null:
+		rig.sprite.z_as_relative = false
+		rig.sprite.z_index = 46
+	var seconds := config.hitstop_heavy if amount >= 18 else config.hitstop_light
+	hold_impact(seconds, knockback.normalized() * 4.0)
+	rig.pose(velocity, aim, 0.0, false, 0.0, "hitstun")
+	if is_instance_valid(attacker):
+		attacker.hold_impact(seconds, -knockback.normalized() * 1.6)
+	EventBus.hitstop_requested.emit(seconds, 0.42)
+	AudioManager.trigger_haptic("hurt", seconds)
 	EventBus.player_health_changed.emit(RunManager.current_hp, RunManager.max_hp, float(before))
 	EventBus.camera_trauma_requested.emit(0.36, knockback.normalized())
 	EventBus.sfx_requested.emit("player_hurt", global_position, 0.05)
@@ -593,8 +771,7 @@ func take_damage(amount: int, knockback: Vector2, source_name: String) -> void:
 			burst(global_position, 240.0, 65, "call")
 		else:
 			state = "dead"
-			_ghosts.clear()
-			queue_redraw()
+			rig.pose(Vector2.ZERO, aim, 0.0, false, 0.0, "dead")
 			EventBus.player_died.emit(source_name)
 			if RunManager.in_run:
 				RunManager.finish_run(false, source_name)
@@ -618,18 +795,13 @@ func get_state_snapshot() -> Dictionary:
 	return {"state": state, "position": global_position, "velocity": velocity, "aim": aim, "combo": _combo, "dash_charges": dash_charges, "iframes": _iframes, "bloodstones": bloodstones, "wrath": wrath, "hp": RunManager.current_hp}
 
 
-func _draw() -> void:
-	for ghost: Dictionary in _ghosts:
-		var foot: Vector2 = to_local(ghost.at)
-		var art: Texture2D = ghost.art
-		if art != null:
-			var pose: Transform2D = ghost.pose
-			pose.origin += foot
-			draw_set_transform_matrix(pose)
-			var size_px := art.get_size()
-			draw_texture_rect(art, Rect2(-size_px.x*0.5, 10.0-size_px.y, size_px.x, size_px.y), false, Color(0.79, 0.48, 1.0, float(ghost.life)*3.2))
-			continue
-		draw_set_transform(foot, 0.0, Vector2(0.43, 1.0))
-		var tint: Color = Color(0.54, 0.32, 0.86, float(ghost.life) * 2.0)
-		draw_colored_polygon(PackedVector2Array([Vector2(-30, 0), Vector2(-18, -45), Vector2(-28, -73), Vector2(-6, -94), Vector2(12, -94), Vector2(28, -72), Vector2(16, -40), Vector2(27, 0), Vector2(1, -17)]), tint)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+func hold_impact(seconds: float, displacement: Vector2) -> void:
+	_hold.begin(seconds, displacement)
+
+
+func get_feel_telemetry() -> Dictionary:
+	return {
+		"corner_correction_enabled": true, "corner_nudges": _corner_nudges,
+		"recovery_cancel_enabled": true, "dual_ghost_spawn": false,
+		"input_buffer_ms": config.input_buffer_sec * 1000.0, "aim_magnetism_enabled": true
+	}

@@ -1,41 +1,92 @@
 class_name StyxAttackWarning
-extends MeshInstance2D
+extends Node2D
 
-## One ground mesh per attack. Only the shader clock changes during windup.
+## One reusable paint surface per attack. The chamber mask clips paint to walkable tiles.
 enum Shape { DISC, CONE, LANE, PLATE, PHASE_SIGIL }
 const FLOOR_SCALE := Vector2(1.0, 0.50)
-const MAX_OPACITY := 0.52
+const MAX_OPACITY := 0.78
 const ORIGIN_RADIUS := 26.0
 const DEFAULT_EDGE := Color("#ffe49c")
-var _ink: ShaderMaterial
+var _ink := ShaderMaterial.new()
 const FLOOR_RUNE := preload("res://scripts/entities/floor_rune.gdshader")
-var _room: ChamberBuilder
+class RunePool extends Node2D:
+	var idle: Array[StyxAttackWarning] = []
+	var terrain: ImageTexture
+	var world_to_cells: Transform2D
+
+var _pool: RunePool
+var _release_time: float = 0.0
 var _bounds: Rect2
 var _source_offset := Vector2.ZERO
 
 
-static func paint(host: Node2D, room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color, edge: Color = DEFAULT_EDGE) -> StyxAttackWarning:
+func _init() -> void:
+	_ink.shader = FLOOR_RUNE
+	material = _ink
+
+
+func _ready() -> void:
+	set_process(false)
+
+
+static func prewarm(room: ChamberBuilder) -> RunePool:
+	var pool := room.warning_layer.get_node_or_null("RunePool") as RunePool
+	if pool != null:
+		return pool
+	pool = RunePool.new()
+	pool.name = "RunePool"
+	room.warning_layer.add_child(pool)
+	var size := room.grid.region.size
+	var field := Image.create_empty(size.x, size.y, false, Image.FORMAT_R8)
+	for y: int in size.y:
+		for x: int in size.x:
+			var glyph := StyxChamberData.glyph(room.rows, x, y)
+			var value := 0.0 if glyph == "~" else (0.5 if glyph == "#" else 1.0)
+			field.set_pixel(x, y, Color(value, 0.0, 0.0))
+	pool.terrain = ImageTexture.create_from_image(field)
+	var half := StyxChamberData.HALF
+	pool.world_to_cells = Transform2D(Vector2(0.5, -0.5) / half.x, Vector2(0.5, 0.5) / half.y,
+			Vector2(size - Vector2i.ONE) * 0.5) * room.global_transform.affine_inverse()
+	for i: int in 48:
+		pool.idle.append(_new_rune(pool, pool))
+	return pool
+
+
+static func _new_rune(parent: Node2D, pool: RunePool) -> StyxAttackWarning:
 	var warning := StyxAttackWarning.new()
-	if shape == Shape.PHASE_SIGIL:
-		host.add_child(warning)
-		warning.self_modulate.a = MAX_OPACITY
-	elif is_instance_valid(room) and is_instance_valid(room.warning_layer):
-		room.warning_layer.add_child(warning)
+	warning._pool = pool
+	warning.hide()
+	if pool != null:
+		warning._ink.set_shader_parameter("clip_floor", true)
+		warning._ink.set_shader_parameter("terrain", pool.terrain)
+		warning._ink.set_shader_parameter("cell_x", pool.world_to_cells.x)
+		warning._ink.set_shader_parameter("cell_y", pool.world_to_cells.y)
+		warning._ink.set_shader_parameter("cell_origin", pool.world_to_cells.origin)
+		warning._ink.set_shader_parameter("plinth_half", StyxPillar.BASE_FACTOR * 0.5)
+	parent.add_child(warning)
+	return warning
+
+
+static func paint(host: Node2D, room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color, edge: Color = DEFAULT_EDGE) -> StyxAttackWarning:
+	var warning: StyxAttackWarning
+	if is_instance_valid(room) and is_instance_valid(room.warning_layer):
+		var pool := prewarm(room)
+		warning = _new_rune(pool, pool) if pool.idle.is_empty() else pool.idle.pop_back() as StyxAttackWarning
 	else:
-		host.get_parent().add_child(warning)
-		warning.self_modulate.a = MAX_OPACITY
+		warning = _new_rune(host.get_parent() as Node2D, null)
 	warning.setup(room, origin, heading, shape, reach, half_width, arc, tint, edge)
 	return warning
 
 
 func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color, edge: Color = DEFAULT_EDGE) -> void:
-	_room = room
+	_source_offset = Vector2.ZERO
+	self_modulate.a = MAX_OPACITY if _pool == null else 1.0
+	show()
 	z_as_relative = false
 	z_index = 2
 	global_position = origin
 	global_rotation = heading.angle() if shape in [Shape.CONE, Shape.LANE] else 0.0
-	if shape in [Shape.DISC, Shape.PHASE_SIGIL]:
-		scale = FLOOR_SCALE
+	scale = FLOOR_SCALE if shape in [Shape.DISC, Shape.PHASE_SIGIL] else Vector2.ONE
 	if edge == DEFAULT_EDGE and is_instance_valid(room):
 		if room.biome_id == "sanctum":
 			edge = Color("#ff4f7e")
@@ -51,18 +102,18 @@ func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape
 	elif shape in [Shape.CONE, Shape.LANE]:
 		var lateral := maxf(ORIGIN_RADIUS, half_width if shape == Shape.LANE else reach * sin(half_arc))
 		_bounds = Rect2(-ORIGIN_RADIUS, -lateral - pad, ORIGIN_RADIUS + maxf(reach, ORIGIN_RADIUS) + pad, 2.0 * (lateral + pad))
-	_ink = ShaderMaterial.new()
-	_ink.shader = FLOOR_RUNE
-	material = _ink
+	_ink.set_shader_parameter("wave_only", false)
+	_ink.set_shader_parameter("mark_origin", true)
+	_ink.set_shader_parameter("source_offset", Vector2.ZERO)
 	_ink.set_shader_parameter("shape", int(shape))
+	_ink.set_shader_parameter("floor_axis", heading.normalized())
 	_ink.set_shader_parameter("reach", reach)
 	_ink.set_shader_parameter("half_width", half_width)
 	_ink.set_shader_parameter("cone_normal", Vector2(-sin(half_arc), cos(half_arc)))
 	_ink.set_shader_parameter("pigment", tint)
 	_ink.set_shader_parameter("leading_color", edge)
-	_ink.set_shader_parameter("origin_radius", ORIGIN_RADIUS)
 	charge(0.0)
-	_build_surface()
+	queue_redraw()
 
 
 static func floor_distance(a: Vector2, b: Vector2) -> float:
@@ -72,57 +123,29 @@ static func floor_distance(a: Vector2, b: Vector2) -> float:
 func follow_origin(at: Vector2) -> void:
 	if global_position.distance_squared_to(at) > 1.0:
 		global_position = at
-		_build_surface()
 
 
 ## A mortar locks its impact disc to the target, but launches from a different
 ## flagstone. Both marks share the same clipped floor mesh during the windup.
-func follow_caster(at: Vector2, heading: Vector2) -> void:
+func follow_caster(at: Vector2, _heading: Vector2) -> void:
 	var local := to_local(at)
 	if _source_offset.distance_squared_to(local) < 0.01:
 		return
 	_source_offset = local
 	_ink.set_shader_parameter("source_offset", local)
-	_ink.set_shader_parameter("source_axis", (heading / FLOOR_SCALE).normalized())
-	_build_surface()
+	queue_redraw()
 
 
 func release_caster() -> void:
 	_source_offset = Vector2.ZERO
 	_ink.set_shader_parameter("mark_origin", false)
-	_build_surface()
+	queue_redraw()
 
 
-func _build_surface() -> void:
-	var bounds := _bounds
-	if not _source_offset.is_zero_approx():
-		bounds = bounds.merge(Rect2(_source_offset - Vector2.ONE * ORIGIN_RADIUS, Vector2.ONE * ORIGIN_RADIUS * 2.0))
-	var quad := PackedVector2Array([bounds.position, Vector2(bounds.end.x, bounds.position.y), bounds.end, Vector2(bounds.position.x, bounds.end.y)])
-	var patches: Array[PackedVector2Array] = []
-	if is_instance_valid(_room):
-		var local_from_room := global_transform.affine_inverse() * _room.global_transform
-		var room_quad := local_from_room.affine_inverse() * quad
-		for patch: PackedVector2Array in _room.clip_ground_area(room_quad):
-			patches.append(local_from_room * patch)
-	else:
-		patches.append(quad)
-	var points := PackedVector2Array()
-	var indices := PackedInt32Array()
-	for patch: PackedVector2Array in patches:
-		var first := points.size()
-		points.append_array(patch)
-		for i: int in range(1, patch.size()-1):
-			indices.append_array(PackedInt32Array([first, first+i, first+i+1]))
-	if indices.is_empty():
-		mesh = null
-		return
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = points
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var surface := ArrayMesh.new()
-	surface.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh = surface
+func _draw() -> void:
+	draw_rect(_bounds, Color.WHITE)
+	if not _source_offset.is_zero_approx() and not _bounds.grow(-8.0).has_point(_source_offset):
+		draw_rect(Rect2(_source_offset - Vector2.ONE * 8.0, Vector2.ONE * 16.0), Color.WHITE)
 
 
 func charge(fraction: float) -> void:
@@ -136,7 +159,23 @@ func begin_nova_wave() -> void:
 
 func impact() -> void:
 	charge(1.0)
-	var release := create_tween()
-	release.tween_interval(0.035)
-	release.tween_property(self, "self_modulate:a", 0.0, 0.10)
-	release.tween_callback(queue_free)
+	_release_time = 0.135
+	set_process(true)
+
+
+func _process(dt: float) -> void:
+	_release_time -= dt
+	self_modulate.a = clampf(_release_time / 0.10, 0.0, 1.0) * (MAX_OPACITY if _pool == null else 1.0)
+	if _release_time <= 0.0:
+		dismiss()
+
+
+func dismiss() -> void:
+	set_process(false)
+	if not visible:
+		return
+	hide()
+	if _pool == null:
+		queue_free()
+	else:
+		_pool.idle.append(self)

@@ -13,10 +13,13 @@ var room_bias := Vector2.ZERO
 var trauma: float = 0.0
 var _direction: Vector2 = Vector2.RIGHT
 var _age: float = 0.0
+var _lead := Vector2.ZERO
+var _kick := Vector2.ZERO
 
 
 func _ready() -> void:
-	EventBus.camera_trauma_requested.connect(add_trauma)
+	add_to_group("camera_rig")
+	EventBus.camera_trauma_requested.connect(add_directional_trauma)
 	zoom = Vector2.ONE * zoom_factor
 	make_current()
 
@@ -24,26 +27,40 @@ func _ready() -> void:
 func follow(player: PlayerController, snap: bool = true) -> void:
 	target = player
 	if snap:
+		_lead = Vector2.ZERO
+		_kick = Vector2.ZERO
 		global_position = _focus()
 		offset = Vector2.ZERO
 		trauma = 0.0
 		reset_smoothing()
 
 
-func add_trauma(amount: float, impact_direction: Vector2) -> void:
+func add_trauma(amount: float, impact_direction: Vector2 = Vector2.ZERO) -> void:
+	add_directional_trauma(amount, impact_direction)
+
+
+func add_directional_trauma(amount: float, hit_dir: Vector2 = Vector2.ZERO) -> void:
 	trauma = clampf(trauma + amount, 0.0, 1.0)
-	if not impact_direction.is_zero_approx():
-		_direction = impact_direction.normalized()
+	if not hit_dir.is_zero_approx():
+		_direction = hit_dir.normalized()
+		_kick = (_kick + _direction * amount * 7.0).limit_length(7.0)
 
 
 func _process(dt: float) -> void:
 	if not is_instance_valid(target):
 		return
 	_age += dt
+	var desired := (target.aim * look_ahead + target.velocity * 0.027).limit_length(40.0)
+	if is_instance_valid(boss_subject) and not boss_subject.dead:
+		desired += ((boss_subject.global_position - target.global_position) * 0.20).limit_length(88.0)
+	_lead = _lead.lerp(desired, 1.0 - exp(-5.5 * dt))
 	var focus: Vector2 = _focus()
 	trauma = maxf(0.0, trauma-dt*3.0)
-	var amount: float = float((SaveManager.data.get("settings", {}) as Dictionary).get("screen_shake", 1.0))
-	offset = (_direction*sin(_age*91) + _direction.orthogonal()*cos(_age*63)*0.35)*trauma*trauma*trauma_pixels*amount
+	var amount := float(SaveManager.data.settings.get("screen_shake", 1.0))
+	_kick *= exp(-24.0 * dt)
+	var along := 0.72 * sin(_age * 76.0) + 0.28 * sin(_age * 109.0)
+	var oscillation := _direction * along + _direction.orthogonal() * cos(_age * 63.0) * 0.32
+	offset = (_kick + oscillation * trauma * trauma * trauma_pixels) * amount
 	var camera_ceiling := INF
 	if is_instance_valid(boss_subject) and not boss_subject.dead:
 		var crown := boss_subject.global_position.y - boss_subject.rig.height
@@ -58,7 +75,6 @@ func _process(dt: float) -> void:
 
 
 func _focus() -> Vector2:
-	var lead := (target.aim * look_ahead + target.velocity * 0.035).limit_length(32.0)
-	var focus := target.global_position + Vector2.UP * 38.0 + lead + room_bias
+	var focus := target.global_position + Vector2.UP * 38.0 + _lead + room_bias
 	var center := (target.get_parent() as Node2D).global_position
 	return center + (focus - center).clamp(Vector2(-480, -280), Vector2(480, 250))

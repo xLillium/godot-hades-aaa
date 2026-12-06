@@ -8,16 +8,20 @@ extends Resource
 @export var acceleration: float = 5200.0
 @export var friction: float = 4800.0
 @export var iso_y_scale: float = 0.72
+@export_range(16.0, 24.0) var corner_clearance: float = 22.0
 
 @export_group("Shadow Dash")
 @export var dash_speed: float = 1480.0
 @export var dash_duration: float = 0.165
 @export var dash_iframe_duration: float = 0.21
 @export var dash_cooldown: float = 0.42
-@export var dash_ghost_interval: float = 0.028
+@export var dash_ribbon_spacing: float = 27.0
+@export var thrust_drag: float = 14.0
 
 @export_group("Input Feel")
 @export var input_buffer_sec: float = 0.12
+@export var stick_deadzone: float = 0.18
+@export var stick_exponent: float = 1.35
 @export var aim_magnetism_cone_deg: float = 24.0
 @export var aim_magnetism_range: float = 520.0
 @export var combo_reset_window: float = 0.55
@@ -62,7 +66,38 @@ extends Resource
 
 @export_group("Hitstop & Impact")
 @export var hitstop_light: float = 0.036
-@export var hitstop_heavy: float = 0.064
-@export var hitstop_finisher_crit: float = 0.088
+@export var hitstop_heavy: float = 0.056
+@export var hitstop_wall_slam: float = 0.068
+@export var hitstop_finisher_crit: float = 0.084
+@export var hitstop_kill_blow: float = 0.090
 @export var wall_slam_base_damage: int = 40
 @export var wall_slam_min_speed: float = 260.0
+
+
+## The body stays on its collision point while its painting vibrates.
+class ImpactHold extends RefCounted:
+	var remaining: float = 0.0
+	var duration: float = 0.0
+	var kick: Vector2 = Vector2.ZERO
+	var offset: Vector2 = Vector2.ZERO
+
+	func begin(seconds: float, displacement: Vector2) -> void:
+		if seconds < remaining:
+			return
+		duration = seconds
+		remaining = seconds
+		kick = displacement
+
+	func advance(dt: float) -> void:
+		remaining = maxf(0.0, remaining - dt)
+		var phase := 1.0 - remaining / duration
+		offset = kick * (1.0 - phase) * cos(phase * TAU * 1.6)
+
+
+func impact_duration(tier: String) -> float:
+	match tier:
+		"kill": return hitstop_kill_blow
+		"crit", "finisher", "phase": return hitstop_finisher_crit
+		"wall_slam": return hitstop_wall_slam
+		"heavy": return hitstop_heavy
+	return hitstop_light
