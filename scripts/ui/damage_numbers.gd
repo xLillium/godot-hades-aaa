@@ -5,6 +5,16 @@ extends Control
 
 const POOL_SIZE: int = 72
 const LIFETIME: float = 0.95
+## Anti-stacking: popups younger than STAGGER_WINDOW within STAGGER_RADIUS of a new spawn push it
+## to the next free slot of a crisp radial/vertical lattice (±STAGGER_STEP px).
+const STAGGER_WINDOW: float = 0.18
+const STAGGER_RADIUS: float = 48.0
+const STAGGER_STEP: float = 28.0
+const STAGGER_SLOTS: Array[Vector2] = [
+	Vector2(0.0, -1.0), Vector2(1.0, -0.5), Vector2(-1.0, -0.5), Vector2(0.0, -2.0),
+	Vector2(1.0, -1.5), Vector2(-1.0, -1.5), Vector2(1.5, 0.5), Vector2(-1.5, 0.5),
+	Vector2(0.0, -3.0), Vector2(1.5, -2.5), Vector2(-1.5, -2.5)
+]
 
 const KIND_STYLE: Dictionary = {
 	"normal": {"color": Color(1.0, 0.97, 0.9, 1.0), "size": 40, "tag": ""},
@@ -81,14 +91,43 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 		text = "+%d" % amount
 	elif amount > 0:
 		text = str(amount)
-	_pos[i] = screen_pos + Vector2(_rng.randf_range(-22.0, 22.0), _rng.randf_range(-30.0, -10.0))
-	_vel[i] = Vector2(_rng.randf_range(-40.0, 40.0), -170.0 - (40.0 if k != "normal" else 0.0))
+	_age[i] = LIFETIME + 1.0 # free this slot before the overlap scan
+	var base: Vector2 = screen_pos + Vector2(_rng.randf_range(-14.0, 14.0), _rng.randf_range(-24.0, -12.0))
+	var slot: Vector2 = _stagger_slot(base)
+	_pos[i] = base + slot * STAGGER_STEP
+	var vx: float = _rng.randf_range(-40.0, 40.0)
+	if absf(slot.x) > 0.01:
+		# Fan staggered numbers apart instead of letting them drift back together.
+		vx = signf(slot.x) * _rng.randf_range(40.0, 80.0)
+	_vel[i] = Vector2(vx, -170.0 - (40.0 if k != "normal" else 0.0))
 	_age[i] = 0.0
 	_size[i] = int(style["size"])
 	_text[i] = text
 	_tag[i] = String(style["tag"]) if k != "heal" or amount <= 0 else ""
 	_color[i] = col
 	_alive = POOL_SIZE
+
+
+func _stagger_slot(base: Vector2) -> Vector2:
+	## Returns the lattice offset (in STAGGER_STEP units) of the first spot clear of every popup
+	## spawned within the last STAGGER_WINDOW seconds. Vector2.ZERO when nothing is near.
+	var recent: PackedVector2Array = PackedVector2Array()
+	for j: int in range(POOL_SIZE):
+		if _age[j] <= STAGGER_WINDOW:
+			recent.append(_pos[j])
+	if recent.is_empty() or not _crowded(base, recent):
+		return Vector2.ZERO
+	for off: Vector2 in STAGGER_SLOTS:
+		if not _crowded(base + off * STAGGER_STEP, recent):
+			return off
+	return STAGGER_SLOTS[recent.size() % STAGGER_SLOTS.size()]
+
+
+func _crowded(p: Vector2, recent: PackedVector2Array) -> bool:
+	for q: Vector2 in recent:
+		if p.distance_squared_to(q) < STAGGER_RADIUS * STAGGER_RADIUS:
+			return true
+	return false
 
 
 func clear_all() -> void:

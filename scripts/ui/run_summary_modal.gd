@@ -7,7 +7,10 @@ signal descend_again_requested()
 signal return_to_hub_requested()
 
 const LEDGER: Rect2 = Rect2(130.0, 290.0, 760.0, 560.0)
-const BUILD: Rect2 = Rect2(960.0, 280.0, 830.0, 580.0)
+const BUILD: Rect2 = Rect2(960.0, 272.0, 830.0, 624.0)
+const BUILD_LIST_TOP: float = 112.0
+const BUILD_LIST_BOTTOM_PAD: float = 30.0
+const ROW_SEP: int = 4
 
 var victory: bool = false
 var summary: Dictionary = {}
@@ -25,10 +28,11 @@ func _build() -> void:
 	backdrop_color = Color(0.02, 0.012, 0.02, 0.9)
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	place(_scroll, BUILD.position + Vector2(34.0, 120.0), Vector2(BUILD.size.x - 68.0, BUILD.size.y - 150.0))
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	place(_scroll, BUILD.position + Vector2(30.0, BUILD_LIST_TOP), Vector2(BUILD.size.x - 60.0, BUILD.size.y - BUILD_LIST_TOP - BUILD_LIST_BOTTOM_PAD))
 	_list = VBoxContainer.new()
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.add_theme_constant_override("separation", 4)
+	_list.add_theme_constant_override("separation", ROW_SEP)
 	_scroll.add_child(_list)
 	_again_btn = UnderworldButton.new()
 	_again_btn.text = "DESCEND AGAIN"
@@ -76,10 +80,19 @@ func _rebuild_build_list() -> void:
 	for c: Node in _list.get_children():
 		c.queue_free()
 	var added: int = 0
+	var boon_count: int = 0
+	for e0: Dictionary in RunManager.active_boons:
+		if e0.get("boon") is Resource:
+			boon_count += 1
+	# Auto-fit: 58–62px rows so 6–8 blessings show without clipping; beyond that, scroll.
+	var avail: float = BUILD.size.y - BUILD_LIST_TOP - BUILD_LIST_BOTTOM_PAD
+	var row_h: float = 62.0
+	if boon_count > 0:
+		row_h = clampf(floorf((avail - float(ROW_SEP * maxi(boon_count - 1, 0))) / float(boon_count)), 52.0, 62.0)
 	for entry: Dictionary in RunManager.active_boons:
 		if entry.get("boon") is Resource:
 			var row: BoonRow = BoonRow.new()
-			row.custom_minimum_size = Vector2(BUILD.size.x - 90.0, 74.0)
+			row.custom_minimum_size = Vector2(BUILD.size.x - 84.0, row_h)
 			_list.add_child(row)
 			row.setup(entry, false)
 			added += 1
@@ -136,7 +149,12 @@ func _draw() -> void:
 	super._draw()
 	var off: Vector2 = stage.position
 	var accent: Color = UnderworldTheme.GOLD_BRIGHT if victory else UnderworldTheme.CRIMSON_BRIGHT
-	UnderworldTheme.draw_radial_glow(self, off + Vector2(960.0, 140.0), 760.0, UnderworldTheme.with_alpha(accent, 0.45), 12)
+	# Smooth (band-free) warm bloom + feathered obsidian scrim behind the verdict.
+	UnderworldTheme.draw_radial_glow(self, off + Vector2(960.0, 130.0), 720.0, UnderworldTheme.with_alpha(accent.lerp(UnderworldTheme.GOLD, 0.3), 0.32), 12)
+	var scrim: Rect2 = Rect2(off + Vector2(360.0, 40.0), Vector2(1200.0, 200.0))
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(scrim.position, Vector2(scrim.size.x * 0.5, scrim.size.y)), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.0), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.5))
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(scrim.position + Vector2(scrim.size.x * 0.5, 0.0), Vector2(scrim.size.x * 0.5, scrim.size.y)), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.5), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.0))
+	_draw_heraldic_flourish(off + Vector2(960.0, 34.0), accent)
 	UnderworldTheme.draw_ember_particles(self, Rect2(off, STAGE_SIZE), _anim_t, 40, UnderworldTheme.with_alpha(accent, 0.75), 41)
 	# Verdict banner.
 	var tf: Font = UnderworldTheme.title_font()
@@ -151,6 +169,22 @@ func _draw() -> void:
 	UnderworldTheme.draw_filigree_rule(self, off + Vector2(960.0, 244.0), 460.0, UnderworldTheme.GOLD)
 	_draw_ledger(off)
 	_draw_build_panel(off)
+
+
+func _draw_heraldic_flourish(c: Vector2, accent: Color) -> void:
+	## Fine gold crest above the verdict: centre gem, sweeping hairlines and curled terminals.
+	var gold: Color = UnderworldTheme.GOLD
+	UnderworldTheme.draw_diamond(self, c, Vector2(10.0, 13.0), accent, UnderworldTheme.INK, 2.0)
+	for side: float in [-1.0, 1.0]:
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i: int in range(13):
+			var t: float = float(i) / 12.0
+			pts.append(c + Vector2(side * (18.0 + 260.0 * t), 6.0 * sin(t * PI) - 4.0 * t))
+		draw_polyline(pts, UnderworldTheme.INK, 4.0, true)
+		draw_polyline(pts, UnderworldTheme.with_alpha(gold, 0.9), 1.8, true)
+		var tip: Vector2 = pts[pts.size() - 1]
+		draw_arc(tip + Vector2(side * 6.0, 4.0), 7.0, 0.0, TAU * 0.8, 14, UnderworldTheme.with_alpha(gold, 0.9), 1.6, true)
+		UnderworldTheme.draw_diamond(self, c + Vector2(side * 140.0, 4.0), Vector2(4.0, 4.0), gold, UnderworldTheme.INK, 0.0)
 
 
 func _death_line() -> String:
@@ -188,5 +222,5 @@ func _draw_build_panel(off: Vector2) -> void:
 	var count: int = RunManager.active_boons.size()
 	var tag: String = "%d BLESSINGS" % count
 	var tw: float = df.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20).x
-	draw_string(df, Vector2(p.end.x - 40.0 - tw, p.position.y + 62.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.TEXT_DIM)
+	draw_string(df, Vector2(p.end.x - 40.0 - tw, p.position.y + 62.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.rarity_text_color("Common"))
 	UnderworldTheme.draw_greek_key(self, Rect2(p.position + Vector2(40.0, 88.0), Vector2(p.size.x - 80.0, 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.75), 1.3)

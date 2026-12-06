@@ -47,11 +47,11 @@ func _ready() -> void:
 	_desc_label = Label.new()
 	_desc_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_desc_label.position = Vector2(208.0, 72.0)
-	_desc_label.size = Vector2(CARD_SIZE.x - 248.0, 76.0)
+	_desc_label.size = Vector2(CARD_SIZE.x - 248.0, 80.0)
 	_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_desc_label.max_lines_visible = 2
 	_desc_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_desc_label.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.body_medium_font(), 23, UnderworldTheme.BONE)
+	_desc_label.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.body_medium_font(), 26, UnderworldTheme.IVORY, 3, UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.85))
 	add_child(_desc_label)
 	mouse_entered.connect(_on_mouse_entered)
 	focus_entered.connect(_on_focus_entered)
@@ -64,6 +64,8 @@ func setup(card_index: int, offer: Dictionary, card_mode: String) -> void:
 	rarity = String(offer.get("rarity", "Common"))
 	level = int(offer.get("level", 1))
 	_accent = BoonPresenter.accent(boon)
+	if BoonPresenter.is_duo(boon):
+		rarity = "Duo"
 	_rarity_col = UnderworldTheme.rarity_color(rarity)
 	_icon = BoonPresenter.icon_texture(boon)
 	current_entry = {}
@@ -133,19 +135,22 @@ func _draw() -> void:
 	for g: int in range(gems):
 		var gx: float = ic.x + (float(g) - float(gems - 1) * 0.5) * 15.0
 		UnderworldTheme.draw_diamond(self, Vector2(gx, ic.y + half + 12.0), Vector2(5.0, 6.5), _rarity_col, UnderworldTheme.INK, 1.5)
-	# Top-right tags: slot pill + rarity word.
+	# Top-right tags: one prismatic DUO BOON badge for Duos, else slot pill + rarity word.
 	var body: Font = UnderworldTheme.display_font()
-	var rarity_text: String = rarity.to_upper()
-	var rw: float = body.get_string_size(rarity_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22).x
-	var rx: float = r.size.x - 36.0 - rw
-	draw_string_outline(body, Vector2(rx, 46.0), rarity_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, 5, UnderworldTheme.INK)
-	draw_string(body, Vector2(rx, 46.0), rarity_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, _rarity_col)
-	var slot_text: String = UnderworldTheme.slot_label(BoonPresenter.slot(boon))
-	var sw: float = body.get_string_size(slot_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17).x
-	var pill: Rect2 = Rect2(rx - sw - 44.0, 25.0, sw + 26.0, 28.0)
-	draw_colored_polygon(UnderworldTheme.chamfer_points(pill, 8.0), UnderworldTheme.with_alpha(_accent.darkened(0.55), 0.95))
-	draw_polyline(UnderworldTheme.closed(UnderworldTheme.chamfer_points(pill, 8.0)), _accent, 1.5, true)
-	draw_string(body, Vector2(pill.position.x + 13.0, pill.position.y + 21.0), slot_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17, UnderworldTheme.BONE)
+	if rarity == "Duo" or BoonPresenter.is_duo(boon):
+		_draw_duo_badge(body, r)
+	else:
+		var rarity_text: String = rarity.to_upper()
+		var rw: float = body.get_string_size(rarity_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22).x
+		var rx: float = r.size.x - 36.0 - rw
+		draw_string_outline(body, Vector2(rx, 46.0), rarity_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, 5, UnderworldTheme.INK)
+		draw_string(body, Vector2(rx, 46.0), rarity_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22, UnderworldTheme.rarity_text_color(rarity))
+		var slot_text: String = UnderworldTheme.slot_label(BoonPresenter.slot(boon))
+		var sw: float = body.get_string_size(slot_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17).x
+		var pill: Rect2 = Rect2(rx - sw - 44.0, 25.0, sw + 26.0, 28.0)
+		draw_colored_polygon(UnderworldTheme.chamfer_points(pill, 8.0), UnderworldTheme.with_alpha(_accent.darkened(0.55), 0.95))
+		draw_polyline(UnderworldTheme.closed(UnderworldTheme.chamfer_points(pill, 8.0)), _accent, 1.5, true)
+		draw_string(body, Vector2(pill.position.x + 13.0, pill.position.y + 21.0), slot_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17, UnderworldTheme.IVORY)
 	# Stat comparison row.
 	_draw_stat_row(Vector2(208.0, r.size.y - 34.0))
 	# Shimmer + selection flash.
@@ -158,40 +163,74 @@ func _draw() -> void:
 		draw_colored_polygon(UnderworldTheme.chamfer_points(r, 18.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, 0.45 * _flash))
 
 
+func _draw_duo_badge(font: Font, r: Rect2) -> void:
+	## Single prismatic "DUO BOON" badge (never "DUO DUO").
+	var text: String = "DUO BOON"
+	var fs: int = 19
+	var tw: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
+	var badge: Rect2 = Rect2(r.size.x - 36.0 - (tw + 34.0), 22.0, tw + 34.0, 32.0)
+	var pts: PackedVector2Array = UnderworldTheme.chamfer_points(badge, 9.0)
+	draw_colored_polygon(UnderworldTheme.chamfer_points(badge.grow(3.0), 11.0), UnderworldTheme.INK)
+	var hues: Array[Color] = [Color(0.431, 1.0, 0.918, 1.0), Color(0.839, 0.6, 1.0, 1.0), Color(1.0, 0.878, 0.478, 1.0)]
+	var seg_w: float = badge.size.x / float(hues.size() - 1)
+	var shift: float = 0.5 + 0.5 * sin(_t * 1.4)
+	for i: int in range(hues.size() - 1):
+		var a: Color = hues[i].lerp(hues[i + 1], shift * 0.35)
+		var b: Color = hues[i + 1].lerp(hues[i], shift * 0.35)
+		UnderworldTheme.draw_quad_hgradient(self, Rect2(badge.position.x + seg_w * float(i), badge.position.y, seg_w, badge.size.y).grow_individual(0.0, -2.0, 0.0, -2.0), UnderworldTheme.with_alpha(a, 0.92), UnderworldTheme.with_alpha(b, 0.92))
+	draw_polyline(UnderworldTheme.closed(pts), UnderworldTheme.GOLD_BRIGHT, 1.6, true)
+	UnderworldTheme.draw_text_centered(self, font, badge.get_center() + Vector2(0.0, 1.0), text, fs, UnderworldTheme.INK)
+
+
 func _draw_stat_row(origin: Vector2) -> void:
 	var f: Font = UnderworldTheme.body_font()
 	var x: float = origin.x
 	var y: float = origin.y
-	var fs: int = 22
+	var fs: int = 25
 	if mode == "pom":
 		var lv_text: String = "Lv.%d" % level
 		x = _seg(f, x, y, lv_text, fs, UnderworldTheme.TEXT_DIM)
 		x = _arrow(x + 10.0, y - 8.0)
-		x = _seg(f, x + 8.0, y, "Lv.%d" % (level + 1), fs, UnderworldTheme.JADE)
+		x = _seg(f, x + 8.0, y, "Lv.%d" % (level + 1), fs, UnderworldTheme.STAT_UP)
 		x += 30.0
 	if _lines.is_empty():
 		if mode == "offer":
-			_seg(f, x, y, "A unique blessing — no direct stat to compare.", fs, UnderworldTheme.TEXT_DIM)
+			_seg(f, x, y, "A unique blessing — no direct stat to compare.", fs - 2, UnderworldTheme.with_alpha(UnderworldTheme.IVORY, 0.78))
 		return
 	var shown: int = 0
 	for line: Dictionary in _lines:
 		if shown >= 2:
 			break
-		x = _seg(f, x, y, String(line.get("label", "")) + ":", fs, UnderworldTheme.GOLD.lightened(0.15))
-		x = _seg(f, x + 10.0, y, String(line.get("from", "—")), fs, UnderworldTheme.TEXT_DIM)
+		x = _seg(f, x, y, String(line.get("label", "")) + ":", fs, UnderworldTheme.GOLD_BRIGHT)
+		x = _seg(f, x + 10.0, y, String(line.get("from", "—")), fs, UnderworldTheme.with_alpha(UnderworldTheme.IVORY, 0.62))
 		x = _arrow(x + 10.0, y - 8.0)
-		var good: bool = bool(line.get("improved", true))
-		x = _seg(f, x + 8.0, y, String(line.get("to", "")), fs, UnderworldTheme.JADE if good else UnderworldTheme.CRIMSON_BRIGHT)
+		var tone: String = BoonPresenter.stat_tone(line)
+		var to_col: Color = UnderworldTheme.STAT_UP
+		if tone == "lower":
+			to_col = UnderworldTheme.STAT_GOLD
+		elif tone == "decrease":
+			to_col = UnderworldTheme.STAT_DOWN
+		x = _seg(f, x + 8.0, y, String(line.get("to", "")), fs, to_col)
+		if tone == "lower":
+			# Positive value, but below what you carry: small coral chevron, value stays gold.
+			x = _down_chevron(x + 6.0, y - 9.0)
 		x += 34.0
 		shown += 1
 	if mode == "offer" and not current_entry.is_empty():
 		var cur: Resource = current_entry.get("boon") as Resource
 		if cur != null and cur != boon:
 			var note: String = "Replaces %s" % BoonPresenter.display_name(cur)
-			var nw: float = f.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 19).x
+			var nw: float = f.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 21).x
 			var nx: float = maxf(x, size.x - 40.0 - nw)
 			if nx + nw < size.x - 20.0:
-				_seg(f, nx, y, note, 19, UnderworldTheme.CRIMSON_BRIGHT.lightened(0.1))
+				_seg(f, nx, y, note, 21, UnderworldTheme.STAT_GOLD.lerp(UnderworldTheme.STAT_DOWN, 0.35))
+
+
+func _down_chevron(x: float, y: float) -> float:
+	var pts: PackedVector2Array = PackedVector2Array([Vector2(x, y - 4.0), Vector2(x + 12.0, y - 4.0), Vector2(x + 6.0, y + 5.0)])
+	draw_colored_polygon(pts, UnderworldTheme.STAT_DOWN)
+	draw_polyline(UnderworldTheme.closed(pts), UnderworldTheme.INK, 1.2, true)
+	return x + 12.0
 
 
 func _arrow(x: float, y: float) -> float:

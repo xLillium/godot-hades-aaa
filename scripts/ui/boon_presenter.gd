@@ -48,6 +48,12 @@ static func display_name(boon: Resource) -> String:
 	return str_field(boon, "display_name", str_field(boon, "boon_id", "Unknown Blessing").capitalize())
 
 
+static func is_duo(boon: Resource) -> bool:
+	if boon == null:
+		return false
+	return bool(boon.get("is_duo")) or god_id(boon) == "duo" or slot(boon) == "duo"
+
+
 static func god_id(boon: Resource) -> String:
 	return str_field(boon, "god_id", "zeus").to_lower()
 
@@ -164,13 +170,31 @@ static func comparison_lines(current_boon: Resource, current_rarity: String, cur
 			if String(cs.get("label", "")) == label:
 				from_text = String(cs.get("text", "—"))
 				from_val = float(cs.get("value", 0.0))
+		var to_val: float = float(ns.get("value", 0.0))
 		lines.append({
 			"label": label,
 			"from": from_text,
 			"to": String(ns.get("text", "")),
-			"improved": float(ns.get("value", 0.0)) >= from_val
+			"to_value": to_val,
+			"from_value": from_val,
+			"improved": to_val >= from_val
 		})
 	return lines
+
+
+static func stat_tone(line: Dictionary) -> String:
+	## "gain"     — new value is a positive buff at least as strong as what you carry (emerald).
+	## "lower"    — still a positive buff, but weaker than the current slot boon (gold + chevron).
+	## "decrease" — the stat itself is a penalty / negative change (coral). Only case shown red.
+	var to_text: String = String(line.get("to", "")).strip_edges()
+	var to_val: float = float(line.get("to_value", 1.0))
+	if to_text.begins_with("-") or to_text.begins_with("−") or to_val < 0.0:
+		return "decrease"
+	if to_text.begins_with("x") and to_val < 1.0:
+		return "decrease"
+	if bool(line.get("improved", true)):
+		return "gain"
+	return "lower"
 
 
 static func status_tag(boon: Resource) -> String:

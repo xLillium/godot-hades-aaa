@@ -1,13 +1,15 @@
 extends Control
 
-## Monumental obsidian & gold title: inked underworld gate over a crimson Styx glow,
-## rising embers, shimmering STYXBORN wordmark, gamepad/keyboard/mouse menu.
+## Monumental obsidian & gold title: painted Tartarus gate key art (full-bleed, aspect-covered)
+## under a dark radial scrim, rising embers, shimmering STYXBORN wordmark, pad/keyboard/mouse menu.
+## Falls back to the inked procedural gate if the key art is missing.
 
 signal play_requested()
 signal settings_requested()
 signal quit_requested()
 
 const STAGE: Vector2 = Vector2(1920.0, 1080.0)
+const BACKDROP_PATH: String = "tiles/title_backdrop_tartarus.png"
 
 var _t: float = 0.0
 var _intro: float = 0.0
@@ -19,6 +21,7 @@ var _quit_btn: UnderworldButton = null
 var _title_font: Font = null
 var _dfont: Font = null
 var _bfont: Font = null
+var _backdrop: TextureRect = null
 
 
 func _ready() -> void:
@@ -29,6 +32,18 @@ func _ready() -> void:
 	_title_font = UnderworldTheme.title_font()
 	_dfont = UnderworldTheme.display_font()
 	_bfont = UnderworldTheme.body_font()
+	var key_art: Texture2D = AssetRegistry.get_texture(BACKDROP_PATH)
+	if key_art != null:
+		_backdrop = TextureRect.new()
+		_backdrop.name = "KeyArt"
+		_backdrop.texture = key_art
+		_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		# Drawn behind this Control's own _draw() so scrims + wordmark layer on top of it.
+		_backdrop.show_behind_parent = true
+		add_child(_backdrop)
+		_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_stage = Control.new()
 	_stage.name = "Stage"
 	_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -118,6 +133,50 @@ func _draw() -> void:
 	var w: float = size.x
 	var h: float = size.y
 	var off: Vector2 = _stage.position
+	if _backdrop != null:
+		_draw_key_art_scrim(w, h)
+	else:
+		_draw_procedural_backdrop(w, h, off)
+	UnderworldTheme.draw_ember_particles(self, Rect2(0.0, h * 0.2, w, h * 0.8), _t, 70, Color(1.0, 0.55, 0.2, 0.9), 5)
+	_draw_wordmark(off)
+	# Footer.
+	var foot: String = "An original underworld action roguelike  ·  v0.1"
+	draw_string(_bfont, Vector2(w - 40.0 - _bfont.get_string_size(foot, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20).x, h - 32.0), foot, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.with_alpha(UnderworldTheme.BONE, 0.72))
+	var hint: String = "Mouse  ·  Keyboard  ·  Gamepad"
+	draw_string(_bfont, Vector2(40.0, h - 32.0), hint, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.with_alpha(UnderworldTheme.BONE, 0.72))
+	# Menu backing: feathered obsidian cartouche with gold trim (no flat box).
+	var plinth: Rect2 = Rect2(off + Vector2(STAGE.x * 0.5 - 320.0, 612.0), Vector2(640.0, 316.0))
+	var ma: float = _menu.modulate.a
+	if ma > 0.01:
+		UnderworldTheme.draw_radial_glow(self, plinth.get_center(), 520.0, UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.9 * ma), 12)
+		UnderworldTheme.draw_ornate_frame(self, plinth, UnderworldTheme.with_alpha(Color(0.035, 0.028, 0.036, 1.0), 0.74 * ma), UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.9 * ma), 22.0, 2.0, true)
+		UnderworldTheme.draw_corner_filigree(self, plinth.grow(-14.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.85 * ma), 34.0)
+		UnderworldTheme.draw_greek_key(self, Rect2(plinth.position + Vector2(40.0, plinth.size.y - 26.0), Vector2(plinth.size.x - 80.0, 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.7 * ma), 1.4)
+
+
+func _draw_key_art_scrim(w: float, h: float) -> void:
+	## Darken the painted gate just enough that gold typography + menu read cleanly, while the
+	## Cerberus statues, braziers and Styx bridge stay vivid at the edges.
+	var cx: float = w * 0.5
+	var intro_a: float = 1.0 - pow(1.0 - minf(1.0, _intro * 1.6), 2.0)
+	# Fade-in from black.
+	if intro_a < 1.0:
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.0, 0.0, 0.0, 1.0 - intro_a))
+	# Top band (behind the wordmark) and bottom foot band.
+	UnderworldTheme.draw_quad_gradient(self, Rect2(0.0, 0.0, w, h * 0.5), Color(0.01, 0.008, 0.014, 0.78), Color(0.01, 0.008, 0.014, 0.0))
+	UnderworldTheme.draw_quad_gradient(self, Rect2(0.0, h * 0.72, w, h * 0.28), Color(0.01, 0.008, 0.014, 0.0), Color(0.01, 0.008, 0.014, 0.7))
+	# Central radial scrim under the title & menu column.
+	UnderworldTheme.draw_radial_glow(self, Vector2(cx, h * 0.38), w * 0.42, Color(0.008, 0.006, 0.012, 0.95), 14)
+	UnderworldTheme.draw_radial_glow(self, Vector2(cx, h * 0.72), w * 0.30, Color(0.008, 0.006, 0.012, 0.85), 12)
+	# Warm crimson Styx breath along the floor, breathing slowly.
+	var pulse: float = 0.85 + 0.15 * sin(_t * 1.3)
+	UnderworldTheme.draw_radial_glow(self, Vector2(cx, h + 80.0), 700.0 * pulse, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, 0.32), 12)
+	# Edge vignette.
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(0.0, 0.0, w * 0.12, h), Color(0.0, 0.0, 0.0, 0.55), Color(0.0, 0.0, 0.0, 0.0))
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(w * 0.88, 0.0, w * 0.12, h), Color(0.0, 0.0, 0.0, 0.0), Color(0.0, 0.0, 0.0, 0.55))
+
+
+func _draw_procedural_backdrop(w: float, h: float, off: Vector2) -> void:
 	var cx: float = w * 0.5
 	# Sky-to-Styx gradient.
 	UnderworldTheme.draw_quad_gradient(self, Rect2(0.0, 0.0, w, h * 0.55), Color(0.02, 0.018, 0.03, 1.0), Color(0.06, 0.03, 0.045, 1.0))
@@ -129,19 +188,6 @@ func _draw() -> void:
 	var pulse: float = 0.85 + 0.15 * sin(_t * 1.3)
 	UnderworldTheme.draw_radial_glow(self, Vector2(cx, h + 40.0), 820.0 * pulse, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, 0.9), 16)
 	_draw_gate(off)
-	UnderworldTheme.draw_ember_particles(self, Rect2(0.0, h * 0.2, w, h * 0.8), _t, 70, Color(1.0, 0.55, 0.2, 0.9), 5)
-	_draw_wordmark(off)
-	# Footer.
-	var foot: String = "An original underworld action roguelike  ·  v0.1"
-	draw_string(_bfont, Vector2(w - 40.0 - _bfont.get_string_size(foot, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20).x, h - 32.0), foot, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.with_alpha(UnderworldTheme.TEXT_DIM, 0.8))
-	var hint: String = "Mouse  ·  Keyboard  ·  Gamepad"
-	draw_string(_bfont, Vector2(40.0, h - 32.0), hint, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.with_alpha(UnderworldTheme.TEXT_DIM, 0.8))
-	# Menu backing plinth.
-	var plinth: Rect2 = Rect2(off + Vector2(STAGE.x * 0.5 - 320.0, 612.0), Vector2(640.0, 316.0))
-	var ma: float = _menu.modulate.a
-	if ma > 0.01:
-		UnderworldTheme.draw_ornate_frame(self, plinth, UnderworldTheme.with_alpha(Color(0.04, 0.032, 0.04, 1.0), 0.86 * ma), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, ma), 22.0, 2.0, true)
-		UnderworldTheme.draw_greek_key(self, Rect2(plinth.position + Vector2(40.0, plinth.size.y - 26.0), Vector2(plinth.size.x - 80.0, 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.7 * ma), 1.4)
 
 
 func _draw_gate(off: Vector2) -> void:

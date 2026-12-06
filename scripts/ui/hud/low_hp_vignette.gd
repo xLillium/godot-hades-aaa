@@ -3,6 +3,11 @@ extends Control
 ## Screen-edge Low-HP "crimson ink" vignette. Uses shaders/low_hp_vignette.gdshader when
 ## present (via AssetRegistry), else an inked, pulsing radial fallback drawn in `_draw()`.
 
+const SHADER_THRESHOLD: float = 0.4
+
+## danger_ratio in [0,1]: how loudly the crimson ink vignette shouts. HP <= 30% drives it into
+## the 0.75..1.0 band (pulsing), 30–45% ramps it in softly, above that it is off.
+var danger_ratio: float = 0.0
 var intensity: float = 0.0
 var hit_flash: float = 0.0
 var _target: float = 0.0
@@ -10,6 +15,7 @@ var _t: float = 0.0
 var _shader_rect: ColorRect = null
 var _mat: ShaderMaterial = null
 var _grad_tex: GradientTexture2D = null
+var _drawn: bool = false
 
 
 func _ready() -> void:
@@ -42,8 +48,18 @@ func _ready() -> void:
 
 
 func set_low_hp(ratio: float) -> void:
-	## ratio = current/max HP. Vignette ramps in below 35%.
-	_target = clampf((0.35 - ratio) / 0.3, 0.0, 1.0) if ratio > 0.0 else 1.0
+	## ratio = current/max HP.
+	_target = danger_for_ratio(ratio)
+
+
+static func danger_for_ratio(ratio: float) -> float:
+	if ratio <= 0.0:
+		return 1.0
+	if ratio <= 0.30:
+		return lerpf(0.75, 1.0, clampf((0.30 - ratio) / 0.30, 0.0, 1.0))
+	if ratio < 0.45:
+		return 0.75 * clampf((0.45 - ratio) / 0.15, 0.0, 1.0)
+	return 0.0
 
 
 func flash_hit(amount: float) -> void:
@@ -52,27 +68,39 @@ func flash_hit(amount: float) -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
-	intensity = move_toward(intensity, _target, delta * 1.8)
+	intensity = move_toward(intensity, _target, delta * 2.4)
 	hit_flash = move_toward(hit_flash, 0.0, delta * 3.0)
-	var pulse: float = 0.82 + 0.18 * sin(_t * (3.0 + 3.0 * intensity))
-	var shown: float = clampf(intensity * pulse + hit_flash * 0.6, 0.0, 1.0)
+	danger_ratio = _shown()
 	if _shader_rect != null:
-		_shader_rect.visible = shown > 0.01
+		_shader_rect.visible = danger_ratio > 0.01
 		if _shader_rect.visible:
-			_mat.set_shader_parameter("intensity", shown)
-	else:
+			# The shader's severity is 1 - hp_ratio / threshold, so feed it a virtual hp_ratio
+			# whose severity equals our intensity (it has no `intensity` uniform; it adds its own
+			# heartbeat on top).
+			_mat.set_shader_parameter("threshold", SHADER_THRESHOLD)
+			_mat.set_shader_parameter("hp_ratio", (1.0 - clampf(intensity, 0.0, 1.0)) * SHADER_THRESHOLD)
+			_mat.set_shader_parameter("damage_pulse", hit_flash)
+			_mat.set_shader_parameter("max_alpha", lerpf(0.72, 0.86, intensity))
+	if danger_ratio > 0.01 or _drawn:
+		_drawn = danger_ratio > 0.01
 		queue_redraw()
 
 
+func _shown() -> float:
+	# Strong heartbeat pulse that stays inside 0.75..1.0 when intensity is maxed in the danger band.
+	var pulse: float = 0.86 + 0.14 * sin(_t * (3.0 + 3.0 * intensity))
+	return clampf(intensity * pulse + hit_flash * 0.6, 0.0, 1.0)
+
+
 func _draw() -> void:
-	if _grad_tex == null:
-		return
-	var pulse: float = 0.82 + 0.18 * sin(_t * (3.0 + 3.0 * intensity))
-	var shown: float = clampf(intensity * pulse + hit_flash * 0.6, 0.0, 1.0)
+	var shown: float = danger_ratio
 	if shown <= 0.01:
 		return
 	var r: Rect2 = Rect2(Vector2.ZERO, size)
-	draw_texture_rect(_grad_tex, r.grow(size.x * 0.06), false, Color(1.0, 1.0, 1.0, shown))
+	if _grad_tex != null:
+		draw_texture_rect(_grad_tex, r.grow(size.x * 0.06), false, Color(1.0, 1.0, 1.0, shown))
+	# Jagged scarlet ink teeth along every screen edge (ref plates 01/08), on top of either path.
+	_draw_jagged_edges(shown)
 	# Inked crimson brush-strokes clawing in from the corners.
 	var ink: Color = Color(0.32, 0.0, 0.03, 0.85 * shown)
 	var corners: Array[Vector2] = [Vector2.ZERO, Vector2(size.x, 0.0), Vector2(size.x, size.y), Vector2(0.0, size.y)]
@@ -88,8 +116,37 @@ func _draw() -> void:
 			var p_perp: Vector2 = Vector2(-dir.y, dir.x)
 			var pts: PackedVector2Array = PackedVector2Array([c + p_perp * w, c + dir * reach * 0.6 + p_perp * w * 0.4, c + dir * reach, c + dir * reach * 0.6 - p_perp * w * 0.3, c - p_perp * w])
 			draw_colored_polygon(pts, ink)
-	# Bottom-left blood pool behind the HP cluster (as in reference plate 01).
-	var pool_c: Vector2 = Vector2(220.0, size.y - 40.0)
-	for j: int in range(6):
-		var rr: float = 260.0 - float(j) * 34.0
-		draw_circle(pool_c, rr, Color(0.75, 0.02, 0.04, 0.07 * shown))
+	# Bottom-left blood pool behind the HP cluster (as in reference plate 01), band-free.
+	UnderworldTheme.draw_radial_glow(self, Vector2(220.0, size.y - 40.0), 280.0, Color(0.75, 0.02, 0.04, 0.55 * shown), 8)
+
+
+func _draw_jagged_edges(shown: float) -> void:
+	var ink: Color = Color(0.62, 0.02, 0.05, 0.55 * shown)
+	var deep: Color = Color(0.22, 0.0, 0.02, 0.7 * shown)
+	var edges: Array[Array] = [
+		[Vector2.ZERO, Vector2(size.x, 0.0), Vector2(0.0, 1.0)],
+		[Vector2(0.0, size.y), Vector2(size.x, size.y), Vector2(0.0, -1.0)],
+		[Vector2.ZERO, Vector2(0.0, size.y), Vector2(1.0, 0.0)],
+		[Vector2(size.x, 0.0), Vector2(size.x, size.y), Vector2(-1.0, 0.0)]
+	]
+	for ei: int in range(edges.size()):
+		var a: Vector2 = edges[ei][0] as Vector2
+		var b: Vector2 = edges[ei][1] as Vector2
+		var inward: Vector2 = edges[ei][2] as Vector2
+		var length: float = a.distance_to(b)
+		var teeth: int = maxi(8, int(length / 70.0))
+		var outer: PackedVector2Array = PackedVector2Array([a])
+		var inner: PackedVector2Array = PackedVector2Array([a])
+		for k: int in range(teeth + 1):
+			var t: float = float(k) / float(teeth)
+			var p: Vector2 = a.lerp(b, t)
+			# Deterministic jitter per tooth, gently breathing.
+			var h: float = fposmod(sin(float(k * 37 + ei * 101) * 12.9898) * 43758.5453, 1.0)
+			var mid: float = 1.0 - absf(t - 0.5) * 1.2
+			var reach: float = (26.0 + 58.0 * h) * (0.55 + 0.45 * shown) * (0.6 + 0.4 * mid) + sin(_t * 2.6 + float(k)) * 4.0
+			outer.append(p + inward * reach)
+			inner.append(p + inward * reach * 0.45)
+		outer.append(b)
+		inner.append(b)
+		draw_colored_polygon(outer, ink)
+		draw_colored_polygon(inner, deep)

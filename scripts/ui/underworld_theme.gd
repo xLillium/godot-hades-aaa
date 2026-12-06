@@ -30,6 +30,10 @@ const STYX_GREEN: Color = Color(0.10, 0.42, 0.29, 1.0)
 const DARKNESS_VIOLET: Color = Color(0.66, 0.36, 1.0, 1.0)
 const HEAL_GREEN: Color = Color(0.45, 1.0, 0.45, 1.0)
 const BACKDROP: Color = Color(0.02, 0.015, 0.025, 0.82)
+const IVORY: Color = Color(0.961, 0.937, 0.886, 1.0) # #f5efe2 — crisp card body text
+const STAT_UP: Color = Color(0.431, 1.0, 0.667, 1.0) # #6effaa — emerald gain
+const STAT_GOLD: Color = Color(1.0, 0.878, 0.478, 1.0) # #ffe07a — positive but below current
+const STAT_DOWN: Color = Color(1.0, 0.42, 0.37, 1.0) # coral — genuine decrease only
 
 # --- Rarity frames -----------------------------------------------------------------------
 const RARITY_ORDER: Array[String] = ["Common", "Rare", "Epic", "Heroic", "Legendary", "Duo"]
@@ -40,6 +44,15 @@ const RARITY_COLORS: Dictionary = {
 	"Heroic": Color(1.0, 0.30, 0.44, 1.0),
 	"Legendary": Color(1.0, 0.62, 0.12, 1.0),
 	"Duo": Color(0.78, 1.0, 0.28, 1.0)
+}
+## High-luminance rarity text tints for reading on obsidian cards (frames keep RARITY_COLORS).
+const RARITY_TEXT_COLORS: Dictionary = {
+	"Common": Color(0.902, 0.835, 0.722, 1.0), # #e6d5b8
+	"Rare": Color(0.478, 0.769, 1.0, 1.0), # #7ac4ff
+	"Epic": Color(0.839, 0.6, 1.0, 1.0), # #d699ff
+	"Heroic": Color(1.0, 0.478, 0.596, 1.0), # #ff7a98
+	"Legendary": Color(1.0, 0.76, 0.36, 1.0),
+	"Duo": Color(0.431, 1.0, 0.918, 1.0) # #6effea
 }
 const RARITY_MULT: Dictionary = {
 	"Common": 1.0, "Rare": 1.3, "Epic": 1.6, "Heroic": 1.9, "Legendary": 2.2, "Duo": 1.5
@@ -111,6 +124,28 @@ static func rarity_color(rarity: String) -> Color:
 	if RARITY_COLORS.has(rarity):
 		return RARITY_COLORS[rarity] as Color
 	return RARITY_COLORS["Common"] as Color
+
+
+static func rarity_text_color(rarity: String) -> Color:
+	if RARITY_TEXT_COLORS.has(rarity):
+		return RARITY_TEXT_COLORS[rarity] as Color
+	return RARITY_TEXT_COLORS["Common"] as Color
+
+
+static func portrait_texture(speaker_id: String) -> Texture2D:
+	## Painted bust lookup. Accepts "athena", "portrait_athena" or a full res:// path and
+	## tries both on-disk naming schemes (portraits/portrait_<id>.png and portraits/<id>.png).
+	var id: String = speaker_id.strip_edges()
+	if id.is_empty():
+		return null
+	if id.begins_with("res://"):
+		return AssetRegistry.get_texture(id)
+	id = id.to_lower().get_file().trim_suffix(".png").trim_prefix("portrait_")
+	for candidate: String in ["portraits/portrait_%s.png" % id, "portraits/%s.png" % id]:
+		var tex: Texture2D = AssetRegistry.get_texture(candidate)
+		if tex != null:
+			return tex
+	return null
 
 
 static func rarity_mult(rarity: String) -> float:
@@ -419,14 +454,82 @@ static func draw_quad_hgradient(ci: CanvasItem, r: Rect2, left: Color, right: Co
 
 
 static func draw_radial_glow(ci: CanvasItem, center: Vector2, radius: float, color: Color, rings: int = 10) -> void:
-	if radius <= 1.0:
+	## Smooth radial bloom. Keeps the alpha profile of the old stacked-circle glow (`rings`
+	## still controls how dense the core is) but renders it as one vertex-coloured annulus mesh,
+	## so there are no stepped concentric bands.
+	if radius <= 1.0 or color.a <= 0.001:
 		return
 	var n: int = maxi(rings, 2)
-	for i: int in range(n):
-		var t: float = float(i) / float(n)
-		var rr: float = radius * (1.0 - t * 0.92)
-		var a: float = color.a * (0.06 + 0.10 * t)
-		ci.draw_circle(center, rr, with_alpha(color, a))
+	_ensure_glow_mesh()
+	var steps: int = GLOW_RADIAL_STEPS
+	var segs: int = GLOW_SEGMENTS
+	var gap: float = 0.92 / float(n)
+	var pts: PackedVector2Array = PackedVector2Array()
+	var cols: PackedColorArray = PackedColorArray()
+	pts.resize((steps + 1) * segs)
+	cols.resize((steps + 1) * segs)
+	for k: int in range(steps + 1):
+		var s: float = float(k) / float(steps)
+		# Composite coverage of n soft-edged discs at normalised radius s.
+		var keep: float = 1.0
+		for i: int in range(n):
+			var t: float = float(i) / float(n)
+			var rr: float = 1.0 - t * 0.92
+			var cov: float = clampf((rr - s) / gap + 0.5, 0.0, 1.0)
+			keep *= 1.0 - color.a * (0.06 + 0.10 * t) * cov
+		var a: float = (1.0 - keep) * (1.0 - smoothstep(0.82, 1.0, s))
+		var c: Color = Color(color.r, color.g, color.b, a)
+		var rad: float = radius * s
+		for j: int in range(segs):
+			var idx: int = k * segs + j
+			pts[idx] = center + _glow_dirs[j] * rad
+			cols[idx] = c
+	RenderingServer.canvas_item_add_triangle_array(ci.get_canvas_item(), _glow_indices, pts, cols)
+
+
+const GLOW_RADIAL_STEPS: int = 22
+const GLOW_SEGMENTS: int = 48
+static var _glow_dirs: PackedVector2Array = PackedVector2Array()
+static var _glow_indices: PackedInt32Array = PackedInt32Array()
+
+
+static func _ensure_glow_mesh() -> void:
+	if not _glow_dirs.is_empty():
+		return
+	for j: int in range(GLOW_SEGMENTS):
+		_glow_dirs.append(Vector2.from_angle(TAU * float(j) / float(GLOW_SEGMENTS)))
+	for k: int in range(GLOW_RADIAL_STEPS):
+		for j: int in range(GLOW_SEGMENTS):
+			var j2: int = (j + 1) % GLOW_SEGMENTS
+			var a: int = k * GLOW_SEGMENTS + j
+			var b: int = k * GLOW_SEGMENTS + j2
+			var c: int = (k + 1) * GLOW_SEGMENTS + j
+			var d: int = (k + 1) * GLOW_SEGMENTS + j2
+			_glow_indices.append_array(PackedInt32Array([a, c, b, b, c, d]))
+
+
+static func draw_corner_filigree(ci: CanvasItem, r: Rect2, color: Color, arm: float = 46.0) -> void:
+	## Ornate gold corner brackets: inked L-arm, double scroll curl and leaf tip on each corner.
+	var corners: Array[Vector2] = [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+	var dirs: Array[Vector2] = [Vector2(1.0, 1.0), Vector2(-1.0, 1.0), Vector2(-1.0, -1.0), Vector2(1.0, -1.0)]
+	for i: int in range(4):
+		var c: Vector2 = corners[i]
+		var d: Vector2 = dirs[i]
+		var hx: Vector2 = Vector2(d.x, 0.0)
+		var vy: Vector2 = Vector2(0.0, d.y)
+		var l_pts: PackedVector2Array = PackedVector2Array([c + hx * arm, c, c + vy * arm])
+		ci.draw_polyline(l_pts, INK, 7.0, true)
+		ci.draw_polyline(l_pts, color, 3.0, true)
+		var inner: PackedVector2Array = PackedVector2Array([c + d * 9.0 + hx * arm * 0.62, c + d * 9.0, c + d * 9.0 + vy * arm * 0.62])
+		ci.draw_polyline(inner, with_alpha(color.darkened(0.2), color.a * 0.9), 1.5, true)
+		# Scroll curls riding each arm.
+		for axis: Vector2 in [hx, vy]:
+			var curl_c: Vector2 = c + axis * (arm + 8.0) + (d - axis) * 6.0
+			var base_ang: float = (d - axis).angle()
+			ci.draw_arc(curl_c, 7.0, base_ang + PI * 0.2, base_ang + PI * 1.7, 12, INK, 5.0, true)
+			ci.draw_arc(curl_c, 7.0, base_ang + PI * 0.2, base_ang + PI * 1.7, 12, color, 2.2, true)
+		draw_diamond(ci, c + d * 15.0, Vector2(6.0, 6.0), color.lightened(0.15), INK, 1.5)
+		draw_leaf(ci, c + d * 20.0, d.normalized(), 22.0, 6.0, with_alpha(color, color.a * 0.85))
 
 
 static func draw_diamond(ci: CanvasItem, center: Vector2, half: Vector2, fill: Color, border: Color, border_w: float = 3.0) -> void:
