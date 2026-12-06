@@ -3,6 +3,7 @@ extends StaticBody2D
 
 const BRAZIER_FOOT := Vector2(43, 16)
 const LIGHT_RADIUS := 260.0
+const BASE_FACTOR := 0.55
 const CAP_LIGHT := preload("res://scripts/world/pillar_cap.gdshader")
 static var _cap_material: ShaderMaterial
 
@@ -40,7 +41,7 @@ func _ready() -> void:
 	collision_mask = 0
 	disable_mode = CollisionObject2D.DISABLE_MODE_KEEP_ACTIVE
 	var collider: CollisionPolygon2D = CollisionPolygon2D.new()
-	collider.polygon = PackedVector2Array([Vector2(-45, 0), Vector2(0, -24), Vector2(45, 0), Vector2(0, 24)])
+	collider.polygon = ChamberBuilder.diamond(Vector2.ZERO, BASE_FACTOR)
 	add_child(collider)
 	clock = position.x * 0.01
 	stone_tint = Color(1.18, 1.10, 1.00)

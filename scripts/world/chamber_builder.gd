@@ -5,6 +5,7 @@ const OPAQUE_FLOOR := preload("res://scripts/world/opaque_floor.gdshader")
 const PAINT_SIZE := Vector2i(2048, 1280)
 # Include the backdrop beyond the camera's maximum follow offset and shake.
 const BAKE_WORLD_SCALE := 1.24
+const CARDINALS: Array[Vector2i] = [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 var index: int
 var biome_id: String
 var rows: Array
@@ -28,6 +29,7 @@ func build(room_index: int) -> void:
 	rows = StyxChamberData.LAYOUTS[index]
 	if biome_id == "asphodel":
 		rows = _space_volcanic_pillars(rows)
+	var trap_headings := _place_interior_traps()
 	grid.region = Rect2i(0, 0, 11, 11)
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
 	grid.update()
@@ -78,15 +80,9 @@ func build(room_index: int) -> void:
 				"^", ">":
 					var trap: TrapHazard = TrapHazard.new()
 					trap.kind = "dart" if symbol == ">" else "spikes"
-					trap.direction = Vector2(-1, -0.52).normalized() if x > 5 else Vector2(1, -0.52).normalized()
+					trap.direction = trap_headings[Vector2i(x, y)]
 					trap.ceremonial = StyxChamberData.is_sanctum(index)
 					trap.position = point
-					if symbol == ">":
-						if y == 0:
-							trap.direction = Vector2(-1, 0.524).normalized()
-						elif x == 0:
-							trap.direction = Vector2(1, 0.524).normalized()
-						trap.position -= trap.direction * 32.0
 					actors.add_child(trap)
 					traps.append(trap)
 				"@", "s":
@@ -119,6 +115,49 @@ func build(room_index: int) -> void:
 	if DisplayServer.get_name() != "headless":
 		_bake_chamber()
 	_bind_dialogue.call_deferred()
+
+
+func _place_interior_traps() -> Dictionary[Vector2i, Vector2]:
+	var authored := rows
+	rows = rows.duplicate()
+	var headings: Dictionary[Vector2i, Vector2] = {}
+	for y: int in 11:
+		for x: int in 11:
+			var kind := StyxChamberData.glyph(authored, x, y)
+			if kind not in ["^", ">"]:
+				continue
+			var origin := Vector2i(x, y)
+			var cell := _nearest_trap_cell(origin)
+			rows[y][x] = "."
+			if cell.x < 0:
+				continue
+			rows[cell.y][cell.x] = kind
+			var direction := Vector2(-1 if x > 5 else 1, -0.524)
+			if kind == ">" and (y == 0 or x == 0):
+				direction = Vector2(-1 if y == 0 else 1, 0.524)
+			headings[cell] = direction.normalized()
+	return headings
+
+
+func _nearest_trap_cell(origin: Vector2i) -> Vector2i:
+	var authored_point := StyxChamberData.project(origin.x, origin.y)
+	var best := Vector2i(-1, -1)
+	var nearest := INF
+	for y: int in range(2, 9):
+		for x: int in range(2, 9):
+			var cell := Vector2i(x, y)
+			var distance := StyxChamberData.project(x, y).distance_squared_to(authored_point)
+			if distance >= nearest or (cell != origin and StyxChamberData.glyph(rows, x, y) != "."):
+				continue
+			var clear := true
+			for step: Vector2i in CARDINALS:
+				if StyxChamberData.glyph(rows, x + step.x, y + step.y) in ["~", "#", " "]:
+					clear = false
+					break
+			if clear:
+				best = cell
+				nearest = distance
+	return best
 
 
 func _space_volcanic_pillars(layout: Array) -> Array:
@@ -272,20 +311,37 @@ func clip_ground_area(quad: PackedVector2Array) -> Array[PackedVector2Array]:
 		bounds = bounds.expand(vertex)
 		var id := StyxChamberData.cell(vertex)
 		cells = cells.merge(Rect2i(id, Vector2i.ONE))
-	# In a room without pits most warnings need just one convex surface.
-	var crosses_pit := false
+	# Only subdivide where the warning can touch a bank or a pillar plinth.
+	var crosses_obstacle := false
 	for bank: Rect2 in _chasm_bounds:
 		if bounds.intersects(bank):
-			crosses_pit = true
+			crosses_obstacle = true
 			break
-	if not crosses_pit:
+	if not crosses_obstacle:
+		var half := StyxChamberData.HALF * StyxPillar.BASE_FACTOR
+		for pillar: StyxPillar in pillars:
+			if bounds.intersects(Rect2(pillar.position - half, 2.0 * half)):
+				crosses_obstacle = true
+				break
+	if not crosses_obstacle:
 		return Geometry2D.intersect_polygons(quad, _floor_boundary)
 	var patches: Array[PackedVector2Array] = []
 	cells = cells.intersection(grid.region)
 	for y: int in range(cells.position.y, cells.end.y):
 		for x: int in range(cells.position.x, cells.end.x):
-			if StyxChamberData.glyph(rows, x, y) != "~":
-				patches.append_array(Geometry2D.intersect_polygons(quad, diamond(StyxChamberData.project(x, y))))
+			var glyph := StyxChamberData.glyph(rows, x, y)
+			if glyph == "~":
+				continue
+			var point := StyxChamberData.project(x, y)
+			var tile := diamond(point)
+			if glyph == "#":
+				var plinth := diamond(point, StyxPillar.BASE_FACTOR)
+				for i: int in 4:
+					var j := (i + 1) % 4
+					var strip := PackedVector2Array([tile[i], tile[j], plinth[j], plinth[i]])
+					patches.append_array(Geometry2D.intersect_polygons(quad, strip))
+			else:
+				patches.append_array(Geometry2D.intersect_polygons(quad, tile))
 	return patches
 
 

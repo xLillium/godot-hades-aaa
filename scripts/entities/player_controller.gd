@@ -21,6 +21,7 @@ var wrath: float = 0.0
 var dash_charges: int = 2
 var max_charges: int = 2
 var rig: StyxActorRig
+const FOOT_SORT_BIAS := Vector2(0, 6)
 var _scripted: bool = false
 var _move_input: Vector2
 var _aim_world: Vector2
@@ -71,9 +72,15 @@ func _ready() -> void:
 	_probe.shape = circle
 	_probe.collision_mask = 3
 	_probe.exclude = [get_rid()]
+	# Let Kaelen win near-ties at the feet while taller foreground props still occlude him.
+	y_sort_enabled = true
+	var sort_anchor := Node2D.new()
+	sort_anchor.position = FOOT_SORT_BIAS
+	add_child(sort_anchor)
 	rig = StyxActorRig.new()
 	rig.identity = "kaelen"
-	add_child(rig)
+	rig.position = -FOOT_SORT_BIAS
+	sort_anchor.add_child(rig)
 	_refresh_room_lighting()
 	max_charges = SaveManager.get_dash_charge_count()
 	dash_charges = max_charges
@@ -97,7 +104,7 @@ func enter_room(where: Vector2, new_life: bool) -> void:
 	_last_floor = where
 	# A new chamber accepts a fresh button press while held movement continues.
 	_script_actions.clear()
-	rig.position = Vector2.ZERO
+	rig.position = -FOOT_SORT_BIAS
 	rig.impact_frames = 0
 	rig.pose(Vector2.ZERO, aim, 0.0, false, 0.0)
 	_refresh_room_lighting()
@@ -256,7 +263,7 @@ func _tick(dt: float) -> void:
 			var ghost_pose := Transform2D.IDENTITY
 			var ghost_art: Texture2D
 			if rig.sprite != null:
-				ghost_pose = rig.transform * rig.sprite.transform
+				ghost_pose = rig.sprite.get_relative_transform_to_parent(self)
 				if rig.sprite.flip_h:
 					ghost_pose.x = -ghost_pose.x
 				ghost_art = rig.sprite.texture
@@ -401,8 +408,8 @@ func _finish_dash() -> void:
 				break
 		var correction: Vector2 = global_position - landing
 		global_position = landing
-		rig.position = correction
-		create_tween().tween_property(rig, "position", Vector2.ZERO, 0.065)
+		rig.position = correction - FOOT_SORT_BIAS
+		create_tween().tween_property(rig, "position", -FOOT_SORT_BIAS, 0.065)
 	collision_mask = 3
 	if state == "dash":
 		state = "idle"

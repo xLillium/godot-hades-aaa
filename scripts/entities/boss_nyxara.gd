@@ -57,9 +57,8 @@ func _health_changed() -> void:
 		invulnerable = true
 		clock = transition_duration
 		warning_edge = PHASE_TWO_EDGE
-		_nova_wave = StyxAttackWarning.paint(self, chamber, global_position, facing, StyxAttackWarning.Shape.DISC,
-				nova_radius * 0.60, 0.0, 0.0, PHASE_TWO_FILL, warning_edge)
-		_nova_wave.begin_nova_wave()
+		_nova_wave = StyxAttackWarning.paint(self, chamber, global_position, facing,
+				StyxAttackWarning.Shape.PHASE_SIGIL, 144.0, 0.0, 0.0, PHASE_TWO_FILL, warning_edge)
 		_pattern_index = 0
 		_chain_left = 0
 		impulse = Vector2.ZERO
@@ -95,7 +94,7 @@ func _brain(dt: float) -> void:
 			_nova_time = minf(1.0, _nova_time + dt / 0.82)
 			if is_instance_valid(_nova_wave):
 				_nova_wave.charge(_nova_time)
-			var d: float = _nova_center.distance_to(hero.global_position)
+			var d := StyxAttackWarning.floor_distance(_nova_center, hero.global_position)
 			if not did_hit and d >= prev - 16.0 and d <= _nova_time * nova_radius + 16.0:
 				did_hit = true
 				hero.take_damage(28, _nova_center.direction_to(hero.global_position)*430.0, TITLE)

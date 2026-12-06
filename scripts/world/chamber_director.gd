@@ -84,6 +84,7 @@ func load_chamber_by_id(id: String) -> void:
 	_prompt = null
 	EventBus.interact_prompt_changed.emit(false,"", Vector2.ZERO)
 	boss = null
+	camera_rig.boss_subject = null
 	wave_index = 0
 	_wave_wait = 0.4
 	room_clear = index == 0
@@ -102,6 +103,8 @@ func load_chamber_by_id(id: String) -> void:
 		player.reparent(chamber.actors)
 		player.enter_room(chamber.to_global(chamber.arrival), new_life)
 	camera_rig.room_bias = Vector2(-52, -94) if index == 0 else Vector2.ZERO
+	if chamber.biome_id == "fury":
+		camera_rig.room_bias.y = -68.0
 	camera_rig.follow(player)
 	for n: Node in chamber.actors.get_children():
 		if n is ChamberInteractable:
@@ -139,7 +142,7 @@ func _physics_process(dt: float) -> void:
 		var request: Dictionary = _pending[i]
 		request.time = float(request.time)-dt
 		var seal: Line2D = request.seal as Line2D
-		seal.scale = Vector2(1, 0.54)*(0.72+0.28*clampf(float(request.time)/spawn_warning_sec, 0, 1))
+		seal.scale = StyxAttackWarning.FLOOR_SCALE * (0.72 + 0.28 * clampf(float(request.time) / spawn_warning_sec, 0.0, 1.0))
 		if float(request.time)<=0.0:
 			seal.queue_free()
 			_spawn(String(request.kind), request.point)
@@ -164,6 +167,8 @@ func _physics_process(dt: float) -> void:
 
 func _queue_spawn(kind: String, at: Vector2, delay: float = 0.0) -> void:
 	var p: Vector2 = chamber.nearest_floor(at)
+	if kind == "nyxara":
+		p = chamber.nearest_floor(StyxChamberData.project(5.5, 5.8), true, 31.0)
 	# Keep authored portals legible when several enemies share one.
 	var neighbors: int = 0
 	for request: Dictionary in _pending:
@@ -183,7 +188,7 @@ func _queue_spawn(kind: String, at: Vector2, delay: float = 0.0) -> void:
 	seal.position = p
 	seal.z_as_relative = false
 	seal.z_index = 2
-	seal.scale.y = 0.54
+	seal.scale = StyxAttackWarning.FLOOR_SCALE
 	chamber.actors.add_child(seal)
 	_pending.append({"kind":kind,"point":p,"time":spawn_warning_sec+delay,"seal":seal})
 	EventBus.vfx_requested.emit("spawn_portal", seal.global_position, Vector2.UP, seal.default_color, 0.65)
@@ -209,6 +214,8 @@ func _spawn(kind: String, at: Vector2) -> void:
 	foe.config = player.config
 	foe.position = at
 	chamber.actors.add_child(foe)
+	if foe == boss:
+		camera_rig.boss_subject = boss
 
 
 func spawn_test_swarm(count: int) -> void:

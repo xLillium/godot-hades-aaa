@@ -2,10 +2,11 @@ class_name StyxAttackWarning
 extends MeshInstance2D
 
 ## One ground mesh per attack. Only the shader clock changes during windup.
-enum Shape { DISC, CONE, LANE, PLATE }
+enum Shape { DISC, CONE, LANE, PLATE, PHASE_SIGIL }
+const FLOOR_SCALE := Vector2(1.0, 0.50)
 const MAX_OPACITY := 0.52
 const ORIGIN_RADIUS := 26.0
-const DEFAULT_EDGE := Color("#fff0c2")
+const DEFAULT_EDGE := Color("#ffe49c")
 var _ink: ShaderMaterial
 const FLOOR_RUNE := preload("res://scripts/entities/floor_rune.gdshader")
 var _room: ChamberBuilder
@@ -15,7 +16,10 @@ var _source_offset := Vector2.ZERO
 
 static func paint(host: Node2D, room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color, edge: Color = DEFAULT_EDGE) -> StyxAttackWarning:
 	var warning := StyxAttackWarning.new()
-	if is_instance_valid(room) and is_instance_valid(room.warning_layer):
+	if shape == Shape.PHASE_SIGIL:
+		host.add_child(warning)
+		warning.self_modulate.a = MAX_OPACITY
+	elif is_instance_valid(room) and is_instance_valid(room.warning_layer):
 		room.warning_layer.add_child(warning)
 	else:
 		host.get_parent().add_child(warning)
@@ -30,6 +34,13 @@ func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape
 	z_index = 2
 	global_position = origin
 	global_rotation = heading.angle() if shape in [Shape.CONE, Shape.LANE] else 0.0
+	if shape in [Shape.DISC, Shape.PHASE_SIGIL]:
+		scale = FLOOR_SCALE
+	if edge == DEFAULT_EDGE and is_instance_valid(room):
+		if room.biome_id == "sanctum":
+			edge = Color("#ff4f7e")
+		elif room.biome_id == "asphodel":
+			edge = Color("#ff4d88") if shape == Shape.DISC else Color("#ffe8a0")
 	# Geometry is in world pixels so the feather width stays consistent at every attack range.
 	var half_arc := deg_to_rad(arc * 0.5)
 	var pad := 8.0
@@ -54,6 +65,10 @@ func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape
 	_build_surface()
 
 
+static func floor_distance(a: Vector2, b: Vector2) -> float:
+	return ((b - a) / FLOOR_SCALE).length()
+
+
 func follow_origin(at: Vector2) -> void:
 	if global_position.distance_squared_to(at) > 1.0:
 		global_position = at
@@ -68,7 +83,7 @@ func follow_caster(at: Vector2, heading: Vector2) -> void:
 		return
 	_source_offset = local
 	_ink.set_shader_parameter("source_offset", local)
-	_ink.set_shader_parameter("source_axis", heading)
+	_ink.set_shader_parameter("source_axis", (heading / FLOOR_SCALE).normalized())
 	_build_surface()
 
 

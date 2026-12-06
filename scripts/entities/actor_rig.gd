@@ -57,6 +57,7 @@ var hit_recoil: float = 0.0
 var _impact_direction: Vector2
 var _flash_tween: Tween
 const ENEMY_FLASH_TIME := 0.075
+const ENEMY_FLASH_PEAK := 0.58
 const RECOIL_TIME := 0.13
 # Horizontal head registration on the 256px rest/strike paintings.
 const HEAD_X := {
@@ -294,7 +295,7 @@ func _ground_shadow(side: float) -> void:
 	var axis := lead - rear
 	_shadow.rotation = axis.angle()
 	var width := maxf(axis.length() + 18.0 * stature, 44.0 * stature) * 1.25
-	_shadow.scale = Vector2(width, clampf(width * 0.34, 18.0, 42.0)) * (1.0 - 0.15 * _dash_lift) / 64.0
+	_shadow.scale = StyxContactShadow.FOOTPRINT_SCALE * width * (1.0 - 0.15 * _dash_lift) / 64.0
 	_shadow.modulate.a = 1.0 - 0.24 * _dash_lift
 
 
@@ -309,11 +310,11 @@ func hit_flash(direction: Vector2 = Vector2.ZERO) -> void:
 		_impact_direction = -facing if direction.is_zero_approx() else direction.normalized()
 		if _flash_tween != null:
 			_flash_tween.kill()
-		_set_flash(1.0)
+		_set_flash(ENEMY_FLASH_PEAK)
 		# Room hit-stop disables physics processing. Keep the 75ms flash clock
 		# running across those held poses, while respecting an actual menu pause.
 		_flash_tween = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_STOP)
-		_flash_tween.tween_method(_set_flash, 1.0, 0.0, ENEMY_FLASH_TIME)
+		_flash_tween.tween_method(_set_flash, ENEMY_FLASH_PEAK, 0.0, ENEMY_FLASH_TIME)
 	else:
 		_set_flash(0.65)
 
