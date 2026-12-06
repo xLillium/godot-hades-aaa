@@ -1,21 +1,44 @@
 class_name StyxDepth
 extends Node2D
 
+## The live liquid layer under the baked floor. The bake leaves open water and lava
+## transparent, so this single quad animates through every opening.
+
 const PIGMENT := preload("res://scripts/world/depth_pigment.gdshader")
 var volcanic: bool
 var biome: String
 var room_index: int
+var hero_pit: Vector2
+var hero_strength: float = 0.0
+var linear_canvas: bool = true
 
 
 func _ready() -> void:
-	show_behind_parent = true
 	texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	var glaze := ShaderMaterial.new()
 	glaze.shader = PIGMENT
+	glaze.set_shader_parameter("linear_canvas", linear_canvas)
 	glaze.set_shader_parameter("molten", volcanic)
 	glaze.set_shader_parameter("elysium", biome == "sanctum")
 	glaze.set_shader_parameter("shore_extent", StyxChamberData.HALF * 11.0)
 	glaze.set_shader_parameter("slag_offset", Vector2(181, -327) if room_index == 3 else Vector2(-264, 92))
+	glaze.set_shader_parameter("hero_pit", hero_pit)
+	glaze.set_shader_parameter("hero_strength", hero_strength)
+	var fog := Vector3(0.07, 0.27, 0.24)
+	var fog_amount := 0.55
+	match biome:
+		"hub":
+			fog = Vector3(0.12, 0.11, 0.22)
+			fog_amount = 0.42
+		"sanctum":
+			fog = Vector3(0.47, 0.70, 0.66)
+			fog_amount = 0.36
+		"fury":
+			fog = Vector3(0.20, 0.10, 0.30)
+		"asphodel":
+			fog_amount = 0.30
+	glaze.set_shader_parameter("abyss_mist", fog)
+	glaze.set_shader_parameter("mist_amount", fog_amount)
 	material = glaze
 
 

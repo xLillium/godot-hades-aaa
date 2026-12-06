@@ -1,36 +1,42 @@
 class_name TartarusAtmosphere
 extends Node2D
 
-## Drifting Tartarus air: warm embers, grey ash flecks and slow emerald Styx wisps.
-## Three CPU particle layers (<= 85 particles total) re-centred on the camera every frame, so the
-## whole chamber always feels alive without costing frame time. Embers are tiny and ash is dim so
-## the protagonist, telegraphs and projectiles keep priority.
+## Drifting underworld air, tuned per biome: embers, ash flecks, low wisps (Styx mist or volcanic
+## heat) and fine dust motes. Four CPU particle layers (<= 140 particles) re-centred on the camera
+## every frame. Everything is tiny or faint so the hero, telegraphs and projectiles keep priority.
 
 const AREA_SIZE: Vector2 = Vector2(2800.0, 1700.0)
-## Peak (feathered, radial) alpha of a single mist wisp; additive layers never stack past a faint haze.
-const WISP_PEAK_ALPHA: float = 0.045
 ## Mist wisps spawn on a ring this far from the screen centre (the protagonist) and drift only ~200 px, so
 ## they stay peripheral and never hover over the hero's chest.
 const WISP_RING_RADIUS: float = 780.0
-## At or below this atmosphere intensity (the Hub) the green Tartarus mist is suppressed entirely.
+## At or below this atmosphere intensity the drifting wisps are suppressed entirely.
 const MIST_MIN_INTENSITY: float = 0.3
 
+## biome -> counts (embers, ash, wisps, motes), tints (ember, ash, wisp, mote), wisp rise speed
+const BIOMES: Dictionary = {
+	"tartarus": [[30, 30, 14, 34], [Color(1.0, 0.52, 0.14), Color(0.58, 0.55, 0.6, 0.42), Color(0.25, 1.0, 0.62, 0.045), Color(0.55, 1.0, 0.76, 0.45)], 4.0],
+	"asphodel": [[62, 40, 14, 8], [Color(1.0, 0.45, 0.08), Color(0.30, 0.22, 0.22, 0.55), Color(1.0, 0.42, 0.12, 0.038), Color(1.0, 0.7, 0.35, 0.35)], 30.0],
+	"sanctum": [[4, 8, 9, 58], [Color(1.0, 0.82, 0.42), Color(0.85, 0.9, 0.8, 0.35), Color(0.35, 1.0, 0.88, 0.03), Color(1.0, 0.9, 0.55, 0.7)], 3.0],
+	"hub": [[18, 8, 0, 52], [Color(1.0, 0.6, 0.2), Color(0.5, 0.42, 0.45, 0.35), Color(0.6, 0.4, 1.0, 0.02), Color(1.0, 0.76, 0.46, 0.55)], 2.0],
+	"fury": [[36, 38, 14, 20], [Color(1.0, 0.36, 0.34), Color(0.5, 0.42, 0.62, 0.45), Color(0.66, 0.3, 1.0, 0.045), Color(0.85, 0.6, 1.0, 0.45)], 5.0],
+}
+
 @export var follow_camera: bool = true
-@export var ember_amount: int = 40
-@export var ash_amount: int = 30
-@export var wisp_amount: int = 14
-@export var wisp_tint: Color = Color(0.25, 1.0, 0.62, 1.0)
-@export var ember_tint: Color = Color(1.0, 0.52, 0.14, 1.0)
-@export var wisp_z_index: int = -35
+## Above the painted floor and decals, below the actors.
+@export var wisp_z_index: int = 4
 @export var fleck_z_index: int = 30
 
 var _embers: CPUParticles2D = null
 var _ash: CPUParticles2D = null
 var _wisps: CPUParticles2D = null
+var _motes: CPUParticles2D = null
+var _biome: String = "tartarus"
+var _intensity: float = 1.0
 
 
 func _ready() -> void:
-	_wisps = _make_layer("EmeraldWisps", wisp_amount, 11.0)
+	# Wisp alpha stays <= 0.045 per particle, so additive overlap never builds past a faint haze.
+	_wisps = _make_layer("DriftingWisps", 1, 11.0)
 	_wisps.texture = FxMaterials.soft_dot_texture()
 	_wisps.material = FxMaterials.additive_material()
 	_wisps.z_index = wisp_z_index
@@ -46,10 +52,9 @@ func _ready() -> void:
 	_wisps.scale_amount_min = 1.1
 	_wisps.scale_amount_max = 3.4
 	_wisps.scale_amount_curve = _wisp_size_curve()
-	_wisps.color = Color(wisp_tint.r, wisp_tint.g, wisp_tint.b, WISP_PEAK_ALPHA)
 	_wisps.color_ramp = _soft_mist_ramp()
 
-	_ash = _make_layer("DriftingAsh", ash_amount, 9.0)
+	_ash = _make_layer("DriftingAsh", 1, 9.0)
 	_ash.texture = FxMaterials.soft_dot_texture()
 	_ash.z_index = fleck_z_index
 	_ash.direction = Vector2(0.6, 1.0)
@@ -61,10 +66,9 @@ func _ready() -> void:
 	_ash.angular_velocity_max = 40.0
 	_ash.scale_amount_min = 0.07
 	_ash.scale_amount_max = 0.16
-	_ash.color = Color(0.58, 0.55, 0.6, 0.42)
 	_ash.color_ramp = _bell_ramp()
 
-	_embers = _make_layer("WarmEmbers", ember_amount, 7.0)
+	_embers = _make_layer("WarmEmbers", 1, 7.0)
 	_embers.texture = FxMaterials.soft_dot_texture()
 	_embers.material = FxMaterials.additive_material()
 	_embers.z_index = fleck_z_index
@@ -77,8 +81,22 @@ func _ready() -> void:
 	_embers.damping_max = 6.0
 	_embers.scale_amount_min = 0.05
 	_embers.scale_amount_max = 0.13
-	_embers.color = Color(ember_tint.r * 1.4, ember_tint.g * 1.4, ember_tint.b * 1.4, 0.9)
 	_embers.color_ramp = _ember_ramp()
+
+	_motes = _make_layer("DustMotes", 1, 8.0)
+	_motes.texture = FxMaterials.soft_dot_texture()
+	_motes.material = FxMaterials.additive_material()
+	_motes.z_index = fleck_z_index
+	_motes.direction = Vector2(1.0, 0.2)
+	_motes.spread = 180.0
+	_motes.initial_velocity_min = 3.0
+	_motes.initial_velocity_max = 14.0
+	_motes.gravity = Vector2(1.5, -2.0)
+	_motes.scale_amount_min = 0.035
+	_motes.scale_amount_max = 0.085
+	_motes.color_ramp = _bell_ramp()
+	EventBus.chamber_entered.connect(_on_chamber_entered)
+	set_biome(_biome)
 	_recenter()
 
 
@@ -89,16 +107,39 @@ func _process(_delta: float) -> void:
 
 ## Scales particle counts (0..1.5). Changing the amount restarts the layer, so call it rarely.
 func set_intensity(factor: float) -> void:
-	var f: float = clampf(factor, 0.0, 1.5)
-	if _embers != null:
-		_embers.amount = maxi(int(float(ember_amount) * f), 1)
-	if _ash != null:
-		_ash.amount = maxi(int(float(ash_amount) * f), 1)
-	if _wisps != null:
-		_wisps.amount = maxi(int(float(wisp_amount) * f), 1)
-		var mist_on: bool = f > MIST_MIN_INTENSITY
-		_wisps.emitting = mist_on
-		_wisps.visible = mist_on
+	_intensity = clampf(factor, 0.0, 1.5)
+	_apply()
+
+
+## Retints and repopulates the air for a chamber biome.
+func set_biome(biome: String) -> void:
+	_biome = biome if BIOMES.has(biome) else "tartarus"
+	_apply()
+
+
+func _apply() -> void:
+	if _motes == null:
+		return
+	var counts: Array = BIOMES[_biome][0]
+	var tints: Array = BIOMES[_biome][1]
+	var rise: float = BIOMES[_biome][2]
+	var ember: Color = tints[0]
+	_embers.color = Color(ember.r * 1.4, ember.g * 1.4, ember.b * 1.4, 0.9)
+	_ash.color = tints[1]
+	_wisps.color = tints[2]
+	_wisps.gravity = Vector2(0.0, -rise)
+	_motes.color = tints[3]
+	var layers: Array[CPUParticles2D] = [_embers, _ash, _wisps, _motes]
+	for i: int in layers.size():
+		var count := int(float(counts[i]) * _intensity)
+		var on := count > 0 and (layers[i] != _wisps or _intensity > MIST_MIN_INTENSITY)
+		layers[i].amount = maxi(count, 1)
+		layers[i].emitting = on
+		layers[i].visible = on
+
+
+func _on_chamber_entered(_chamber_id: String, chamber_number: int, _display_name: String) -> void:
+	set_biome(StyxChamberData.biome(chamber_number))
 
 
 func _recenter() -> void:

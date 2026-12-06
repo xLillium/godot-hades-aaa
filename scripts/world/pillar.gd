@@ -5,7 +5,8 @@ const BRAZIER_FOOT := Vector2(43, 16)
 const LIGHT_RADIUS := 260.0
 const BASE_FACTOR := 0.55
 const CAP_LIGHT := preload("res://scripts/world/pillar_cap.gdshader")
-static var _cap_material: ShaderMaterial
+static var _relief_materials: Dictionary[String, ShaderMaterial] = {}
+static var _relief_textures: Dictionary[String, CanvasTexture] = {}
 
 var brazier: bool = true
 var burning: bool = false
@@ -23,6 +24,9 @@ var beam_live: bool = false
 var _beam_warning: StyxAttackWarning
 var stone_art: Texture2D
 var bronze_art: Texture2D
+var flame: BrazierFlame
+## Number of this pillar's paintings lit through a normal map.
+var normal_mapped: int = 0
 
 
 func _ready() -> void:
@@ -44,9 +48,11 @@ func _ready() -> void:
 	collider.polygon = ChamberBuilder.diamond(Vector2.ZERO, BASE_FACTOR)
 	add_child(collider)
 	clock = position.x * 0.01
-	stone_tint = Color(1.18, 1.10, 1.00)
+	stone_tint = Color(1.08, 1.02, 0.94)
 	if biome_id in ["tartarus", "fury"]:
-		stone_tint = Color(1.17, 1.26, 1.14).lerp(Color(1.39, 1.33, 1.30), variation)
+		stone_tint = Color(0.98, 1.07, 0.98).lerp(Color(1.18, 1.14, 1.12), variation)
+	elif biome_id == "sanctum":
+		stone_tint = Color(0.84, 0.88, 0.84)
 	if stone_art != null:
 		var extent := Vector2(150, 214)
 		if biome_id == "asphodel":
@@ -59,11 +65,7 @@ func _ready() -> void:
 		stone.scale *= lerpf(0.94, 1.06, variation)
 		stone.flip_h = sin(position.x + position.y) < 0
 		stone.self_modulate = stone_tint
-		if biome_id in ["tartarus", "fury"]:
-			if _cap_material == null:
-				_cap_material = ShaderMaterial.new()
-				_cap_material.shader = CAP_LIGHT
-			stone.material = _cap_material
+		stone.material = _relief_material(biome_id)
 	if brazier and biome_id != "asphodel" and bronze_art != null:
 		var extent := Vector2(60, 83) if biome_id == "hub" else Vector2(40, 55)
 		if biome_id == "sanctum":
@@ -74,7 +76,10 @@ func _ready() -> void:
 
 func _art_sprite(texture: Texture2D, extent: Vector2, base: Vector2) -> Sprite2D:
 	var art := Sprite2D.new()
-	art.texture = texture
+	art.texture = relief_texture(texture)
+	art.light_mask = ChamberBuilder.LIT_MASK
+	if art.texture is CanvasTexture:
+		normal_mapped += 1
 	# All pillar and brazier canvases have at least 30 transparent side texels.
 	art.region_enabled = true
 	art.region_rect = Rect2(28, 6, texture.get_width() - 56, texture.get_height() - 12)
@@ -83,6 +88,63 @@ func _art_sprite(texture: Texture2D, extent: Vector2, base: Vector2) -> Sprite2D
 	art.position = base
 	add_child(art)
 	return art
+
+
+## Wraps a painted prop with a normal map carved from its own values, built once per painting.
+static func relief_texture(art: Texture2D) -> Texture2D:
+	var key := art.resource_path
+	if _relief_textures.has(key):
+		return _relief_textures[key]
+	var height := art.get_image()
+	if height == null or height.is_empty():
+		return art
+	if height.is_compressed():
+		height.decompress()
+	height.clear_mipmaps()
+	var size_px := height.get_size()
+	# A half-size round trip drops paint speckle and keeps the carved forms.
+	height.resize(size_px.x / 2, size_px.y / 2, Image.INTERPOLATE_LANCZOS)
+	height.resize(size_px.x, size_px.y, Image.INTERPOLATE_CUBIC)
+	height.convert(Image.FORMAT_L8)
+	height.bump_map_to_normal_map(5.5)
+	var lit := CanvasTexture.new()
+	lit.diffuse_texture = art
+	lit.normal_texture = ImageTexture.create_from_image(height)
+	_relief_textures[key] = lit
+	return lit
+
+
+static func _relief_material(biome: String) -> ShaderMaterial:
+	if not _relief_materials.has(biome):
+		var paint := ShaderMaterial.new()
+		paint.shader = CAP_LIGHT
+		paint.set_shader_parameter("cap_light", 1.0 if biome in ["tartarus", "fury"] else 0.0)
+		match biome:
+			"asphodel":
+				paint.set_shader_parameter("rim_tint", Vector3(0.95, 0.42, 0.14))
+			"hub":
+				paint.set_shader_parameter("rim_tint", Vector3(0.92, 0.62, 0.28))
+			"sanctum":
+				paint.set_shader_parameter("rim_tint", Vector3(0.80, 0.66, 0.34))
+				paint.set_shader_parameter("rounding", 0.2)
+				paint.set_shader_parameter("relief_gain", 1.0)
+		_relief_materials[biome] = paint
+	return _relief_materials[biome]
+
+
+## Where a live flame sits above this pillar's footing, or INF when its fire is only painted.
+func flame_anchor() -> Vector2:
+	if bronze != null:
+		var rise := 91.0 if biome_id == "sanctum" else (83.0 if biome_id == "hub" else 55.0)
+		return BRAZIER_FOOT + Vector2(0.0, -rise * (0.66 if biome_id == "sanctum" else 0.74))
+	return Vector2.INF
+
+
+func flame_extent() -> Vector2:
+	match biome_id:
+		"sanctum": return Vector2(40, 58)
+		"hub": return Vector2(30, 46)
+		_: return Vector2(22, 34)
 
 
 static func _light_texture() -> GradientTexture2D:
@@ -146,6 +208,8 @@ func refresh_cover(dt: float) -> void:
 		self_modulate.a = cover_alpha
 	if bronze != null:
 		bronze.modulate.a = cover_alpha
+	if flame != null:
+		flame.modulate.a = cover_alpha
 
 
 func _covers(actor: Node2D) -> bool:
