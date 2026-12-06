@@ -52,8 +52,8 @@ const RARITY_COLORS: Dictionary = {
 const RARITY_TEXT_COLORS: Dictionary = {
 	"Common": Color(0.941, 0.886, 0.776, 1.0), # #f0e2c6
 	"Rare": Color(0.604, 0.847, 1.0, 1.0), # #9ad8ff
-	"Epic": Color(0.894, 0.71, 1.0, 1.0), # #e4b5ff
-	"Heroic": Color(1.0, 0.62, 0.706, 1.0), # #ff9eb4
+	"Epic": Color(0.922, 0.831, 1.0, 1.0), # #ebd4ff — lifted for obsidian rarity pills
+	"Heroic": Color(1.0, 0.824, 0.863, 1.0), # #ffd2dc — lifted for obsidian rarity pills
 	"Legendary": Color(1.0, 0.80, 0.44, 1.0),
 	"Duo": Color(0.541, 1.0, 0.941, 1.0) # #8afff0
 }
@@ -810,6 +810,48 @@ static func crest_texture(god_id: String) -> Texture2D:
 	if key.is_empty():
 		return null
 	return AssetRegistry.get_texture("icons/crest_%s.png" % key)
+
+
+const SLOT_ICON_IDS: Array[String] = ["attack", "special", "dash", "cast", "call", "passive"]
+
+
+static func slot_icon_texture(slot_id: String) -> Texture2D:
+	## HD Boon slot icon (assets/icons/slot_<slot>.png: attack broadsword, special crescents,
+	## dash winged sandal, cast bloodstone, call sunburst crown, passive laurel gauntlet).
+	## Unknown slots fall back to the passive gauntlet; null when the art is missing.
+	var key: String = slot_id.to_lower().strip_edges()
+	if not key in SLOT_ICON_IDS:
+		key = "passive"
+	return AssetRegistry.get_texture("icons/slot_%s.png" % key)
+
+
+static func draw_weapon_crest(ci: CanvasItem, c: Vector2, r: float, accent: Color) -> void:
+	## Gilded Stygian Blade aspect medallion: ink-rimmed obsidian roundel, double gold ring,
+	## upright blade with crossguard + pommel gem, and a pair of small gold laurels at its foot.
+	if r < 8.0:
+		return
+	draw_radial_glow(ci, c, r * 1.9, with_alpha(GOLD_BRIGHT, 0.35), 8)
+	ci.draw_circle(c + Vector2(0.0, 3.0), r + 5.0, Color(0.0, 0.0, 0.0, 0.45))
+	ci.draw_circle(c, r + 4.0, INK)
+	ci.draw_circle(c, r + 1.5, GOLD_BRIGHT)
+	ci.draw_circle(c, r - 0.5, GOLD_DEEP)
+	ci.draw_circle(c, r - 2.5, OBSIDIAN_MID)
+	# Warm inner light so the blade sits on a lit field, not a black hole.
+	draw_radial_glow(ci, c + Vector2(0.0, -r * 0.1), r * 0.9, with_alpha(GOLD, 0.32), 6)
+	ci.draw_arc(c, r - 5.5, 0.0, TAU, 40, with_alpha(GOLD, 0.85), 1.2, true)
+	# Lit upper bevel on the field.
+	ci.draw_arc(c, r - 4.0, PI * 1.1, PI * 1.9, 18, with_alpha(Color.WHITE, 0.22), 2.0, true)
+	# Laurels cradling the blade.
+	draw_laurel(ci, c + Vector2(-4.0, r * 0.6), r * 0.92, PI + 1.0, 4, GOLD, GOLD_BRIGHT, false)
+	draw_laurel(ci, c + Vector2(4.0, r * 0.6), r * 0.92, -1.0, 4, GOLD, GOLD_BRIGHT, true)
+	# Stygian Blade (point up).
+	var blade: Array[Vector2] = [Vector2(0.0, -0.84), Vector2(0.13, -0.60), Vector2(0.10, 0.26), Vector2(-0.10, 0.26), Vector2(-0.13, -0.60)]
+	_poly(ci, transform_points(blade, c, Vector2(r, r)), BONE.lerp(Color.WHITE, 0.4), maxf(1.5, r * 0.06))
+	ci.draw_line(c + Vector2(0.0, -r * 0.70), c + Vector2(0.0, r * 0.22), with_alpha(GOLD_DIM, 0.9), maxf(1.0, r * 0.035), true)
+	var guard: Array[Vector2] = [Vector2(-0.46, 0.24), Vector2(0.46, 0.24), Vector2(0.36, 0.38), Vector2(-0.36, 0.38)]
+	_poly(ci, transform_points(guard, c, Vector2(r, r)), GOLD_BRIGHT, maxf(1.5, r * 0.06))
+	ci.draw_rect(Rect2(c + Vector2(-r * 0.065, r * 0.38), Vector2(r * 0.13, r * 0.22)), BLOOD.lightened(0.25))
+	draw_diamond(ci, c + Vector2(0.0, r * 0.66), Vector2(r * 0.11, r * 0.13), accent, INK, 1.2)
 
 
 static func draw_texture_fit(ci: CanvasItem, tex: Texture2D, r: Rect2, bottom_align: bool = true, modulate: Color = Color.WHITE) -> void:

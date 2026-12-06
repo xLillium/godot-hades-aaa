@@ -157,7 +157,8 @@ static func _flat_label(boon: Resource) -> String:
 
 
 static func comparison_lines(current_boon: Resource, current_rarity: String, current_level: int, new_boon: Resource, new_rarity: String, new_level: int) -> Array[Dictionary]:
-	## [{label, from, to, improved}] — `from` is "—" when the stat did not exist before.
+	## [{label, from, to, improved}] — when the stat did not exist before, `from` is the clean
+	## zero baseline in the same unit as `to` ("0%", "0", "x1.0"), never an em-dash placeholder.
 	var lines: Array[Dictionary] = []
 	var new_stats: Array[Dictionary] = stat_values(new_boon, new_rarity, new_level)
 	var cur_stats: Array[Dictionary] = []
@@ -165,23 +166,35 @@ static func comparison_lines(current_boon: Resource, current_rarity: String, cur
 		cur_stats = stat_values(current_boon, current_rarity, current_level)
 	for ns: Dictionary in new_stats:
 		var label: String = String(ns.get("label", ""))
-		var from_text: String = "—"
+		var to_text: String = String(ns.get("text", ""))
+		var from_text: String = zero_baseline(to_text)
 		var from_val: float = 0.0
 		for cs: Dictionary in cur_stats:
 			if String(cs.get("label", "")) == label:
-				from_text = String(cs.get("text", "—"))
+				from_text = String(cs.get("text", from_text))
 				from_val = float(cs.get("value", 0.0))
 		var to_val: float = float(ns.get("value", 0.0))
 		lines.append({
 			"toggle": bool(ns.get("toggle", false)),
 			"label": label,
 			"from": from_text,
-			"to": String(ns.get("text", "")),
+			"to": to_text,
 			"to_value": to_val,
 			"from_value": from_val,
 			"improved": to_val >= from_val
 		})
 	return lines
+
+
+static func zero_baseline(to_text: String) -> String:
+	## Formats "no prior value" in the unit of the new value: "+30%" -> "0%", "x1.5" -> "x1.0",
+	## "12" / "+12" -> "0".
+	var t: String = to_text.strip_edges()
+	if t.begins_with("x"):
+		return "x1.0"
+	if t.ends_with("%"):
+		return "0%"
+	return "0"
 
 
 static func stat_tone(line: Dictionary) -> String:

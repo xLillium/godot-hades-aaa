@@ -46,6 +46,9 @@ var _settings_return: String = ""
 var _pending_offer_god: String = ""
 var _pending_offer_choices: Array = []
 var _offer_after_dialogue: bool = false
+## True while a full illustrated conversation is up: the live combat HUD is fully hidden (as in
+## Hades) so no Boon slots, HP bar or currency numbers bleed through behind the dialogue.
+var _dialogue_hud_hidden: bool = false
 
 
 func _ready() -> void:
@@ -95,7 +98,7 @@ func show_title() -> void:
 func enter_gameplay_hud() -> void:
 	title_screen.visible = false
 	gameplay_active = true
-	combat_hud.visible = true
+	combat_hud.visible = not _dialogue_hud_hidden
 	damage_numbers.visible = true
 	combat_hud.sync_from_run()
 
@@ -230,6 +233,7 @@ func _id_of(m: UnderworldModal) -> String:
 
 
 func _on_modal_opened(modal_id: String) -> void:
+	damage_numbers.clear_all()
 	_blocking[modal_id] = true
 	_update_pause()
 	modal_opened.emit(modal_id)
@@ -251,8 +255,8 @@ func _update_pause() -> void:
 	if not is_inside_tree():
 		return
 	var want: bool = not _blocking.is_empty()
-	combat_hud.set_dimmed(want)
-	damage_numbers.visible = gameplay_active and not want
+	combat_hud.set_dimmed(want or _dialogue_hud_hidden)
+	damage_numbers.visible = gameplay_active and not want and not _dialogue_hud_hidden
 	if want and not _blocking.has("shop"):
 		dialogue_overlay.clear_bark()
 	if want == _tree_paused_by_ui:
@@ -275,12 +279,21 @@ func _on_pause_hub() -> void:
 func _on_dialogue_started(_speaker_id: String, blocking: bool) -> void:
 	# Hide the top chamber banner at once so it never floats behind the speaker's dialogue box.
 	combat_hud.set_banner_suppressed(true)
+	# Hide the whole live combat HUD on frame 1 (snap, no fade) — the tree may already be paused.
+	_dialogue_hud_hidden = true
+	combat_hud.set_dimmed(true, true)
+	combat_hud.visible = false
+	damage_numbers.clear_all()
+	damage_numbers.visible = false
 	if blocking:
 		_blocking["dialogue"] = true
 		_update_pause()
 
 
 func _on_dialogue_finished(_speaker_id: String) -> void:
+	_dialogue_hud_hidden = false
+	# Restore the HUD cleanly (fades back in from 0 via _update_pause -> set_dimmed(false)).
+	combat_hud.visible = gameplay_active
 	combat_hud.set_banner_suppressed(false)
 	_blocking.erase("dialogue")
 	_update_pause()

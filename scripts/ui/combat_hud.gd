@@ -221,9 +221,15 @@ func sync_from_run() -> void:
 	_dirty = true
 
 
-## Fades the whole HUD (used while full-screen modals / dialogue are up).
-func set_dimmed(dimmed: bool) -> void:
+## Fades the whole HUD (used while full-screen modals / dialogue are up). `immediate` snaps the
+## fade so the very first frame of a modal / conversation shows zero HUD bleed-through, even
+## while the SceneTree is paused.
+func set_dimmed(dimmed: bool, immediate: bool = false) -> void:
 	_fade_target = 0.0 if dimmed else 1.0
+	if immediate:
+		_fade = _fade_target
+		modulate.a = _fade
+		_dirty = true
 
 
 ## Chamber title toasts (public entry point, also used by main.gd/UIRoot) are capped at
@@ -556,10 +562,24 @@ func _draw_player_cluster(h: float) -> void:
 	# Death Defiance: gold-framed crimson diamond medallions seated in an ink bevel tab that grows
 	# out of the HP frame's top-left edge (anchored to the frame — never a floating red dot).
 	if dd_max > 0:
-		var tab: Rect2 = Rect2(Vector2(frame.position.x + 76.0, frame.position.y - 21.0), Vector2(14.0 + float(dd_max) * 24.0, 21.0))
-		var tab_pts: PackedVector2Array = PackedVector2Array([Vector2(tab.position.x - 8.0, tab.end.y), Vector2(tab.position.x, tab.position.y), Vector2(tab.end.x, tab.position.y), Vector2(tab.end.x + 8.0, tab.end.y)])
-		draw_colored_polygon(tab_pts, UnderworldTheme.INK)
-		draw_polyline(tab_pts, UnderworldTheme.GOLD_DIM, 1.5, true)
+		var tab: Rect2 = Rect2(Vector2(frame.position.x + 80.0, frame.position.y - 22.0), Vector2(14.0 + float(dd_max) * 24.0, 22.0))
+		# Sculpted gold-edged tab fused onto the frame: ink shoulder that overlaps the frame's top
+		# rule (no seam), bevelled obsidian face, bright gilt top edge and darker gilt flanks.
+		var foot_y: float = frame.position.y + 2.0
+		var outer: PackedVector2Array = PackedVector2Array([Vector2(tab.position.x - 13.0, foot_y), Vector2(tab.position.x - 2.0, tab.position.y - 3.0), Vector2(tab.end.x + 2.0, tab.position.y - 3.0), Vector2(tab.end.x + 13.0, foot_y)])
+		var tab_pts: PackedVector2Array = PackedVector2Array([Vector2(tab.position.x - 8.0, foot_y), Vector2(tab.position.x, tab.position.y), Vector2(tab.end.x, tab.position.y), Vector2(tab.end.x + 8.0, foot_y)])
+		draw_colored_polygon(outer, UnderworldTheme.INK)
+		draw_colored_polygon(tab_pts, UnderworldTheme.GOLD_DEEP)
+		var face: PackedVector2Array = PackedVector2Array([Vector2(tab.position.x - 4.0, foot_y), Vector2(tab.position.x + 2.0, tab.position.y + 2.5), Vector2(tab.end.x - 2.0, tab.position.y + 2.5), Vector2(tab.end.x + 4.0, foot_y)])
+		var f_top: Color = Color(0.13, 0.105, 0.1, 1.0)
+		var f_bot: Color = UnderworldTheme.OBSIDIAN.darkened(0.3)
+		draw_polygon(face, PackedColorArray([f_bot, f_top, f_top, f_bot]))
+		draw_line(Vector2(tab.position.x - 7.0, foot_y), Vector2(tab.position.x + 0.5, tab.position.y + 0.5), UnderworldTheme.GOLD_DIM, 1.5, true)
+		draw_line(Vector2(tab.end.x - 0.5, tab.position.y + 0.5), Vector2(tab.end.x + 7.0, foot_y), UnderworldTheme.GOLD_DIM, 1.5, true)
+		draw_line(Vector2(tab.position.x + 0.5, tab.position.y + 0.75), Vector2(tab.end.x - 0.5, tab.position.y + 0.75), UnderworldTheme.GOLD_BRIGHT, 1.5, true)
+		# Gilt rivets where the tab meets the frame.
+		UnderworldTheme.draw_diamond(self, Vector2(tab.position.x - 9.0, foot_y - 1.0), Vector2(2.5, 2.5), UnderworldTheme.GOLD, UnderworldTheme.INK, 0.0)
+		UnderworldTheme.draw_diamond(self, Vector2(tab.end.x + 9.0, foot_y - 1.0), Vector2(2.5, 2.5), UnderworldTheme.GOLD, UnderworldTheme.INK, 0.0)
 		for i: int in range(dd_max):
 			var c: Vector2 = Vector2(tab.position.x + 19.0 + float(i) * 24.0, tab.position.y + 11.0)
 			if i < dd_left:
@@ -722,16 +742,38 @@ func _draw_boon_diamond(ci: CanvasItem, c: Vector2, half: float, entry: Dictiona
 func _draw_currencies() -> void:
 	var w: float = size.x
 	var h: float = size.y
+	var ot: String = str(obols)
+	var dt: String = str(darkness)
+	# Feathered obsidian-ink backing ribbons: numbers stay razor-legible over bright floor
+	# highlights or dark urns. Each ribbon fades to transparent towards the arena (left).
+	_draw_currency_ribbon(Vector2(w, h - 46.0), _txt_w(_bfont, ot, 40) + 110.0, 54.0, UnderworldTheme.GOLD)
+	_draw_currency_ribbon(Vector2(w, h - 122.0), _txt_w(_bfont, dt, 34) + 110.0, 48.0, UnderworldTheme.DARKNESS_VIOLET)
 	var coin_c: Vector2 = Vector2(w - 58.0, h - 46.0)
 	var cr: float = 18.0 * (1.0 + 0.25 * _obol_pulse)
 	UnderworldTheme.draw_emblem(self, "obol", coin_c, cr, UnderworldTheme.GOLD, true)
-	var ot: String = str(obols)
 	var ofs: int = 40
 	_txt(_bfont, Vector2(coin_c.x - 30.0 - _txt_w(_bfont, ot, ofs), coin_c.y + 14.0), ot, ofs, UnderworldTheme.BONE.lerp(UnderworldTheme.GOLD_BRIGHT, _obol_pulse), 6)
 	var gem_c: Vector2 = Vector2(w - 58.0, h - 122.0)
 	UnderworldTheme.draw_emblem(self, "darkness", gem_c, 20.0 * (1.0 + 0.25 * _dark_pulse), UnderworldTheme.DARKNESS_VIOLET, true)
-	var dt: String = str(darkness)
 	_txt(_bfont, Vector2(gem_c.x - 30.0 - _txt_w(_bfont, dt, 34), gem_c.y + 12.0), dt, 34, UnderworldTheme.BONE.lerp(UnderworldTheme.DARKNESS_VIOLET.lightened(0.4), _dark_pulse), 6)
+
+
+func _draw_currency_ribbon(right_mid: Vector2, content_w: float, band_h: float, trim: Color) -> void:
+	## Right-anchored ink plate: solid under the icon/number, feathered over 70px to the left,
+	## with a whisper-thin gilt hairline along its top edge.
+	var solid_w: float = maxf(80.0, content_w)
+	var feather: float = 70.0
+	var top: float = right_mid.y - band_h * 0.5
+	var ink: Color = Color(0.02, 0.016, 0.024, 1.0)
+	var solid: Rect2 = Rect2(Vector2(right_mid.x - solid_w, top), Vector2(solid_w, band_h))
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(solid.position.x - feather, top), Vector2(feather, band_h)), UnderworldTheme.with_alpha(ink, 0.0), UnderworldTheme.with_alpha(ink, 0.72))
+	UnderworldTheme.draw_quad_hgradient(self, solid, UnderworldTheme.with_alpha(ink, 0.72), UnderworldTheme.with_alpha(ink, 0.6))
+	# Soft vertical feather so the plate never reads as a hard box.
+	UnderworldTheme.draw_quad_gradient(self, Rect2(Vector2(solid.position.x - feather, top - 8.0), Vector2(solid_w + feather, 8.0)), UnderworldTheme.with_alpha(ink, 0.0), UnderworldTheme.with_alpha(ink, 0.3))
+	UnderworldTheme.draw_quad_gradient(self, Rect2(Vector2(solid.position.x - feather, solid.end.y), Vector2(solid_w + feather, 8.0)), UnderworldTheme.with_alpha(ink, 0.3), UnderworldTheme.with_alpha(ink, 0.0))
+	var hl0: Color = UnderworldTheme.with_alpha(trim, 0.0)
+	var hl: Color = UnderworldTheme.with_alpha(trim.lerp(UnderworldTheme.GOLD, 0.5), 0.55)
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(solid.position.x - feather * 0.5, top - 0.75), Vector2(solid_w + feather * 0.5, 1.5)), hl0, hl)
 
 
 # --- Boss bar -------------------------------------------------------------------------------
@@ -770,9 +812,9 @@ func _draw_boss_bar() -> void:
 	var gem: Vector2 = Vector2(frame.end.x + 34.0, frame.get_center().y - 2.0)
 	if phase2:
 		UnderworldTheme.draw_radial_glow(self, gem, 34.0, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, 0.7 * a), 6)
+	# (No extra "II" glyph here: the violet Phase II fill, crimson gem and PHASE II banner already
+	# say it, and a lone dark-red numeral beside the gem read as a stray "11".)
 	UnderworldTheme.draw_emblem(self, "bloodstone", gem, 15.0, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT if phase2 else UnderworldTheme.GOLD_DIM, a), true)
-	if phase2:
-		UnderworldTheme.draw_text_centered(self, _dfont, Vector2(gem.x + 34.0, gem.y), "II", 22, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, a), 4, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
 
 
 # --- Banner ---------------------------------------------------------------------------------

@@ -15,6 +15,16 @@ extends Control
 ## * Tall targets (boss / rig height >= TALL_TARGET_H): popups re-anchor just above the head with
 ##   an alternating +/-TALL_SIDE_X sideways offset and only use upward lanes, so a crit frames the
 ##   impact instead of covering the face or torso.
+## * Active repulsion: every frame, any two live popups closer than REPEL_MIN_Y vertically AND
+##   REPEL_MIN_X horizontally (or whose glyph rects touch) are fanned apart — the younger one
+##   slides away (upward first, never above the safe band) — so "148" + "148", "BACKSTAB!" + "137"
+##   or "WALL SLAM!" + "75" can never overlap, even when the safe-band clamp squeezed a lane.
+## * Big hits (CRIT!/DOOM!/WALL SLAM!/BACKSTAB!) spawn BIG_LIFT px higher so they frame the impact
+##   instead of sitting dead-centre on a bright explosion core.
+## * Lifetime hygiene: everything is cleared on boss phase changes and chamber entry (and by
+##   UiRoot whenever a modal or conversation opens), so stale numbers never linger.
+## * Layering: this node lives inside UiRoot (CanvasLayer 20), strictly above every world pillar
+##   and sprite, so a popup can never be clipped by scenery.
 
 const POOL_SIZE: int = 64
 const LIFETIME: float = 0.95
@@ -29,6 +39,11 @@ const LANE_PAD: float = 6.0
 const LANE_STEP_Y: float = 60.0
 const RISE_PX: float = 66.0
 const RISE_SEC: float = 0.42
+const REPEL_MIN_Y: float = 34.0
+const REPEL_MIN_X: float = 84.0
+const REPEL_SPEED: float = 1100.0 # px/sec the younger popup slides while fanning out
+const BIG_LIFT: float = 30.0
+const BIG_KINDS: Array[String] = ["crit", "doom", "wall_slam", "backstab"]
 const OUTLINE_PX: int = 7 # ~3px crisp black ink each side of the glyph
 const TAG_FS: int = 24
 const INK_BLACK: Color = Color(0.0, 0.0, 0.0, 1.0)
@@ -64,6 +79,8 @@ var _tag: PackedStringArray = PackedStringArray()
 var _color: PackedColorArray = PackedColorArray()
 var _half_w: PackedFloat32Array = PackedFloat32Array()
 var _up: PackedFloat32Array = PackedFloat32Array()
+var _push: PackedVector2Array = PackedVector2Array() # active-repulsion displacement
+var _live: PackedInt32Array = PackedInt32Array()
 var _cursor: int = 0
 var _alive: int = 0
 var _font: Font = null
@@ -90,11 +107,22 @@ func _ready() -> void:
 	_color.resize(POOL_SIZE)
 	_half_w.resize(POOL_SIZE)
 	_up.resize(POOL_SIZE)
+	_push.resize(POOL_SIZE)
 	for i: int in range(POOL_SIZE):
 		_age[i] = LIFETIME + 1.0
 	_rng.randomize()
 	_build_lanes()
 	EventBus.damage_number_requested.connect(_on_damage_number)
+	EventBus.boss_phase_changed.connect(_on_boss_phase_changed)
+	EventBus.chamber_entered.connect(_on_chamber_entered)
+
+
+func _on_boss_phase_changed(_new_phase: int, _boss_name: String) -> void:
+	clear_all()
+
+
+func _on_chamber_entered(_chamber_id: String, _chamber_number: int, _display_name: String) -> void:
+	clear_all()
 
 
 func _build_lanes() -> void:
@@ -200,38 +228,52 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 	_size[i] = int(style["size"])
 	_color[i] = col
 	_bump[i] = 0.0
+	_push[i] = Vector2.ZERO
 	_anchor[i] = screen_pos
 	_measure(i)
-	# 2) Resolve a lane that stays clear of every live popup for both lifetimes.
+	# 2) Resolve a lane that stays clear of every live popup for both lifetimes. Candidates are
+	#    tested AFTER the safe-band / screen clamp, so a clamp can never squeeze two into one spot.
 	var anchor: Vector2 = screen_pos + Vector2(_rng.randf_range(-6.0, 6.0), -18.0)
+	if k in BIG_KINDS:
+		anchor.y -= BIG_LIFT
 	var side: float = 0.0
 	if tall:
 		_tall_flip = -_tall_flip
 		side = _tall_flip
 		anchor.x += side * TALL_SIDE_X
-	var placed: Vector2 = anchor
+	var placed: Vector2 = _clamp_spawn(anchor, i, tall, side)
 	var best_hits: int = 1 << 30
 	for off: Vector2 in _lanes:
 		if tall and off.y > 0.0:
 			continue # never drop back onto a tall target's face / torso
-		var hits: int = _lane_conflicts(anchor + off, i)
+		var cand: Vector2 = _clamp_spawn(anchor + off, i, tall, side)
+		var hits: int = _lane_conflicts(cand, i)
 		if hits == 0:
-			placed = anchor + off
+			placed = cand
 			best_hits = 0
 			break
 		if hits < best_hits:
 			best_hits = hits
-			placed = anchor + off
-	# Safe band: the popup's highest point (fully risen tag) never crosses MIN_TOP_Y.
-	var min_y: float = MIN_TOP_Y + _up[i] + RISE_PX
-	if tall and placed.y < min_y - 30.0:
-		# Pushed far down by the safe band: slide further sideways so it still clears the body.
-		placed.x += side * 80.0
-	placed.x = clampf(placed.x, _half_w[i] + 8.0, maxf(_half_w[i] + 8.0, size.x - _half_w[i] - 8.0))
-	placed.y = clampf(placed.y, min_y, maxf(min_y, size.y - 12.0))
+			placed = cand
 	_base[i] = placed
 	_age[i] = 0.0
 	_queue()
+
+
+func _min_base_y(i: int) -> float:
+	## Lowest allowed base y so the fully risen popup (tag included) stays under MIN_TOP_Y.
+	return MIN_TOP_Y + _up[i] + RISE_PX
+
+
+func _clamp_spawn(p: Vector2, i: int, tall: bool, side: float) -> Vector2:
+	var min_y: float = _min_base_y(i)
+	var out: Vector2 = p
+	if tall and out.y < min_y - 30.0:
+		# Pushed far down by the safe band: slide further sideways so it still clears the body.
+		out.x += side * 80.0
+	out.x = clampf(out.x, _half_w[i] + 8.0, maxf(_half_w[i] + 8.0, size.x - _half_w[i] - 8.0))
+	out.y = clampf(out.y, min_y, maxf(min_y, size.y - 12.0))
+	return out
 
 
 func _queue() -> void:
@@ -278,8 +320,8 @@ func _lane_conflicts(b: Vector2, me: int) -> int:
 	for j: int in range(POOL_SIZE):
 		if j == me or _age[j] > LIFETIME:
 			continue
-		var bj: Vector2 = _base[j]
-		if absf(b.x - bj.x) >= _half_w[me] + _half_w[j] + LANE_PAD:
+		var bj: Vector2 = _base[j] + _push[j]
+		if absf(b.x - bj.x) >= maxf(REPEL_MIN_X, _half_w[me] + _half_w[j] + LANE_PAD):
 			continue
 		var dy: float = b.y - bj.y
 		var sep_below: float = maxf(LANE_MIN_SEP, _up[me] + down + LANE_PAD)
@@ -310,7 +352,80 @@ func _process(delta: float) -> void:
 			_bump[i] = move_toward(_bump[i], 0.0, delta * 9.0)
 			any += 1
 	_alive = any
+	if any > 1:
+		_repel(delta)
 	queue_redraw()
+
+
+func _pos(i: int) -> Vector2:
+	return _base[i] + _push[i] - Vector2(0.0, _rise(_age[i]))
+
+
+func _repel(delta: float) -> void:
+	## Active 2D collision repulsion between live popups (see header). O(n^2) over live ones only.
+	_live.clear()
+	for i: int in range(POOL_SIZE):
+		if _age[i] <= LIFETIME:
+			_live.append(i)
+	var n: int = _live.size()
+	var max_step: float = REPEL_SPEED * delta
+	for ia: int in range(n):
+		for ib: int in range(ia + 1, n):
+			var i: int = _live[ia]
+			var j: int = _live[ib]
+			# `i` = the younger popup (it yields; the settled one stays put).
+			if _age[i] > _age[j]:
+				var tmp: int = i
+				i = j
+				j = tmp
+			var p_i: Vector2 = _pos(i)
+			var p_j: Vector2 = _pos(j)
+			var dx: float = p_i.x - p_j.x
+			var dy: float = p_i.y - p_j.y
+			var need_x: float = maxf(REPEL_MIN_X, _half_w[i] + _half_w[j] + LANE_PAD)
+			if absf(dx) >= need_x:
+				continue
+			# Vertical clearance accounts for the glyph block (number + tag) above each baseline.
+			var need_below: float = maxf(REPEL_MIN_Y, _up[i] + 6.0 + LANE_PAD) # i sits under j
+			var need_above: float = maxf(REPEL_MIN_Y, _up[j] + 6.0 + LANE_PAD) # i sits over j
+			if (dy >= 0.0 and dy >= need_below) or (dy < 0.0 and -dy >= need_above):
+				continue
+			var min_y: float = _min_base_y(i)
+			var cur_base_y: float = _base[i].y + _push[i].y
+			# Candidate moves (shortest wins, upward/outward preferred): over j, under j, sideways.
+			var up_amt: float = need_above + dy # dy < 0 -> already above, just widen the gap
+			var down_amt: float = need_below - dy if dy >= 0.0 else INF
+			var can_up: bool = cur_base_y - up_amt >= min_y
+			var can_down: bool = down_amt < INF and cur_base_y + down_amt <= size.y - 12.0
+			var side_amt: float = need_x - absf(dx)
+			var side_dir: float = signf(dx) if absf(dx) > 0.5 else (1.0 if (i & 1) == 0 else -1.0)
+			var room_x: bool = (side_dir > 0.0 and p_i.x + side_amt + _half_w[i] < size.x - 8.0) or (side_dir < 0.0 and p_i.x - side_amt - _half_w[i] > 8.0)
+			if not room_x:
+				side_dir = -side_dir
+				side_amt = need_x + absf(dx)
+				room_x = (side_dir > 0.0 and p_i.x + side_amt + _half_w[i] < size.x - 8.0) or (side_dir < 0.0 and p_i.x - side_amt - _half_w[i] > 8.0)
+			var mv: Vector2 = Vector2.ZERO
+			var best: float = INF
+			if can_up and up_amt * 0.8 < best:
+				best = up_amt * 0.8 # bias upward: numbers drift off faces, toward open air
+				mv = Vector2(0.0, -minf(up_amt, max_step))
+			if room_x and side_amt * 0.9 < best:
+				best = side_amt * 0.9
+				mv = Vector2(side_dir * minf(side_amt, max_step), 0.0)
+			if can_down and down_amt < best:
+				best = down_amt
+				mv = Vector2(0.0, minf(down_amt, max_step))
+			if best == INF:
+				mv = Vector2(side_dir * minf(side_amt, max_step), 0.0)
+			_push[i] += mv
+			# Never leave the safe band or the screen.
+			var by: float = _base[i].y + _push[i].y
+			if by < min_y:
+				_push[i].y += min_y - by
+			var bx: float = _base[i].x + _push[i].x
+			var lo: float = _half_w[i] + 8.0
+			var hi: float = maxf(lo, size.x - _half_w[i] - 8.0)
+			_push[i].x += clampf(bx, lo, hi) - bx
 
 
 func _draw() -> void:
@@ -332,7 +447,7 @@ func _draw_popup(i: int, age: float, outline_pass: bool) -> void:
 		pop = lerpf(1.7, 1.0, age / 0.1)
 	pop = maxf(pop, 1.0 + 0.35 * _bump[i])
 	var fade: float = clampf((LIFETIME - age) / (LIFETIME * 0.35), 0.0, 1.0)
-	var p: Vector2 = _base[i] - Vector2(0.0, _rise(age))
+	var p: Vector2 = _base[i] + _push[i] - Vector2(0.0, _rise(age))
 	var origin: Vector2 = p
 	if pop > 1.001:
 		draw_set_transform(p, 0.0, Vector2(pop, pop))
