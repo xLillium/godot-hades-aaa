@@ -15,6 +15,7 @@ var _chain_left: int = 0
 var _orbs_left: int = 0
 var _nova_time: float = 0.0
 var _nova_center: Vector2
+var _nova_wave: StyxAttackWarning
 
 
 func _ready() -> void:
@@ -77,11 +78,16 @@ func _brain(dt: float) -> void:
 		"nova":
 			var prev: float = _nova_time * nova_radius
 			_nova_time = minf(1.0, _nova_time + dt / 0.82)
+			if is_instance_valid(_nova_wave):
+				_nova_wave.charge(_nova_time)
 			var d: float = _nova_center.distance_to(hero.global_position)
 			if not did_hit and d >= prev - 16.0 and d <= _nova_time * nova_radius + 16.0:
 				did_hit = true
 				hero.take_damage(28, _nova_center.direction_to(hero.global_position)*430.0, TITLE)
 			if _nova_time >= 1.0:
+				if is_instance_valid(_nova_wave):
+					_nova_wave.impact()
+					_nova_wave = null
 				_recover(0.85)
 		_:
 			super._brain(dt)
@@ -116,6 +122,10 @@ func _execute_attack() -> void:
 			mode = "nova"
 			did_hit = false
 			_nova_time = 0.0
+			_nova_wave = _warning
+			_warning = null
+			if is_instance_valid(_nova_wave):
+				_nova_wave.begin_nova_wave()
 
 
 func _end_lunge() -> void:
@@ -127,6 +137,8 @@ func _end_lunge() -> void:
 
 
 func die() -> void:
+	if is_instance_valid(_nova_wave):
+		_nova_wave.queue_free()
 	if not dead:
 		EventBus.boss_defeated.emit(TITLE)
 	super.die()
@@ -134,11 +146,3 @@ func die() -> void:
 
 func get_state_snapshot() -> Dictionary:
 	return {"hp": hp, "max_hp": max_hp, "phase": phase, "pattern": pattern, "state": mode, "invulnerable": invulnerable}
-
-
-func _draw() -> void:
-	super._draw()
-	if mode == "nova":
-		var r: float = maxf(2.0, _nova_time * nova_radius)
-		_ground_ring(to_local(_nova_center), r, Color("#ad45ef77"), 9)
-		_ground_ring(to_local(_nova_center), r, Color("#ffe1ff"), 2.4)

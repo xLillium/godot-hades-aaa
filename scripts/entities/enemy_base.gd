@@ -247,9 +247,7 @@ func _telegraph(attack_id: String, seconds: float, area_radius: float = 0.0) -> 
 			radius = area_radius if area_radius > 0 else 60.0
 		"fan", "wraith_weaver":
 			arc = rad_to_deg(1.12 if pattern == "fan" else 0.52)
-	_warning = StyxAttackWarning.new()
-	get_parent().add_child(_warning)
-	_warning.setup(chamber, center, locked_dir, shape, maxf(3.0, radius), body_radius+28.0, arc, telegraph_color())
+	_warning = StyxAttackWarning.paint(self, chamber, center, locked_dir, shape, maxf(3.0, radius), body_radius + 28.0, arc, telegraph_color())
 
 
 func _cancel_warning() -> void:
@@ -446,23 +444,3 @@ func _draw() -> void:
 	for id: String in statuses:
 		draw_circle(Vector2(-18 + index * 10, -rig.height - 25.0), 4, STATUS_COLORS[id], true, -1, true)
 		index += 1
-
-
-func _ground_ring(center: Vector2, radius: float, tint: Color, width: float) -> void:
-	var points := PackedVector2Array()
-	var steps := clampi(ceili(radius * 0.24), 24, 90)
-	for i: int in range(steps + 1):
-		points.append(center + Vector2.from_angle(TAU * i / steps) * radius)
-	_ground_line(points, tint, width)
-
-
-func _ground_line(points: PackedVector2Array, tint: Color, width: float) -> void:
-	if not is_instance_valid(chamber):
-		draw_polyline(points, tint, width, true)
-		return
-	var room_from_actor := chamber.global_transform.affine_inverse() * global_transform
-	var clipped := chamber.clip_ground_line(room_from_actor * points)
-	var actor_from_room := room_from_actor.affine_inverse()
-	for line: PackedVector2Array in clipped:
-		if line.size() >= 2:
-			draw_polyline(actor_from_room * line, tint, width, true)

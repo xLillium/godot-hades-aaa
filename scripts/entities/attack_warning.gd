@@ -2,27 +2,42 @@ class_name StyxAttackWarning
 extends MeshInstance2D
 
 ## One ground mesh per attack. Only the shader clock changes during windup.
-enum Shape { DISC, CONE, LANE }
+enum Shape { DISC, CONE, LANE, PLATE }
+const MAX_OPACITY := 0.52
+const ORIGIN_RADIUS := 26.0
 var _ink: ShaderMaterial
 const FLOOR_RUNE := preload("res://scripts/entities/floor_rune.gdshader")
 var _room: ChamberBuilder
 var _bounds: Rect2
 
 
+static func paint(host: Node2D, room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color) -> StyxAttackWarning:
+	var warning := StyxAttackWarning.new()
+	if is_instance_valid(room) and is_instance_valid(room.warning_layer):
+		room.warning_layer.add_child(warning)
+	else:
+		host.get_parent().add_child(warning)
+		warning.self_modulate.a = MAX_OPACITY
+	warning.setup(room, origin, heading, shape, reach, half_width, arc, tint)
+	return warning
+
+
 func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color) -> void:
 	_room = room
 	z_as_relative = false
-	z_index = 3
+	z_index = 2
 	global_position = origin
-	global_rotation = heading.angle() if shape != Shape.DISC else 0.0
+	global_rotation = heading.angle() if shape in [Shape.CONE, Shape.LANE] else 0.0
 	# Geometry is in world pixels so the feather width stays consistent at every attack range.
 	var half_arc := deg_to_rad(arc * 0.5)
-	var pad := 6.0 # Includes the dark outer bevel and its antialiased edge.
+	var pad := 8.0
 	var extent := Vector2.ONE * (reach + pad)
 	_bounds = Rect2(-extent, extent * 2.0)
-	if shape != Shape.DISC:
-		var lateral := half_width if shape == Shape.LANE else reach * sin(half_arc)
-		_bounds = Rect2(-pad, -lateral - pad, reach + 2.0 * pad, 2.0 * (lateral + pad))
+	if shape == Shape.PLATE:
+		_bounds = Rect2(-reach - pad, -half_width - pad, 2.0 * (reach + pad), 2.0 * (half_width + pad))
+	elif shape in [Shape.CONE, Shape.LANE]:
+		var lateral := maxf(ORIGIN_RADIUS, half_width if shape == Shape.LANE else reach * sin(half_arc))
+		_bounds = Rect2(-ORIGIN_RADIUS, -lateral - pad, ORIGIN_RADIUS + maxf(reach, ORIGIN_RADIUS) + pad, 2.0 * (lateral + pad))
 	_ink = ShaderMaterial.new()
 	_ink.shader = FLOOR_RUNE
 	material = _ink
@@ -31,6 +46,7 @@ func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape
 	_ink.set_shader_parameter("half_width", half_width)
 	_ink.set_shader_parameter("cone_normal", Vector2(-sin(half_arc), cos(half_arc)))
 	_ink.set_shader_parameter("pigment", tint)
+	_ink.set_shader_parameter("origin_radius", ORIGIN_RADIUS)
 	charge(0.0)
 	_build_surface()
 
@@ -74,9 +90,14 @@ func charge(fraction: float) -> void:
 	_ink.set_shader_parameter("progress", clampf(fraction, 0.0, 1.0))
 
 
+func begin_nova_wave() -> void:
+	_ink.set_shader_parameter("wave_only", true)
+	charge(0.0)
+
+
 func impact() -> void:
 	charge(1.0)
 	var release := create_tween()
-	release.tween_interval(0.04)
-	release.tween_property(self, "self_modulate:a", 0.0, 0.06)
+	release.tween_interval(0.035)
+	release.tween_property(self, "self_modulate:a", 0.0, 0.10)
 	release.tween_callback(queue_free)
