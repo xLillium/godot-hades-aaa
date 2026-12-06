@@ -95,25 +95,25 @@ void fragment() {
 		float slag = smoothstep(0.38, 0.72, fault);
 		float fissure = (1.0 - smoothstep(0.008, 0.031, abs(fault - 0.48)))
 				* smoothstep(0.53, 0.83, strata);
-		glaze = mix(glaze, shore_mist, 0.16 + 0.28 * offshore);
-		// Grade in linear light before encoding the pigment.
-		glaze *= 1.0 - 0.42 * offshore;
+		glaze = mix(glaze, shore_mist, 0.10 + 0.14 * offshore);
+		// Grade in linear light before encoding the pigment. The open lake keeps its fire.
+		glaze *= 1.0 - 0.08 * offshore;
 		glaze = max(1.055 * pow(glaze, vec3(1.0 / 2.4)) - 0.055, vec3(0.0));
 		glaze *= vec3(0.88, 0.95, 0.90);
 		glaze = mix(glaze, glaze * vec3(0.62, 0.55, 0.64) + vec3(0.02, 0.018, 0.027),
-				(0.22 + 0.60 * offshore) * slag);
+				(0.22 + 0.34 * offshore) * slag);
 		float breathe = 0.75 + 0.25 * sin(t * 1.7 + strata * 19.0);
 		glaze = mix(glaze, vec3(0.94, 0.42, 0.12), fissure * 0.86 * breathe);
 		// Convection cells well up between the crust plates.
 		float cell = caustic_web(iso / 168.0, t * 0.55) * (1.0 - slag);
-		glaze += vec3(0.20, 0.115, 0.02) * cell;
-		// The river is backdrop: a deep ember red that never competes with telegraphs or blasts.
-		glaze = mix(vec3(dot(glaze, vec3(0.2126, 0.7152, 0.0722))), glaze, 0.92) * vec3(0.97, 0.88, 0.90);
+		glaze += vec3(0.28, 0.17, 0.03) * cell;
+		// A molten orange lake around a quieter island, still below the value of telegraphs and blasts.
+		glaze = mix(vec3(dot(glaze, vec3(0.2126, 0.7152, 0.0722))), glaze, 1.08) * vec3(1.10, 0.98, 0.86);
 		// Openings inside the arena sit beside the fighters, so they glow a step lower still.
 		float inboard = 1.0 - smoothstep(0.88, 1.08, shore);
-		glaze *= mix(vec3(1.0), vec3(0.89, 0.76, 0.70), inboard);
-		// The near cracks carry the saturated fire; the distant river stays matte.
-		glow = fissure * breathe * (0.14 + 0.34 * inboard) + cell * (0.06 + 0.06 * inboard);
+		glaze *= mix(vec3(1.0), vec3(0.80, 0.70, 0.68), inboard);
+		// Hot crests bloom across the whole lake.
+		glow = fissure * breathe * (0.38 + 0.10 * inboard) + cell * 0.16;
 	} else if (elysium) {
 		vec2 current = UV + 0.08 * drift;
 		float shoal = 0.5 + 0.5 * sin(current.x * 5.2 + current.y * 8.0 + drift.x + t * 0.35);
@@ -130,23 +130,23 @@ void fragment() {
 		float pit = exp(-dot(away, away) * 1.15) * hero_strength;
 		glaze += vec3(0.020, 0.095, 0.085) * web * (1.0 - 0.55 * offshore);
 		// The hero pit is a lamp: deep emerald-jade body and a bright caustic net.
-		vec3 lamp = mix(vec3(0.010, 0.23, 0.20), vec3(0.11, 0.65, 0.42), clamp(pit * 1.15 - 0.25, 0.0, 1.0));
-		lamp += vec3(0.22, 0.38, 0.24) * web + vec3(0.09, 0.20, 0.12) * fine;
+		vec3 lamp = mix(vec3(0.008, 0.19, 0.17), vec3(0.08, 0.50, 0.33), clamp(pit * 1.15 - 0.25, 0.0, 1.0));
+		lamp += vec3(0.17, 0.30, 0.19) * web + vec3(0.07, 0.15, 0.09) * fine;
 		lamp += vec3(0.05, 0.09, 0.0) * smoothstep(0.66, 1.0, pit);
 		// A hard ceiling keeps the crests jade: the pit never outshines the fight.
-		lamp = min(lamp, vec3(0.43, 0.85, 0.64));
+		lamp = min(lamp, vec3(0.34, 0.68, 0.52));
 		// Emerald light wells up inside every opening cut into the platform.
 		float inboard = 1.0 - smoothstep(0.88, 1.08, shore);
 		float upwell = 0.5 + 0.5 * sin(t * 0.9 + chamber_position.x * 0.017 - chamber_position.y * 0.029);
 		glaze += vec3(0.006, 0.150, 0.095) * inboard * (0.55 + 0.45 * upwell + 1.4 * web);
 		glaze = mix(glaze, lamp, clamp(pit * 1.35, 0.0, 1.0));
-		glow = smoothstep(0.3, 1.0, pit) * (0.10 + web * 0.42) + inboard * web * 0.24;
+		glow = smoothstep(0.3, 1.0, pit) * (0.05 + web * 0.28) + inboard * web * 0.20;
 	}
 	// Height fog pools over the abyss, well below the walkable platform.
 	float bank = field(chamber_position / vec2(310.0, 170.0) + vec2(t * 0.045, -t * 0.016));
 	float billow = field(chamber_position / vec2(132.0, 83.0) - vec2(t * 0.031, t * 0.062) + 3.7);
 	float fog = smoothstep(0.34, 0.80, bank * 0.66 + billow * 0.34) * mist_amount * offshore;
-	glaze = mix(glaze, molten ? shore_mist * 0.62 : abyss_mist, fog);
+	glaze = mix(glaze, molten ? shore_mist * 0.96 : abyss_mist, fog);
 	vec3 result = clamp(glaze * tint, 0.0, 1.0);
 	if (linear_canvas) {
 		// Only the hottest crests exceed white, so the bloom stays a thin halo.

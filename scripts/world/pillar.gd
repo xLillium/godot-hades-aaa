@@ -47,7 +47,9 @@ func _ready() -> void:
 			stone_art = AssetRegistry.get_texture("sprites/prop_sanctum_parapet.png")
 		_:
 			stone_art = AssetRegistry.get_texture("sprites/prop_pillar_tartarus.png")
-	var variation := fposmod(position.x * 0.013 + position.y * 0.007, 1.0)
+	# Hand-dressing rolled from the footing: each column keeps its own girth, height, lean and stone.
+	var stretch := Vector2(lerpf(0.92, 1.08, _roll(1.0)), lerpf(0.92, 1.06, _roll(2.0)))
+	var weathering := _roll(3.0)
 	bronze_art = AssetRegistry.get_texture("sprites/prop_sanctum_brazier.png" if biome_id == "sanctum" else "sprites/prop_brazier.png")
 	collision_layer = 1
 	collision_mask = 0
@@ -56,11 +58,11 @@ func _ready() -> void:
 	collider.polygon = ChamberBuilder.diamond(Vector2.ZERO, BASE_FACTOR)
 	add_child(collider)
 	clock = position.x * 0.01
-	stone_tint = Color(1.08, 1.02, 0.94)
+	stone_tint = Color(0.96, 0.90, 0.88).lerp(Color(1.18, 1.10, 0.98), weathering)
 	if biome_id in ["tartarus", "fury"]:
-		stone_tint = Color(0.98, 1.07, 0.98).lerp(Color(1.18, 1.14, 1.12), variation)
+		stone_tint = Color(0.84, 0.96, 0.98).lerp(Color(1.22, 1.14, 1.08), weathering)
 	elif biome_id == "sanctum":
-		stone_tint = Color(0.84, 0.88, 0.84)
+		stone_tint = Color(0.78, 0.84, 0.83).lerp(Color(0.92, 0.92, 0.84), weathering)
 	if stone_art != null:
 		var extent := Vector2(150, 214)
 		if biome_id == "asphodel":
@@ -70,19 +72,26 @@ func _ready() -> void:
 		elif biome_id == "hub":
 			extent = Vector2(163, 244)
 		stone = _art_sprite(stone_art, extent, Vector2(0, 22))
-		stone.scale *= lerpf(0.94, 1.06, variation)
+		stone.scale *= stretch
 		stone.flip_h = sin(position.x + position.y) < 0
+		# Ruined columns settle off true; the Elysian parapet and the House stay square.
+		if biome_id not in ["sanctum", "hub"]:
+			stone.skew = lerpf(-0.028, 0.028, _roll(4.0))
 		stone.self_modulate = stone_tint
 		stone.material = _relief_material(biome_id)
 		# Opaque share of each painting's canvas, measured from the art.
 		var painted := 0.63 if biome_id == "sanctum" else (0.75 if biome_id == "asphodel" else 0.66)
-		_cover_size = Vector2(extent.x * painted * 0.5, extent.y - 22.0) * lerpf(0.94, 1.06, variation)
+		_cover_size = Vector2(extent.x * painted * 0.5, extent.y - 22.0) * stretch
 	if brazier and biome_id != "asphodel" and bronze_art != null:
 		var extent := Vector2(60, 83) if biome_id == "hub" else Vector2(40, 55)
 		if biome_id == "sanctum":
 			extent = Vector2(91, 91)
 		bronze = _art_sprite(bronze_art, extent, BRAZIER_FOOT)
 	set_physics_process(false)
+
+
+func _roll(salt: float) -> float:
+	return fposmod(sin(position.x * 12.9898 + position.y * 78.233 + salt * 37.719) * 43758.5453, 1.0)
 
 
 func _art_sprite(texture: Texture2D, extent: Vector2, base: Vector2) -> Sprite2D:
@@ -133,6 +142,9 @@ static func _relief_material(biome: String) -> ShaderMaterial:
 		var paint := ShaderMaterial.new()
 		paint.shader = CAP_LIGHT
 		paint.set_shader_parameter("cap_light", 1.0 if biome in ["tartarus", "fury"] else 0.0)
+		# A harder split between the lit facets and the inked side.
+		paint.set_shader_parameter("rounding", 0.70)
+		paint.set_shader_parameter("relief_gain", 1.85)
 		match biome:
 			"asphodel":
 				paint.set_shader_parameter("rim_tint", Vector3(0.95, 0.42, 0.14))
@@ -141,7 +153,7 @@ static func _relief_material(biome: String) -> ShaderMaterial:
 			"sanctum":
 				paint.set_shader_parameter("rim_tint", Vector3(0.80, 0.66, 0.34))
 				paint.set_shader_parameter("rounding", 0.2)
-				paint.set_shader_parameter("relief_gain", 1.0)
+				paint.set_shader_parameter("relief_gain", 1.3)
 		_relief_materials[biome] = paint
 	return _relief_materials[biome]
 

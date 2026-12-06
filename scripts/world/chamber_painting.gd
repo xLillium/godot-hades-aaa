@@ -260,13 +260,16 @@ func _pillar_shadow(foot: Vector2, brazier: bool) -> void:
 	# Extrude a bevelled footprint perpendicular to the cast direction.
 	var side := cast.normalized().orthogonal() * (47.0 if sunlit else 33.0)
 	var end := foot + cast
-	var shadow := PackedVector2Array([foot - side, foot + side, end + side * 0.83,
-			end + cast * 0.09, end - side * 0.83])
-	var ink := Color("#02141b") if sunlit else Color("#131622")
-	var near := 0.66 if sunlit else 0.60
-	var far := 0.17 if sunlit else 0.12
+	# An angular ink wedge, broken differently under every column.
+	var ragged := sin(foot.x * 0.037 + foot.y * 0.071)
+	end += cast * 0.16 * ragged
+	var shadow := PackedVector2Array([foot - side, foot + side, end + side * (0.88 - 0.22 * ragged),
+			end - cast * (0.14 + 0.06 * ragged) + side * 0.18, end + cast * 0.13, end - side * (0.66 + 0.22 * ragged)])
+	var ink := Color("#02141b") if sunlit else Color("#0b0c18")
+	var near := 0.66 if sunlit else 0.72
+	var far := 0.17 if sunlit else 0.24
 	draw_polygon(shadow, PackedColorArray([Color(ink, near), Color(ink, near),
-			Color(ink, far), Color(ink, far * 1.4), Color(ink, far * 1.2)]))
+			Color(ink, far), Color(ink, far * 1.2), Color(ink, far * 1.4), Color(ink, far)]))
 	if brazier and not volcanic:
 		var flame := foot + StyxPillar.BRAZIER_FOOT
 		_wash(flame, Vector2(36, 16), Color("#170f19b8"))
@@ -307,12 +310,12 @@ func _plan_lighting() -> void:
 		"asphodel":
 			_sources = PackedVector2Array([Vector2(-335, 195), Vector2(335, 111), Vector2(-70, -250)])
 			_sources[1] = _nearest_glyph(_sources[1], "~")
-			_pigments = PackedColorArray([Color("#98492a"), Color("#aa7042"), Color("#7e4038")])
+			_pigments = PackedColorArray([Color("#8c5a40"), Color("#98765a"), Color("#735048")])
 		"hub":
 			_sources[0] = _nearest_glyph(_sources[0], "M")
 			_pigments = PackedColorArray([Color("#ffc779"), Color("#bc734e"), Color("#e4916a")])
 		"fury":
-			_pigments = PackedColorArray([Color("#8e5c9e"), Color("#3f948a"), Color("#9c5084")])
+			_pigments = PackedColorArray([Color("#6c6684"), Color("#46727a"), Color("#6e5c74")])
 
 
 func _backdrop() -> void:
@@ -412,7 +415,7 @@ func _stone_light(at: Vector2, base: Color) -> Color:
 	if volcanic:
 		var diamond_radius := absf(at.x) / StyxChamberData.HALF.x + absf(at.y) / StyxChamberData.HALF.y
 		var bounce := smoothstep(10.43, 11.0, diamond_radius)
-		lit = lit.lerp(Color("#a4461f"), 0.38 * bounce)
+		lit = lit.lerp(Color("#b24c1e"), 0.40 * bounce)
 	return lit
 
 
@@ -422,14 +425,14 @@ func _tile(x: int, y: int, p: Vector2) -> void:
 		return
 	var road: bool = x == 5 or y == 5
 	var vein := 0.5 + 0.5 * sin(0.47 * x + 0.34 * y + index)
-	# Charcoal basalt against the lava; obsidian shading through teal and violet in Tartarus.
-	var shadow := Color("#383036") if volcanic else Color("#262c40")
-	var mid := Color("#483e44") if volcanic else Color("#364852")
-	var high := Color("#594a49") if volcanic else Color("#4a6662")
+	# Dusty taupe-umber against the lava; obsidian shading through teal and violet in Tartarus.
+	var shadow := Color("#54463f") if volcanic else Color("#262c40")
+	var mid := Color("#62524a") if volcanic else Color("#364852")
+	var high := Color("#715e52") if volcanic else Color("#4a6662")
 	if biome_id == "fury":
-		shadow = Color("#332c42")
-		mid = Color("#414056")
-		high = Color("#485e66")
+		shadow = Color("#2d303b")
+		mid = Color("#3d424f")
+		high = Color("#4a5862")
 	elif biome_id == "hub":
 		shadow = Color("#392f3d")
 		mid = Color("#5d4952")
@@ -457,7 +460,7 @@ func _tile(x: int, y: int, p: Vector2) -> void:
 	for vertex: Vector2 in outline:
 		var lit := _stone_light(vertex, shade)
 		if index in [1, 2, 4, 8, 9]:
-			lit *= Color(0.98, 0.94, 1.05) if biome_id == "fury" else Color(0.98, 0.98, 1.0)
+			lit *= Color(0.98, 0.98, 1.01) if biome_id == "fury" else Color(0.98, 0.98, 1.0)
 		vertex_light.append(lit)
 	draw_polygon(outline, vertex_light)
 	shade = _stone_light(p, shade)
@@ -500,7 +503,7 @@ func _tile(x: int, y: int, p: Vector2) -> void:
 		draw_polyline(ChamberBuilder.diamond(p, 0.87), Color("#a0947650"), 1, true)
 
 
-## Volcanic ground has no cut joints: one field of charcoal with grit trodden into it.
+## Volcanic ground has no cut joints: one field of warm ash with grit trodden into it.
 func _basalt_ground(p: Vector2, shade: Color) -> void:
 	var slab := ChamberBuilder.diamond(p, 1.012)
 	var vertex_light := PackedColorArray()
@@ -511,7 +514,7 @@ func _basalt_ground(p: Vector2, shade: Color) -> void:
 		var texture_uv := PackedVector2Array()
 		for vertex: Vector2 in slab:
 			texture_uv.append(vertex / 618.0)
-		draw_polygon(slab, PackedColorArray([Color(0.92, 0.80, 0.76, 0.13)]), texture_uv, paving)
+		draw_polygon(slab, PackedColorArray([Color(0.92, 0.82, 0.76, 0.09)]), texture_uv, paving)
 
 
 ## Irregular cooled plates, open cracks and loose rubble that ignore the tile grid.
@@ -534,7 +537,7 @@ func _basalt_cobbles() -> void:
 				continue
 			# The middle of the island stays quiet; fractures sharpen toward the coast.
 			var calm := 1.0 - smoothstep(3.5, 9.0, absf(at.x) / StyxChamberData.HALF.x + absf(at.y) / StyxChamberData.HALF.y)
-			var tone := _stone_light(at, Color("#463a40").lerp(Color("#564845"), _floor_rng.randf()))
+			var tone := _stone_light(at, Color("#5f5049").lerp(Color("#6e5c50"), _floor_rng.randf()))
 			draw_colored_polygon(plate, Color(tone, lerpf(0.55, 0.34, calm)))
 			plate.append(plate[0])
 			# A broken run of each rim is a deep crack; its far side catches a dull lip.
@@ -542,13 +545,13 @@ func _basalt_cobbles() -> void:
 			var crack := PackedVector2Array()
 			for i: int in _floor_rng.randi_range(3, 5):
 				crack.append(plate[(first + i) % sides])
-			draw_polyline(crack, Color("#0c0709", lerpf(0.80, 0.42, calm)), _floor_rng.randf_range(1.8, 3.4) * lerpf(1.0, 0.7, calm), true)
+			draw_polyline(crack, Color("#221612", lerpf(0.60, 0.28, calm)), _floor_rng.randf_range(1.5, 2.8) * lerpf(1.0, 0.7, calm), true)
 			draw_line(crack[0] + Vector2(0, 2), crack[1] + Vector2(0, 2), Color(tone.lightened(0.20), lerpf(0.55, 0.22, calm)), 1.2, true)
 			var chance := _floor_rng.randf()
 			if chance < 0.14:
 				for i: int in _floor_rng.randi_range(2, 4):
 					_rubble(at + Vector2(_floor_rng.randf_range(-24, 24), _floor_rng.randf_range(-10, 10)),
-							_floor_rng.randf_range(2.5, 6.0), Color("#4a3e43"))
+							_floor_rng.randf_range(2.5, 6.0), Color("#665449"))
 			elif chance > 0.95 and absf(at.x) / StyxChamberData.HALF.x + absf(at.y) / StyxChamberData.HALF.y > 6.5:
 				_ember_crack(PackedVector2Array([crack[0], crack[1], crack[crack.size() - 1], crack[crack.size() - 2]]))
 
@@ -710,12 +713,9 @@ func _scatter_relics() -> void:
 		if i >= 48:
 			_weathered_flag(i - 48)
 		elif i % 13 == 0 and biome_id in ["tartarus", "fury"]:
-			var drum := PackedVector2Array([Vector2(-20,-6),Vector2(7,-14),Vector2(20,-6),Vector2(18,5),Vector2(-11,12),Vector2(-21,5)])
-			draw_colored_polygon(drum, Color("#495354"))
-			for j: int in 4:
-				var lip := Vector2(-14, -3+j*3.6)
-				draw_line(lip, lip+Vector2(29,-8), Color("#929984"), 2.4, true)
-			draw_colored_polygon(PackedVector2Array([drum[0],Vector2(-12,-9),Vector2(-7,-3),Vector2(-7,6),drum[4],drum[5]]), Color("#a3a68e"))
+			# The ceremonial fury floor stays swept clean.
+			if biome_id == "tartarus":
+				_fallen_drum()
 		elif i % 4 == 1:
 			# A split flag exposes one pale bevel beside the dark fissure.
 			var elbow := Vector2(_floor_rng.randf_range(-8, 3), 1)
@@ -751,6 +751,19 @@ func _scatter_relics() -> void:
 				draw_colored_polygon(shard, face.darkened(0.34))
 				draw_colored_polygon(PackedVector2Array([shard[0],shard[1],shard[2],chip]), face)
 		draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+
+
+## A snapped column drum lying in its own shadow, drawn in the current relic transform.
+func _fallen_drum() -> void:
+	draw_texture_rect(FxMaterials.soft_dot_texture(), Rect2(-33, -9, 68, 34), false, Color("#03050bd0"))
+	var drum := PackedVector2Array([Vector2(-20,-6),Vector2(7,-14),Vector2(20,-6),Vector2(18,5),Vector2(-11,12),Vector2(-21,5)])
+	draw_colored_polygon(drum, Color("#333d43"))
+	for j: int in 4:
+		var lip := Vector2(-14, -3+j*3.6)
+		draw_line(lip, lip+Vector2(29,-8), Color("#55625f"), 2.0, true)
+	draw_colored_polygon(PackedVector2Array([drum[0],Vector2(-12,-9),Vector2(-7,-3),Vector2(-7,6),drum[4],drum[5]]), Color("#5d6866"))
+	drum.append(drum[0])
+	draw_polyline(drum, Color("#0b0c14"), 2.2, true)
 
 
 func _petal(at: Vector2, tint: Color, size_px: float) -> void:
@@ -877,9 +890,9 @@ func _basalt_shelf(a: Vector2, b: Vector2, out: Vector2, depth: float, drop: flo
 ## Firelight catching one broken length of coast. The floor shader keeps the hot core alive.
 func _amber_lip(a: Vector2, b: Vector2) -> void:
 	var heat := 0.5 + 0.5 * sin(a.x * 0.047 + a.y * 0.083)
-	_wash(a.lerp(b, 0.5), Vector2(a.distance_to(b) * 1.8, 24), Color("#d2561a", 0.05 + 0.10 * heat), a.angle_to_point(b))
-	draw_line(a, b, Color("#8c2c10", 0.18 + 0.24 * heat), 3.0, true)
-	draw_line(a, b, Color("#ee7c20", 0.08 + 0.70 * heat * heat), 1.3, true)
+	_wash(a.lerp(b, 0.5), Vector2(a.distance_to(b) * 1.8, 28), Color("#ec6418", 0.08 + 0.14 * heat), a.angle_to_point(b))
+	draw_line(a, b, Color("#b83a0e", 0.40 + 0.34 * heat), 4.0, true)
+	draw_line(a, b, Color("#ff9c2e", 0.36 + 0.62 * heat * heat), 1.9, true)
 
 
 ## The outer shoreline of the island, jagged and lit from the river below.
@@ -930,8 +943,8 @@ func _basalt_coast(near_bank: bool) -> void:
 			var height_px := width * _floor_rng.randf_range(0.48, 0.80)
 			var toe := lip + out * (_floor_rng.randf_range(30, 60) + 23.0 * shoal)
 			toe.y += height_px * (0.91 if front else 0.20)
-			_wash(toe + out * 10, Vector2(width * 1.36, height_px * 0.66), Color("#a23c2058"), along.angle())
-			_wash(toe, Vector2(width * 0.90, 17), Color("#cc682870"), along.angle())
+			_wash(toe + out * 10, Vector2(width * 1.36, height_px * 0.66), Color("#d04a1c7a"), along.angle())
+			_wash(toe, Vector2(width * 0.90, 19), Color("#ff8a2ca8"), along.angle())
 			var flip := -1.0 if _floor_rng.randf() < 0.5 else 1.0
 			draw_set_transform(toe, _floor_rng.randf_range(-0.09, 0.09), Vector2(flip, 1))
 			var tint := Color("#8e7f88").lerp(Color("#b49c92"), _floor_rng.randf())
@@ -1320,7 +1333,7 @@ func _mosaic(p: Vector2, r: float) -> void:
 	var sanctum := biome_id == "sanctum"
 	# Incise the motif into the existing flags. The pavement remains visible
 	# between feathers and through the worn high spots of the carving.
-	var ground := Color("#466a66") if sanctum else Color("#6a3a86")
+	var ground := Color("#466a66") if sanctum else Color("#564874")
 	var ink := Color(ground.darkened(0.42), 0.56)
 	var relief := Color(ground.lightened(0.14 if sanctum else 0.32), 0.34 if sanctum else 0.48)
 	draw_set_transform(p, -0.02, Vector2(1, 0.60))
