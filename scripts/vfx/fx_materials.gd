@@ -16,6 +16,11 @@ static var _additive: CanvasItemMaterial = null
 static var _spark_ramp: Gradient = null
 static var _spark_curve: Curve = null
 static var _bolt_curve: Curve = null
+static var _starburst_tex: ImageTexture = null
+static var _smoke_tex: ImageTexture = null
+static var _pool_tex: ImageTexture = null
+static var _smoke_ramp: Gradient = null
+static var _smoke_curve: Curve = null
 static var _banish_pool: Array[ShaderMaterial] = []
 static var _banish_cursor: int = 0
 const BANISH_POOL_SIZE: int = 16
@@ -36,6 +41,11 @@ static func prewarm() -> void:
 	spark_ramp()
 	spark_curve()
 	bolt_width_curve()
+	starburst_texture()
+	smoke_puff_texture()
+	light_pool_texture()
+	smoke_ramp()
+	smoke_curve()
 	if _banish_pool.is_empty():
 		for i: int in range(BANISH_POOL_SIZE):
 			var m: ShaderMaterial = AssetRegistry.make_shader_material("banish_dissolve")
@@ -114,8 +124,8 @@ static func explosion_texture() -> Texture2D:
 	return _explosion_tex
 
 
-## Razor-sleek calligraphic crescent smear (right-facing, razor-thin white-hot leading edge, molten
-## gold-amber wisps, fully transparent open interior so the hero and the struck enemy stay visible).
+## Broad calligraphic crescent smear (white-hot leading tip dead centre at +X, molten gold-amber body,
+## crimson tail wisps, fully transparent open interior so the hero and the struck enemy stay visible).
 ## Loaded once in prewarm(). Falls back to a direct image load (before the editor has imported it), then
 ## to the older painterly smear, then to the soft dot.
 static func slash_texture() -> Texture2D:
@@ -142,17 +152,96 @@ static func radiance_texture() -> Texture2D:
 	return _radiance_tex
 
 
-## Eight spark origins along the blazing outer rim of the sleek crescent for a 270 px smear facing +X
-## (rim radius ~0.45 * size, circle centre ~0.055 * size behind the sprite centre). Rotate / scale the
-## emitter node to fit any slash; built once so slashes never allocate.
+## Eight spark origins along the blazing outer rim of the crescent for a 270 px smear facing +X
+## (rim radius ~0.42 * size around the sprite centre). Rotate / scale the emitter node to fit any slash;
+## built once so slashes never allocate.
 static func slash_arc_points() -> PackedVector2Array:
 	if _slash_points.is_empty():
-		var radius: float = 121.0
-		var cx: float = -15.0
+		var radius: float = 113.0
 		for i: int in range(8):
-			var a: float = deg_to_rad(-70.0 + 130.0 * float(i) / 7.0)
-			_slash_points.append(Vector2(cx + cos(a) * radius, sin(a) * radius))
+			var a: float = deg_to_rad(-60.0 + 120.0 * float(i) / 7.0)
+			_slash_points.append(Vector2(cos(a), sin(a)) * radius)
 	return _slash_points
+
+
+## Hot-core impact star: a long needle along +X (the blow), a shorter cross needle and a tight glow.
+static func starburst_texture() -> ImageTexture:
+	if _starburst_tex == null:
+		var size: int = 64
+		var img: Image = Image.create(size, size, false, Image.FORMAT_RGBA8)
+		var c: float = float(size) * 0.5
+		for y: int in range(size):
+			for x: int in range(size):
+				var p: Vector2 = Vector2(float(x) + 0.5 - c, float(y) + 0.5 - c) / c
+				var diag: Vector2 = p.rotated(PI * 0.25)
+				var a: float = clampf(1.0 - p.length() / 0.38, 0.0, 1.0) * 1.6
+				a = maxf(a, _needle(p.x, p.y, 1.0, 0.13))
+				a = maxf(a, _needle(p.y, p.x, 0.68, 0.1))
+				a = maxf(a, _needle(diag.x, diag.y, 0.52, 0.07))
+				a = maxf(a, _needle(diag.y, diag.x, 0.52, 0.07))
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(a, 0.0, 1.0)))
+		_starburst_tex = ImageTexture.create_from_image(img)
+	return _starburst_tex
+
+
+## Coverage of one tapered star point reaching `length` along its axis with half-width `width` at the root.
+static func _needle(along: float, across: float, length: float, width: float) -> float:
+	var taper: float = clampf(1.0 - absf(along) / length, 0.0, 1.0)
+	if taper <= 0.0:
+		return 0.0
+	return clampf(1.0 - absf(across) / (width * taper), 0.0, 1.0)
+
+
+## Lumpy ink-smoke puff (five fused lobes with a firm edge); tinted dark by the emitter.
+static func smoke_puff_texture() -> ImageTexture:
+	if _smoke_tex == null:
+		var size: int = 64
+		var img: Image = Image.create(size, size, false, Image.FORMAT_RGBA8)
+		var lobes: PackedVector3Array = PackedVector3Array([
+			Vector3(32.0, 34.0, 19.0), Vector3(20.0, 28.0, 13.0), Vector3(43.0, 27.0, 14.0),
+			Vector3(42.0, 43.0, 12.0), Vector3(22.0, 43.0, 11.0),
+		])
+		for y: int in range(size):
+			for x: int in range(size):
+				var at: Vector2 = Vector2(float(x) + 0.5, float(y) + 0.5)
+				var sd: float = 64.0
+				for lobe: Vector3 in lobes:
+					sd = minf(sd, at.distance_to(Vector2(lobe.x, lobe.y)) - lobe.z)
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(0.5 - sd / 3.0, 0.0, 1.0)))
+		_smoke_tex = ImageTexture.create_from_image(img)
+	return _smoke_tex
+
+
+## Broad floor bounce-light falloff: holds its warmth further out than the soft dot, zero at the rim.
+static func light_pool_texture() -> ImageTexture:
+	if _pool_tex == null:
+		var size: int = 96
+		var img: Image = Image.create(size, size, false, Image.FORMAT_RGBA8)
+		var c: float = float(size) * 0.5
+		for y: int in range(size):
+			for x: int in range(size):
+				var d: float = Vector2(float(x) + 0.5 - c, float(y) + 0.5 - c).length() / c
+				var a: float = pow(clampf(1.0 - d * d, 0.0, 1.0), 1.5)
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
+		_pool_tex = ImageTexture.create_from_image(img)
+	return _pool_tex
+
+
+static func smoke_ramp() -> Gradient:
+	if _smoke_ramp == null:
+		_smoke_ramp = Gradient.new()
+		_smoke_ramp.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+		_smoke_ramp.colors = PackedColorArray([Color(1.0, 1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0, 0.75), Color(1.0, 1.0, 1.0, 0.0)])
+	return _smoke_ramp
+
+
+static func smoke_curve() -> Curve:
+	if _smoke_curve == null:
+		_smoke_curve = Curve.new()
+		_smoke_curve.max_value = 1.5
+		_smoke_curve.add_point(Vector2(0.0, 0.55))
+		_smoke_curve.add_point(Vector2(1.0, 1.35))
+	return _smoke_curve
 
 
 static func additive_material() -> CanvasItemMaterial:
@@ -178,14 +267,15 @@ static func spark_curve() -> Curve:
 	return _spark_curve
 
 
-## Calligraphic lightning taper: 1.8 px at the source -> 5.5 px mid-arc -> 1.4 px sharp tip (the Line2D
-## width is 1.0 at scale 1, so values are applied as multiples of the bolt's base width).
+## Calligraphic lightning taper: slim at the source, full a third of the way, then down to a needle tip
+## (values are multiples of the ribbon's base width).
 static func bolt_width_curve() -> Curve:
 	if _bolt_curve == null:
 		_bolt_curve = Curve.new()
-		_bolt_curve.add_point(Vector2(0.0, 1.8 / 5.5))
-		_bolt_curve.add_point(Vector2(0.5, 1.0))
-		_bolt_curve.add_point(Vector2(1.0, 1.4 / 5.5))
+		_bolt_curve.add_point(Vector2(0.0, 0.4))
+		_bolt_curve.add_point(Vector2(0.3, 1.0))
+		_bolt_curve.add_point(Vector2(0.72, 0.6))
+		_bolt_curve.add_point(Vector2(1.0, 0.0))
 	return _bolt_curve
 
 
