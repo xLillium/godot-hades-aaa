@@ -9,6 +9,9 @@ static var _dot_tex: ImageTexture = null
 static var _streak_tex: ImageTexture = null
 static var _ghost_tex: ImageTexture = null
 static var _explosion_tex: Texture2D = null
+static var _slash_tex: Texture2D = null
+static var _radiance_tex: Texture2D = null
+static var _slash_points: PackedVector2Array = PackedVector2Array()
 static var _additive: CanvasItemMaterial = null
 static var _spark_ramp: Gradient = null
 static var _spark_curve: Curve = null
@@ -25,6 +28,9 @@ static func prewarm() -> void:
 	streak_texture()
 	ghost_texture()
 	explosion_texture()
+	slash_texture()
+	radiance_texture()
+	slash_arc_points()
 	additive_material()
 	spark_ramp()
 	spark_curve()
@@ -104,6 +110,39 @@ static func explosion_texture() -> Texture2D:
 		if _explosion_tex == null:
 			_explosion_tex = soft_dot_texture()
 	return _explosion_tex
+
+
+## Hand-painted Hades calligraphic crescent smear (right-facing, white-hot leading rim, dry-brush gold
+## body, black ink speed-lines). Loaded once in prewarm(); falls back to the soft dot if missing.
+static func slash_texture() -> Texture2D:
+	if _slash_tex == null:
+		_slash_tex = AssetRegistry.get_texture("sprites/vfx_slash_painterly.png")
+		if _slash_tex == null:
+			_slash_tex = soft_dot_texture()
+	return _slash_tex
+
+
+## Blazing golden-white sunburst (Elysium / radiance blast), deliberately distinct from the fiery
+## explosion sprite. Loaded once in prewarm(); falls back to the soft dot if missing.
+static func radiance_texture() -> Texture2D:
+	if _radiance_tex == null:
+		_radiance_tex = AssetRegistry.get_texture("sprites/vfx_radiance_burst.png")
+		if _radiance_tex == null:
+			_radiance_tex = soft_dot_texture()
+	return _radiance_tex
+
+
+## Eight spark origins along the outer rim of the slash crescent for a 270 px smear facing +X
+## (rim radius ~0.5 * size, circle centre slightly behind the sprite centre). Rotate / scale the
+## emitter node to fit any slash; built once so slashes never allocate.
+static func slash_arc_points() -> PackedVector2Array:
+	if _slash_points.is_empty():
+		var radius: float = 135.0
+		var cx: float = 16.0 - 0.084 * 270.0
+		for i: int in range(8):
+			var a: float = deg_to_rad(-72.0 + 144.0 * float(i) / 7.0)
+			_slash_points.append(Vector2(cx + cos(a) * radius, sin(a) * radius))
+	return _slash_points
 
 
 static func additive_material() -> CanvasItemMaterial:
