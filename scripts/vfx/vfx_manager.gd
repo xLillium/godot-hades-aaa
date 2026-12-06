@@ -22,11 +22,21 @@ const DECAL_TICK: float = 0.12
 const SPARK_AMOUNT: int = 16
 const MAX_SAME_EFFECT_PER_FRAME: int = 5
 const BOLT_POINTS: int = 9
-## Slashes hug the weapon pivot: +6 px forward only, so the razor crescent wraps the hero's body and blade.
-const SLASH_FORWARD_OFFSET: float = 6.0
-const SLASH_SIZES: PackedFloat32Array = [225.0, 240.0, 275.0]
-const SLASH_ARCS: PackedFloat32Array = [155.0, 170.0, 185.0]
-const SLASH_LIFE: PackedFloat32Array = [0.12, 0.12, 0.14]
+## Slashes are the hand-painted Hades calligraphic crescent (vfx_slash_painterly.png), pivoted tightly
+## around the hero (+16 px forward) so the white-hot rim wraps the blade; 0.14 s sweep-and-fade.
+const SLASH_FORWARD_OFFSET: float = 16.0
+const SLASH_SIZES: PackedFloat32Array = [250.0, 270.0, 310.0]
+const SLASH_LIFE: float = 0.14
+const DASH_STRIKE_SIZE: float = 290.0
+const SLASH_TEX_SIZE: float = 512.0
+const SLASH_HDR: Color = Color(1.45, 1.38, 1.25, 1.0)
+## Painted-sprite modes driven by _tick_painterly / _tick_slash.
+const PAINT_FIRE: int = 1
+const PAINT_RADIANCE: int = 2
+const PAINT_SLASH: int = 3
+## Hard ceiling for any ring / ripple so shockwave rings never pile up.
+const RING_MAX_LIFE: float = 0.22
+const FLASH_LIFE: float = 0.22
 ## Painterly explosion sprite: Sakurai impact curve timings and the quiet spawn-rune limits.
 const EXPLOSION_LIFE: float = 0.45
 const EXPLOSION_TEX_SIZE: float = 512.0
@@ -80,6 +90,12 @@ class FxSlot extends RefCounted:
 	var paint_rot: float = 0.0
 	var paint_spin: float = 0.0
 	var paint_tint: Color = Color.WHITE
+	var paint_mode: int = 0
+	var paint_flip: float = 1.0
+	var ring_life: float = 0.0
+	var floor_flash: bool = false
+	var flash_color: Color = Color.WHITE
+	var sparks_arc: bool = false
 	var pulse_alpha: float = 0.0
 	var bolt_timer: float = 0.0
 	var bolt_target: Vector2 = Vector2.ZERO
@@ -376,11 +392,24 @@ func _begin(slot: FxSlot, effect_id: String) -> void:
 	slot.effect_id = effect_id
 	slot.ghost = false
 	slot.painterly = false
+	slot.paint_mode = 0
+	slot.paint_flip = 1.0
+	slot.ring_life = 0.0
 	slot.pulse_alpha = 0.0
 	slot.quad.visible = false
 	slot.quad2.visible = false
 	slot.bolt.visible = false
 	slot.sparks.emitting = false
+	if slot.sparks_arc:
+		slot.sparks_arc = false
+		slot.sparks.emission_shape = CPUParticles2D.EMISSION_SHAPE_POINT
+		slot.sparks.rotation = 0.0
+		slot.sparks.scale = Vector2.ONE
+	if slot.floor_flash:
+		slot.floor_flash = false
+		slot.quad2.texture = FxMaterials.white_texture()
+		slot.quad2.material = slot.quad2_mat
+		slot.quad2.modulate = Color.WHITE
 	slot.pivot.scale = Vector2.ONE
 	slot.quad.position = Vector2.ZERO
 	slot.quad.rotation = 0.0
@@ -429,23 +458,29 @@ func _use_quad(slot: FxSlot, shader_name: String, size_px: Vector2, ground: bool
 	return mat
 
 
-## Shows the hand-painted explosion sprite (no shader material); _process drives scale / HDR flash / fade.
-func _use_painterly(slot: FxSlot, diameter_px: float, ground: bool, offset: Vector2, tint: Color) -> void:
+## Shows a hand-painted sprite (no shader material); _process drives scale / HDR flash / fade.
+## mode PAINT_FIRE = painted explosion, PAINT_RADIANCE = golden sunburst, PAINT_SLASH = crescent smear.
+func _use_sprite(slot: FxSlot, tex: Texture2D, tex_size: float, diameter_px: float, ground: bool, offset: Vector2, tint: Color, mode: int, rot: float, spin: float) -> void:
 	slot.quad.visible = true
-	slot.quad.texture = FxMaterials.explosion_texture()
+	slot.quad.texture = tex
 	slot.quad.material = null
 	slot.quad.position = offset
-	slot.quad.rotation = 0.0
+	slot.quad.rotation = rot
 	slot.quad.z_index = ground_fx_z_index if ground else air_fx_z_index
 	if ground:
 		slot.pivot.scale = Vector2(1.0, ISO_Y)
 	slot.painterly = true
-	slot.paint_base_scale = diameter_px / EXPLOSION_TEX_SIZE
-	slot.paint_rot = _rng.randf_range(-0.4, 0.4)
-	slot.paint_spin = _rng.randf_range(0.25, 0.5) * (1.0 if _rng.randf() < 0.5 else -1.0)
+	slot.paint_mode = mode
+	slot.paint_base_scale = diameter_px / tex_size
+	slot.paint_rot = rot
+	slot.paint_spin = spin
 	slot.paint_tint = tint
 	slot.quad.scale = Vector2.ONE * slot.paint_base_scale * 0.35
-	slot.quad.modulate = _explosion_flash(tint)
+	slot.quad.modulate = _sprite_flash(mode, tint)
+
+
+func _random_spin(lo: float, hi: float) -> float:
+	return _rng.randf_range(lo, hi) * (1.0 if _rng.randf() < 0.5 else -1.0)
 
 
 func _explosion_flash(tint: Color) -> Color:
@@ -453,20 +488,44 @@ func _explosion_flash(tint: Color) -> Color:
 	return flash.lerp(Color(tint.r * 1.7, tint.g * 1.7, tint.b * 1.7, 1.0), 0.18)
 
 
+func _radiance_flash(tint: Color) -> Color:
+	var flash: Color = Color(1.5, 1.42, 1.1, 1.0)
+	return flash.lerp(Color(tint.r * 1.6, tint.g * 1.5, tint.b * 1.2, 1.0), 0.12)
+
+
+## White-hot HDR outer rim (blooms) blended with the god tint; the black ink speed-lines stay black.
+func _slash_flash(tint: Color) -> Color:
+	return SLASH_HDR.lerp(Color(tint.r * 1.6, tint.g * 1.5, tint.b * 1.4, 1.0), 0.3)
+
+
+func _sprite_flash(mode: int, tint: Color) -> Color:
+	match mode:
+		PAINT_RADIANCE:
+			return _radiance_flash(tint)
+		PAINT_SLASH:
+			return _slash_flash(tint)
+	return _explosion_flash(tint)
+
+
 ## Sakurai impact curve: 0-0.05 s punch (0.35 -> 1.15, HDR flash), 0.05-0.28 s billow (1.15 -> 1.32,
-## drifting rotation), 0.28-0.45 s smoke-fade dissipate (alpha -> 0).
+## drifting rotation), 0.28-0.45 s smoke-fade dissipate (alpha -> 0). Shared by the fiery explosion and
+## the golden sunburst (each with its own HDR flash colour); slashes use _tick_slash.
 func _tick_painterly(slot: FxSlot) -> void:
+	if slot.paint_mode == PAINT_SLASH:
+		_tick_slash(slot)
+		return
 	var t: float = slot.age
 	var k: float
 	var col: Color
+	var flash: Color = _sprite_flash(slot.paint_mode, slot.paint_tint)
 	if t < 0.05:
 		var a: float = t / 0.05
 		k = lerpf(0.35, 1.15, 1.0 - (1.0 - a) * (1.0 - a))
-		col = _explosion_flash(slot.paint_tint)
+		col = flash
 	elif t < 0.28:
 		var b: float = (t - 0.05) / 0.23
 		k = lerpf(1.15, 1.32, b)
-		col = _explosion_flash(slot.paint_tint).lerp(Color(1.0, 1.0, 1.0, 1.0), minf(b * 2.2, 1.0))
+		col = flash.lerp(Color(1.0, 1.0, 1.0, 1.0), minf(b * 2.2, 1.0))
 	else:
 		var fd: float = clampf((t - 0.28) / (EXPLOSION_LIFE - 0.28), 0.0, 1.0)
 		k = lerpf(1.32, 1.4, fd)
@@ -476,7 +535,64 @@ func _tick_painterly(slot: FxSlot) -> void:
 	slot.quad.modulate = col
 
 
-func _use_ring(slot: FxSlot, size_px: float, color: Color, ground: bool, offset: Vector2 = Vector2.ZERO) -> void:
+## 0.14 s calligraphic sweep: the crescent swells 0.7 -> 1.06 while rotating through the swing arc
+## (mirrored on the backhand), full HDR for the first half then a quick alpha fade.
+func _tick_slash(slot: FxSlot) -> void:
+	var p: float = clampf(slot.age / SLASH_LIFE, 0.0, 1.0)
+	var ease_out: float = 1.0 - (1.0 - p) * (1.0 - p)
+	var k: float = lerpf(0.7, 1.06, ease_out)
+	slot.quad.scale = Vector2(slot.paint_base_scale * k, slot.paint_base_scale * k * slot.paint_flip)
+	slot.quad.rotation = slot.paint_rot + slot.paint_flip * lerpf(-0.34, 0.16, ease_out)
+	var col: Color = _slash_flash(slot.paint_tint)
+	col.a = 1.0 - smoothstep(0.45, 1.0, p)
+	slot.quad.modulate = col
+
+
+## Additive warm light-pool on the floor (soft radial, ground z-layer) that fades over FLASH_LIFE.
+## squash: apply the isometric Y squash (skip when the slot pivot is already squashed).
+func _use_floor_flash(slot: FxSlot, diameter_px: float, color: Color, squash: bool) -> void:
+	slot.floor_flash = true
+	slot.flash_color = color
+	slot.quad2.visible = true
+	slot.quad2.texture = FxMaterials.soft_dot_texture()
+	slot.quad2.material = FxMaterials.additive_material()
+	var sx: float = diameter_px / 48.0
+	slot.quad2.scale = Vector2(sx, sx * (ISO_Y if squash else 1.0))
+	slot.quad2.position = Vector2.ZERO
+	slot.quad2.rotation = 0.0
+	slot.quad2.z_index = ground_fx_z_index
+	slot.quad2.modulate = color
+
+
+func _tick_flash(slot: FxSlot) -> void:
+	if slot.age >= FLASH_LIFE:
+		slot.quad2.visible = false
+		return
+	var f: float = 1.0 - slot.age / FLASH_LIFE
+	var c: Color = slot.flash_color
+	c.a = f * f
+	slot.quad2.modulate = c
+
+
+## Drives quad2: the floor-flash fade, or the shockwave-ring progress (never longer than ring_life).
+func _tick_ring(slot: FxSlot, p: float) -> void:
+	if not slot.quad2.visible:
+		return
+	if slot.floor_flash:
+		_tick_flash(slot)
+		return
+	var rp: float = p
+	if slot.ring_life > 0.0:
+		if slot.age >= slot.ring_life:
+			slot.quad2.visible = false
+			return
+		rp = slot.age / slot.ring_life
+	var m2: ShaderMaterial = slot.quad2.material as ShaderMaterial
+	if m2 != null:
+		m2.set_shader_parameter("progress", rp)
+
+
+func _use_ring(slot: FxSlot, size_px: float, color: Color, ground: bool, offset: Vector2 = Vector2.ZERO, fade_amt: float = 1.0, ring_life: float = 0.0) -> void:
 	slot.quad2.visible = true
 	slot.quad2.scale = Vector2(size_px / 8.0, size_px / 8.0)
 	slot.quad2.position = offset
@@ -485,9 +601,10 @@ func _use_ring(slot: FxSlot, size_px: float, color: Color, ground: bool, offset:
 		slot.quad2_mat.set_shader_parameter("shape", 3)
 		slot.quad2_mat.set_shader_parameter("burst", false)
 		slot.quad2_mat.set_shader_parameter("color", color)
-		slot.quad2_mat.set_shader_parameter("fade", 1.0)
+		slot.quad2_mat.set_shader_parameter("fade", fade_amt)
 		slot.quad2_mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
 		slot.quad2_mat.set_shader_parameter("progress", 0.0)
+	slot.ring_life = minf(ring_life, RING_MAX_LIFE) if ring_life > 0.0 else 0.0
 
 
 func _burst(slot: FxSlot, tint: Color, dir: Vector2, spread_deg: float, v_min: float, v_max: float, lifetime: float, gravity: Vector2, size_min: float, size_max: float) -> void:
@@ -511,54 +628,61 @@ func _burst(slot: FxSlot, tint: Color, dir: Vector2, spread_deg: float, v_min: f
 	slot.life = maxf(slot.life, lifetime + 0.05)
 
 
+## Crisp directional sparks flying off the slash rim: emitted from 8 points along the crescent (rotated
+## and scaled to the slash), thrown outward along the swing direction. No allocation (shared point array).
+func _slash_sparks(slot: FxSlot, tint: Color, ang: float, size_px: float, s: float) -> void:
+	var p: CPUParticles2D = slot.sparks
+	slot.sparks_arc = true
+	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_POINTS
+	p.emission_points = FxMaterials.slash_arc_points()
+	p.global_position = slot.root.global_position + Vector2.RIGHT.rotated(ang) * SLASH_FORWARD_OFFSET * s
+	p.rotation = ang
+	p.scale = Vector2.ONE * (size_px / 270.0)
+	p.direction = Vector2.RIGHT
+	p.spread = 50.0
+	p.initial_velocity_min = 260.0
+	p.initial_velocity_max = 640.0
+	p.lifetime = 0.2
+	p.gravity = Vector2.ZERO
+	p.damping_min = 160.0
+	p.damping_max = 320.0
+	p.scale_amount_min = 0.9
+	p.scale_amount_max = 1.6
+	p.color = Color(maxf(tint.r, 0.9) * 1.5, maxf(tint.g, 0.8) * 1.4, maxf(tint.b, 0.55) * 1.2, 1.0)
+	p.angular_velocity_min = 0.0
+	p.angular_velocity_max = 0.0
+	p.restart()
+	p.emitting = true
+	slot.life = maxf(slot.life, 0.25)
+
+
 func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: float) -> void:
 	var ang: float = dir.angle()
 	var mat: ShaderMaterial = null
 	match effect_id:
 		"slash_1", "slash_2", "slash_3":
 			var idx: int = int(effect_id.substr(6, 1))
-			var sz: float = SLASH_SIZES[idx - 1]
-			mat = _use_quad(slot, "slash_smear", Vector2(sz, sz) * s, false, ang)
-			# anchor tightly on the weapon pivot (+6 px) so the razor crescent wraps hero body and blade
-			slot.quad.position = dir.normalized() * SLASH_FORWARD_OFFSET * s
-			if mat != null:
-				mat.set_shader_parameter("god_tint", tint)
-				mat.set_shader_parameter("arc_degrees", SLASH_ARCS[idx - 1])
-				mat.set_shader_parameter("side", _next_slash_side(idx))
-				mat.set_shader_parameter("radius", 0.62)
-				mat.set_shader_parameter("band_width", 0.11 if idx < 3 else 0.13)
-				mat.set_shader_parameter("core_intensity", 1.55)
-				mat.set_shader_parameter("core_width", 0.12)
-				mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
-			slot.life = SLASH_LIFE[idx - 1]
+			_start_slash(slot, dir, tint, s, SLASH_SIZES[idx - 1], _next_slash_side(idx))
 		"dash_strike":
-			mat = _use_quad(slot, "slash_smear", Vector2(275.0, 275.0) * s, false, ang)
-			slot.quad.position = dir.normalized() * SLASH_FORWARD_OFFSET * s
-			if mat != null:
-				mat.set_shader_parameter("god_tint", tint)
-				mat.set_shader_parameter("arc_degrees", 160.0)
-				mat.set_shader_parameter("side", 1.0)
-				mat.set_shader_parameter("radius", 0.62)
-				mat.set_shader_parameter("band_width", 0.1)
-				mat.set_shader_parameter("core_intensity", 1.55)
-				mat.set_shader_parameter("core_width", 0.12)
-				mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
-			slot.life = 0.12
+			_start_slash(slot, dir, tint, s, DASH_STRIKE_SIZE, 1.0)
 		"hit_spark":
-			_use_ring(slot, 150.0 * s, tint.lightened(0.35), false)
+			_use_ring(slot, 150.0 * s, tint.lightened(0.15), false, Vector2.ZERO, 0.7, 0.18)
 			slot.life = 0.18
 			_burst(slot, tint, dir, 55.0, 220.0 * s, 560.0 * s, 0.28, Vector2(0.0, 240.0), 0.8, 1.5)
 		"crit_burst":
-			_use_ring(slot, 330.0 * s, tint.lightened(0.3), false)
+			_use_ring(slot, 330.0 * s, tint.lightened(0.12), false, Vector2.ZERO, 0.7, RING_MAX_LIFE)
 			slot.life = 0.34
 			_burst(slot, tint.lightened(0.4), Vector2.UP, 180.0, 260.0 * s, 780.0 * s, 0.46, Vector2(0.0, 320.0), 1.0, 2.0)
 		"explosion":
-			# real hand-painted Supergiant explosion sprite, hard-bounded to a 140..240 px world radius
+			# layered multi-beat Asphodel blast: randomly-angled painted fireball + warm additive floor
+			# light-pool flash + fast aimed ember streaks + scorch & fracture decals (<= 240 px radius)
 			var er: float = CLOUD_RADIUS * clampf(s, 0.7, 1.2)
-			_use_painterly(slot, er * 1.5, false, Vector2(0.0, -er * 0.2), tint)
+			_use_sprite(slot, FxMaterials.explosion_texture(), EXPLOSION_TEX_SIZE, er * 1.5, false, Vector2(0.0, -er * 0.2), tint, PAINT_FIRE, _rng.randf_range(-PI, PI), _random_spin(0.25, 0.5))
+			_use_floor_flash(slot, er * 2.3, Color(1.7, 0.85, 0.32, 1.0), true)
 			slot.life = EXPLOSION_LIFE
-			_burst(slot, tint.lightened(0.35), Vector2.UP, 180.0, 300.0 * s, 700.0 * s, 0.4, Vector2(0.0, 520.0), 1.0, 2.0)
+			_burst(slot, tint.lightened(0.35), dir, 75.0, 420.0 * s, 900.0 * s, 0.3, Vector2(0.0, 420.0), 1.0, 1.9)
 			spawn_decal("scorch", slot.root.global_position, _rng.randf_range(0.0, TAU), tint.darkened(0.2))
+			spawn_decal("crack", slot.root.global_position, _rng.randf_range(0.0, TAU), tint.darkened(0.3))
 		"doom_drop":
 			# crisp localised crimson-and-ink blade stab + a 150 px burst ring; never a tall laser
 			var dc: float = clampf(s, 0.8, 1.3)
@@ -572,12 +696,13 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			slot.life = 0.7
 			_burst(slot, tint.lightened(0.2), Vector2.UP, 75.0, 140.0 * s, 380.0 * s, 0.5, Vector2(0.0, 420.0), 0.8, 1.5)
 		"nova_burst":
-			# painted blast flattened onto the floor + a thin shockwave ring, bounded to <= 240 px radius
+			# radiant golden sunburst flattened onto the floor + luminous golden floor flash + radiating golden
+			# sparks; no smoke clouds, no stray ring, bounded to <= 240 px radius
 			var nr: float = CLOUD_RADIUS * clampf(s, 0.7, 1.2)
-			_use_painterly(slot, nr * 1.5, true, Vector2.ZERO, tint)
-			_use_ring(slot, nr * 1.7, tint, true)
+			_use_sprite(slot, FxMaterials.radiance_texture(), EXPLOSION_TEX_SIZE, nr * 1.7, true, Vector2.ZERO, tint, PAINT_RADIANCE, _rng.randf_range(-0.2, 0.2), _random_spin(0.05, 0.14))
+			_use_floor_flash(slot, nr * 2.2, Color(1.6, 1.2, 0.5, 1.0), false)
 			slot.life = EXPLOSION_LIFE
-			_burst(slot, tint.lightened(0.3), Vector2.UP, 180.0, 240.0 * s, 600.0 * s, 0.4, Vector2(0.0, 160.0), 0.9, 1.6)
+			_burst(slot, Color(1.0, 0.86, 0.45), Vector2.UP, 180.0, 300.0 * s, 700.0 * s, 0.34, Vector2.ZERO, 0.9, 1.7)
 		"chain_lightning":
 			var vec: Vector2 = dir if dir.length() > 2.0 else dir.normalized() * 260.0 * s
 			slot.bolt_target = vec
@@ -590,7 +715,7 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			slot.life = 0.24
 			slot.sparks.global_position = slot.root.global_position + vec
 		"deflect_ripple":
-			_use_ring(slot, 240.0 * s, tint, false)
+			_use_ring(slot, 240.0 * s, tint, false, Vector2.ZERO, 0.7, RING_MAX_LIFE)
 			slot.life = 0.32
 			_burst(slot, tint.lightened(0.5), dir, 70.0, 220.0 * s, 560.0 * s, 0.32, Vector2.ZERO, 0.8, 1.4)
 		"wall_slam":
@@ -697,6 +822,16 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			_release(slot)
 
 
+## Painted Hades crescent smear pivoted +16 px ahead of the hero; `flip` mirrors the backhand sweep.
+func _start_slash(slot: FxSlot, dir: Vector2, tint: Color, s: float, size_px: float, flip: float) -> void:
+	var sz: float = size_px * s
+	var ang: float = dir.angle()
+	_use_sprite(slot, FxMaterials.slash_texture(), SLASH_TEX_SIZE, sz, false, dir.normalized() * SLASH_FORWARD_OFFSET * s, tint, PAINT_SLASH, ang, 0.0)
+	slot.paint_flip = flip
+	slot.life = SLASH_LIFE
+	_slash_sparks(slot, tint, ang, sz, s)
+
+
 func _next_slash_side(idx: int) -> float:
 	if idx == 1:
 		_slash_flip = 1.0
@@ -735,18 +870,12 @@ func _process(delta: float) -> void:
 			slot.quad.modulate.a = 0.5 * (1.0 - p)
 		elif slot.painterly:
 			_tick_painterly(slot)
-			if slot.quad2.visible:
-				var mr: ShaderMaterial = slot.quad2.material as ShaderMaterial
-				if mr != null:
-					mr.set_shader_parameter("progress", p)
+			_tick_ring(slot, p)
 		else:
 			var qm: ShaderMaterial = slot.quad.material as ShaderMaterial
 			if slot.quad.visible and qm != null:
 				qm.set_shader_parameter("progress", p)
-			if slot.quad2.visible:
-				var m2: ShaderMaterial = slot.quad2.material as ShaderMaterial
-				if m2 != null:
-					m2.set_shader_parameter("progress", p)
+			_tick_ring(slot, p)
 		if slot.pulse_alpha > 0.0:
 			slot.root.modulate.a = minf(slot.pulse_alpha, PORTAL_MAX_ALPHA) * (0.78 + 0.22 * sin(slot.age * 14.0)) * _density_alpha()
 		if slot.bolt.visible:

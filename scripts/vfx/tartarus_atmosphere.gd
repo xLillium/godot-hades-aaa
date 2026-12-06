@@ -7,11 +7,13 @@ extends Node2D
 ## the protagonist, telegraphs and projectiles keep priority.
 
 const AREA_SIZE: Vector2 = Vector2(2800.0, 1700.0)
+## Peak (feathered, radial) alpha of a single mist wisp; additive layers never stack past a faint haze.
+const WISP_PEAK_ALPHA: float = 0.1
 
 @export var follow_camera: bool = true
 @export var ember_amount: int = 40
 @export var ash_amount: int = 30
-@export var wisp_amount: int = 12
+@export var wisp_amount: int = 14
 @export var wisp_tint: Color = Color(0.25, 1.0, 0.62, 1.0)
 @export var ember_tint: Color = Color(1.0, 0.52, 0.14, 1.0)
 @export var wisp_z_index: int = -35
@@ -32,10 +34,13 @@ func _ready() -> void:
 	_wisps.initial_velocity_min = 8.0
 	_wisps.initial_velocity_max = 26.0
 	_wisps.gravity = Vector2(0.0, -4.0)
-	_wisps.scale_amount_min = 2.4
-	_wisps.scale_amount_max = 5.2
-	_wisps.color = Color(wisp_tint.r, wisp_tint.g, wisp_tint.b, 0.11)
-	_wisps.color_ramp = _bell_ramp()
+	# delicate, varied feathered wisps: soft radial alpha peaks at <= 0.20 and sizes stay small and
+	# spread out, so the mist adds depth without ever merging into an opaque green blob
+	_wisps.scale_amount_min = 1.1
+	_wisps.scale_amount_max = 3.4
+	_wisps.scale_amount_curve = _wisp_size_curve()
+	_wisps.color = Color(wisp_tint.r, wisp_tint.g, wisp_tint.b, WISP_PEAK_ALPHA)
+	_wisps.color_ramp = _soft_mist_ramp()
 
 	_ash = _make_layer("DriftingAsh", ash_amount, 9.0)
 	_ash.texture = FxMaterials.soft_dot_texture()
@@ -113,6 +118,22 @@ func _bell_ramp() -> Gradient:
 	g.offsets = PackedFloat32Array([0.0, 0.25, 0.75, 1.0])
 	g.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
 	return g
+
+
+## Slow ease-in / ease-out so each wisp breathes in and out of existence at <= 0.2 alpha.
+func _soft_mist_ramp() -> Gradient:
+	var g: Gradient = Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.3, 0.7, 1.0])
+	g.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 0.75), Color(1, 1, 1, 0.75), Color(1, 1, 1, 0)])
+	return g
+
+
+## Wisps swell gently over their life (0.7x -> 1.0x) so sizes keep varying across the layer.
+func _wisp_size_curve() -> Curve:
+	var c: Curve = Curve.new()
+	c.add_point(Vector2(0.0, 0.7))
+	c.add_point(Vector2(1.0, 1.0))
+	return c
 
 
 func _ember_ramp() -> Gradient:
