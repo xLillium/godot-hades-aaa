@@ -1,6 +1,11 @@
 class_name CombatProjectile
 extends Area2D
 
+const MORTAR_FLIGHT := 0.82
+const MORTAR_RADIUS := 102.0
+static var _hostile_orb: ImageTexture
+static var _deflected_orb: ImageTexture
+
 var kind: String = "enemy_orb"
 var direction: Vector2 = Vector2.RIGHT
 var damage: int = 12
@@ -8,6 +13,8 @@ var speed: float = 430.0
 var source: Node2D
 var friendly: bool = false
 var target_point: Vector2
+var warning: StyxAttackWarning
+var windup_elapsed: float
 var _origin: Vector2
 var _clock: float = 0.0
 var _distance: float = 0.0
@@ -44,11 +51,37 @@ func _ready() -> void:
 	add_child(shape)
 	if kind == "chakram_special" and is_instance_valid(_hero):
 		_range = _hero.config.special_range
+	if kind in ["enemy_orb", "mortar_shell"]:
+		prewarm_orbs()
+
+
+static func prewarm_orbs() -> void:
+	if _hostile_orb == null:
+		_hostile_orb = _paint_orb(Color("#ff5393"))
+		_deflected_orb = _paint_orb(Color("#ffb84d"))
+
+
+## All shots in a volley share one painted cel and one draw command per orb.
+static func _paint_orb(tint: Color) -> ImageTexture:
+	var size_px := 64
+	var img := Image.create_empty(size_px, size_px, false, Image.FORMAT_RGBA8)
+	for y: int in size_px:
+		for x: int in size_px:
+			var p := (Vector2(x+0.5, y+0.5) - Vector2.ONE*32.0) * 0.5
+			var r := p.length()
+			var ink := Color(tint, 0.23 * (1.0-smoothstep(12.0,14.0,r)))
+			ink.a = maxf(ink.a, 1.0-smoothstep(7.5,8.5,r))
+			var glint := 1.0-smoothstep(3.0,3.8,p.distance_to(Vector2(2,-2)))
+			img.set_pixel(x, y, ink.lerp(Color("#fff4d6"), glint))
+	return ImageTexture.create_from_image(img)
 
 
 func deflect(new_dir: Vector2, deflect_damage_mult: float = 2.5) -> bool:
 	if friendly or _spent or new_dir.is_zero_approx():
 		return false
+	if is_instance_valid(warning):
+		warning.queue_free()
+		warning = null
 	friendly = true
 	source = _hero
 	direction = new_dir.normalized()
@@ -71,13 +104,17 @@ func _physics_process(dt: float) -> void:
 	_clock += dt
 	match kind:
 		"mortar_shell":
-			var t: float = minf(1.0, _clock / 0.82)
+			var t: float = minf(1.0, _clock / MORTAR_FLIGHT)
 			global_position = _origin.lerp(target_point, t)
 			_arc_height = sin(t * PI) * 145.0
+			if is_instance_valid(warning):
+				warning.charge((windup_elapsed + _clock) / (windup_elapsed + MORTAR_FLIGHT))
 			if t >= 1.0:
-				if is_instance_valid(_hero) and global_position.distance_to(_hero.global_position) <= 102.0:
+				if is_instance_valid(warning):
+					warning.impact()
+					warning = null
+				if is_instance_valid(_hero) and global_position.distance_to(_hero.global_position) <= MORTAR_RADIUS:
 					_hero.take_damage(damage, global_position.direction_to(_hero.global_position) * 320.0, "Ashen mortar")
-				show_ring(get_parent(), global_position, 102, Color("#ff8c56"))
 				EventBus.vfx_requested.emit("explosion", global_position, Vector2.UP, Color("#ff8353"), 1.1)
 				_retire()
 		"chakram_special":
@@ -97,7 +134,8 @@ func _physics_process(dt: float) -> void:
 				if prey != null:
 					direction = direction.slerp(global_position.direction_to(prey.global_position), minf(1.0, dt * 5.0))
 			_fly(dt)
-	queue_redraw()
+	if kind != "enemy_orb":
+		queue_redraw()
 
 
 func _nearest_enemy() -> EnemyBase:
@@ -228,11 +266,6 @@ static func show_ring(host: Node, center: Vector2, radius: float, tint: Color) -
 
 func _draw() -> void:
 	var tint: Color = Color("#ffb84d") if friendly else Color("#ff5393")
-	if kind == "mortar_shell":
-		var center: Vector2 = to_local(target_point)
-		draw_circle(center, 102, Color("#ef4c642a"))
-		draw_arc(center, 102.0, 0, TAU, 56, tint, 2, true)
-		draw_arc(center, maxf(3.0, 102.0 * (1.0 - _clock / 0.82)), 0, TAU, 52, Color.WHITE, 2, true)
 	draw_set_transform(Vector2(0, -12.0-_arc_height), direction.angle(), Vector2.ONE)
 	match kind:
 		"bloodstone":
@@ -247,6 +280,8 @@ func _draw() -> void:
 		"arrow_trap", "seeking_arrow":
 			draw_line(Vector2(-26, 0), Vector2(3, 0), tint, 3, true)
 			draw_colored_polygon(PackedVector2Array([Vector2(12, 0), Vector2(-1, -5), Vector2(1, 0), Vector2(-1, 5)]), Color.WHITE)
+		"enemy_orb", "mortar_shell":
+			draw_texture_rect(_deflected_orb if friendly else _hostile_orb, Rect2(-16,-16,32,32), false)
 		_:
 			draw_circle(Vector2.ZERO, 14, Color(tint, 0.23), true, -1, true)
 			draw_circle(Vector2.ZERO, 8, tint, true, -1, true)

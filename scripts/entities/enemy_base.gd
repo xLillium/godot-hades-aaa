@@ -13,6 +13,12 @@ const STATS: Dictionary = {
 	"shade_stalker": [98, 256.0, 280.0, 0.46, 14],
 	"nyxara": [1800, 230.0, 565.0, 0.64, 18]
 }
+## Speed and active seconds for each contact attack, shared by its warning.
+const LUNGES := {
+	"cinder_skull": Vector2(490, 0.16), "stygian_brute": Vector2(760, 0.26),
+	"aegis_hoplite": Vector2(470, 0.22), "shade_stalker": Vector2(1180, 0.24),
+	"fury_dash": Vector2(1220, 0.35), "triple_dash": Vector2(1220, 0.35)
+}
 const STATUS_COLORS: Dictionary = {"doom": Color("#fd5e82"), "jolted": Color("#ffd55a"), "exposed": Color("#b0e8ff"), "marked": Color("#99f67d"), "rupture": Color("#77dddc")}
 var hp: int
 var max_hp: int
@@ -44,7 +50,7 @@ var did_hit: bool
 var _path_dir: Vector2
 var _path_refresh: float = 0.0
 var chamber: ChamberBuilder
-var _warning_length: float
+var _warning: StyxAttackWarning
 var navigation: Callable # (origin, destination) -> Vector2 direction
 
 
@@ -107,22 +113,32 @@ func _physics_process(dt: float) -> void:
 	if initial_push.length() >= config.wall_slam_min_speed:
 		for i: int in get_slide_collision_count():
 			var contact: KinematicCollision2D = get_slide_collision(i)
-			var body: CollisionObject2D = contact.get_collider() as CollisionObject2D
-			if body != null and body.get_collision_layer_value(1) and initial_push.dot(contact.get_normal()) < -40.0:
+			var body := contact.get_collider() as StaticBody2D
+			var normal_speed := -initial_push.dot(contact.get_normal())
+			if body != null and body.get_collision_layer_value(1) and normal_speed >= config.wall_slam_min_speed:
 				var slam: int = roundi(config.wall_slam_base_damage * clampf(initial_push.length() / 520.0, 0.7, 2.0))
 				impulse = Vector2.ZERO
 				RunManager.wall_slams_landed += 1
-				EventBus.sfx_requested.emit("wall_slam", global_position, 0.05)
-				EventBus.wall_slam_triggered.emit(global_position, contact.get_normal(), slam)
-				EventBus.vfx_requested.emit("wall_slam", global_position, contact.get_normal(), Color("#ffcd84"), 1.3)
-				CombatProjectile.show_ring(get_parent(), global_position, 92, Color("#ffd799"))
+				EventBus.wall_slam_triggered.emit(contact.get_position(), contact.get_normal(), slam)
 				EventBus.hitstop_requested.emit(config.hitstop_heavy, 0.8)
 				_apply_damage(slam, false, false, true)
 				break
 	impulse = impulse.move_toward(Vector2.ZERO, dt * 1380.0)
-	rig.pose(velocity, facing, 1.0 if mode == "lunge" else 0.0, mode == "windup", dt)
-	if previous_mode != mode or mode in ["windup", "nova", "transition"] or had_stones:
+	if is_instance_valid(_warning):
+		if mode == "windup":
+			if pattern not in ["ashen_bombardier", "nova"]:
+				_warning.follow_origin(global_position)
+			var total := duration + (CombatProjectile.MORTAR_FLIGHT if pattern == "ashen_bombardier" else 0.0)
+			_warning.charge((duration - clock) / total)
+		else:
+			_cancel_warning()
+	rig.pose(velocity, facing, 1.0 if mode == "lunge" else 0.0, mode == "windup", dt, _art_stance())
+	if previous_mode != mode or mode in ["nova", "transition"] or had_stones:
 		queue_redraw()
+
+
+func _art_stance() -> String:
+	return ""
 
 
 func _brain(dt: float) -> void:
@@ -131,8 +147,12 @@ func _brain(dt: float) -> void:
 			var to_hero: Vector2 = hero.global_position - global_position
 			var distance: float = to_hero.length()
 			facing = to_hero.normalized()
-			var sight_mask: int = 1 if archetype in ["wraith_weaver","ashen_bombardier","nyxara"] else 3
-			var sight: bool = get_world_2d().direct_space_state.intersect_ray(PhysicsRayQueryParameters2D.create(global_position, hero.global_position, sight_mask)).is_empty()
+			var ranged := archetype in ["wraith_weaver", "ashen_bombardier"]
+			var sight := false
+			if distance < reach and (clock <= 0.0 or ranged):
+				var sight_mask := 1 if ranged or archetype == "nyxara" else 3
+				var ray := PhysicsRayQueryParameters2D.create(global_position, hero.global_position, sight_mask)
+				sight = get_world_2d().direct_space_state.intersect_ray(ray).is_empty()
 			if clock <= 0.0 and distance < reach and sight:
 				_choose_attack()
 				return
@@ -141,7 +161,7 @@ func _brain(dt: float) -> void:
 				_path_refresh = 0.16
 				_path_dir = navigation.call(global_position, hero.global_position) if navigation.is_valid() else facing
 			var run_dir: Vector2 = _path_dir
-			if archetype in ["wraith_weaver","ashen_bombardier"] and sight:
+			if ranged and sight:
 				if distance < reach * 0.42:
 					run_dir = -facing
 				elif distance < reach * 0.8:
@@ -150,6 +170,9 @@ func _brain(dt: float) -> void:
 		"windup":
 			if clock <= 0.0:
 				_execute_attack()
+				if is_instance_valid(_warning):
+					_warning.impact()
+					_warning = null
 		"lunge":
 			velocity = locked_dir * dash_speed
 			if not did_hit and global_position.distance_to(hero.global_position) <= body_radius + 33.0:
@@ -167,7 +190,8 @@ func _choose_attack() -> void:
 	_telegraph(archetype, windup)
 
 
-func _telegraph(attack_id: String, seconds: float) -> void:
+func _telegraph(attack_id: String, seconds: float, area_radius: float = 0.0) -> void:
+	_cancel_warning()
 	pattern = attack_id
 	mode = "windup"
 	clock = seconds
@@ -177,14 +201,42 @@ func _telegraph(attack_id: String, seconds: float) -> void:
 	if locked_dir.is_zero_approx():
 		locked_dir = facing
 	facing = locked_dir
-	_warning_length = 445.0 if archetype == "nyxara" else reach + 20
-	var ray := PhysicsRayQueryParameters2D.create(global_position, global_position + locked_dir * _warning_length, 3)
+	var warning_length := reach + 20.0
+	if LUNGES.has(pattern):
+		var travel: Vector2 = LUNGES[pattern]
+		warning_length = travel.x * travel.y + body_radius + 33.0
+	var ray := PhysicsRayQueryParameters2D.create(global_position, global_position + locked_dir * warning_length, 3)
 	var contact := get_world_2d().direct_space_state.intersect_ray(ray)
 	if not contact.is_empty():
-		_warning_length = maxf(1.0, global_position.distance_to(contact.position) - 5.0)
+		warning_length = maxf(1.0, global_position.distance_to(contact.position) - 5.0)
 	did_hit = false
 	EventBus.sfx_requested.emit("enemy_telegraph", global_position, 0.04)
-	EventBus.vfx_requested.emit("telegraph", global_position, locked_dir, telegraph_color(), 0.75)
+	var shape := StyxAttackWarning.Shape.CONE
+	var center := global_position
+	var radius := warning_length
+	var arc := 52.0
+	match pattern:
+		"ashen_bombardier":
+			shape = StyxAttackWarning.Shape.DISC
+			center = locked_point
+			radius = CombatProjectile.MORTAR_RADIUS
+		"shade_stalker", "fury_dash", "triple_dash":
+			shape = StyxAttackWarning.Shape.LANE
+		"spiral", "summon", "nova":
+			shape = StyxAttackWarning.Shape.DISC
+			center = _floor_point(global_position)
+			radius = area_radius if area_radius > 0 else 60.0
+		"fan", "wraith_weaver":
+			arc = rad_to_deg(1.12 if pattern == "fan" else 0.52)
+	_warning = StyxAttackWarning.new()
+	get_parent().add_child(_warning)
+	_warning.setup(chamber, center, locked_dir, shape, maxf(3.0, radius), body_radius+28.0, arc, telegraph_color())
+
+
+func _cancel_warning() -> void:
+	if is_instance_valid(_warning):
+		_warning.queue_free()
+		_warning = null
 
 
 func _floor_point(at: Vector2, radius: float = 2.0) -> Vector2:
@@ -205,21 +257,19 @@ func _execute_attack() -> void:
 		"ashen_bombardier":
 			var shell: CombatProjectile = _shot("mortar_shell", locked_dir, 0)
 			shell.target_point = locked_point
+			shell.warning = _warning
+			shell.windup_elapsed = duration
+			_warning = null
 			_recover(1.3)
-		"cinder_skull":
-			_lunge(490.0, 0.16)
-		"stygian_brute":
-			_lunge(760.0, 0.26)
-		"aegis_hoplite":
-			_lunge(470.0, 0.22)
-		"shade_stalker":
-			_lunge(1180.0, 0.24)
+		"cinder_skull", "stygian_brute", "aegis_hoplite", "shade_stalker":
+			_lunge()
 
 
-func _lunge(rate: float, length_sec: float) -> void:
+func _lunge() -> void:
+	var travel: Vector2 = LUNGES[pattern]
 	mode = "lunge"
-	dash_speed = rate
-	clock = length_sec
+	dash_speed = travel.x
+	clock = travel.y
 	did_hit = false
 
 
@@ -261,6 +311,7 @@ func receive_hit(amount: int, knockback: Vector2, origin: Vector2, crit: bool = 
 		if archetype != "nyxara":
 			stagger = 0.28 if had_armor else 0.12
 			if mode in ["windup", "lunge"]:
+				_cancel_warning()
 				_recover(0.20)
 	return true
 
@@ -300,6 +351,7 @@ func die() -> void:
 	if dead:
 		return
 	dead = true
+	_cancel_warning()
 	EventBus.sfx_requested.emit("enemy_death", global_position, 0.1)
 	for time_left: float in stones:
 		BloodstonePickup.drop(get_parent(), global_position + Vector2.from_angle(time_left) * 10)
@@ -352,12 +404,14 @@ func _tick_effects(dt: float) -> void:
 
 
 func telegraph_color() -> Color:
-	return Color("#ba75ff") if archetype in ["shade_stalker","nyxara"] else Color("#ff7a56")
+	match pattern:
+		"ashen_bombardier": return Color("#ffc056")
+		"shade_stalker", "fury_dash", "triple_dash", "spiral", "nova", "summon": return Color("#c68cff")
+		"fan", "wraith_weaver": return Color("#dd91e7")
+		_: return Color("#ff5064")
 
 
 func _draw() -> void:
-	if mode == "windup":
-		_draw_warning()
 	if archetype != "nyxara" and (hp < max_hp or is_elite):
 		var y := -rig.height - 4.0
 		draw_rect(Rect2(-19, y, 38, 5), Color("#100e19"))
@@ -372,25 +426,6 @@ func _draw() -> void:
 	for id: String in statuses:
 		draw_circle(Vector2(-18 + index * 10, -rig.height - 12.0), 4, STATUS_COLORS[id], true, -1, true)
 		index += 1
-
-
-func _draw_warning() -> void:
-	var tint: Color = telegraph_color()
-	var progress: float = 1.0 - clampf(clock / maxf(duration, 0.01), 0.0, 1.0)
-	if pattern == "ashen_bombardier":
-		var point: Vector2 = to_local(locked_point)
-		_ground_ring(point, 102, tint, 2)
-		_ground_ring(point, 102.0*(1.0-progress)+3.0, Color("#ffe4c5"), 2)
-	elif pattern in ["fan", "wraith_weaver", "spiral", "nova", "summon"]:
-		_ground_ring(Vector2.ZERO, 29+progress*11, tint, 2.3)
-		if pattern in ["fan", "wraith_weaver"]:
-			for i: int in 5:
-				_ground_line(PackedVector2Array([Vector2.ZERO, locked_dir.rotated((i-2)*0.15)*160]), tint, 1.3)
-	else:
-		var normal := locked_dir.orthogonal() * 14.0
-		var end := locked_dir * _warning_length
-		var outline := PackedVector2Array([-normal, end-normal, end+locked_dir*6, end+normal, normal])
-		_ground_line(outline, tint, 2.0)
 
 
 func _ground_ring(center: Vector2, radius: float, tint: Color, width: float) -> void:

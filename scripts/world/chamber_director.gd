@@ -97,6 +97,7 @@ func load_chamber_by_id(id: String) -> void:
 	else:
 		player.reparent(chamber.actors)
 		player.enter_room(chamber.to_global(chamber.arrival), new_life)
+	camera_rig.room_bias = Vector2(-52, -94) if index == 0 else Vector2.ZERO
 	camera_rig.follow(player)
 	for n: Node in chamber.actors.get_children():
 		if n is ChamberInteractable:
@@ -171,15 +172,17 @@ func _queue_spawn(kind: String, at: Vector2, delay: float = 0.0) -> void:
 	seal.name = "SpawnSeal"
 	seal.closed = true
 	seal.antialiased = true
-	seal.width = 3.8
-	seal.default_color = Color("#d8a1ff") if kind.begins_with("*") or kind == "nyxara" else Color("#ff946c")
-	for i: int in 60:
-		seal.add_point(Vector2.from_angle(TAU*i/60.0)*(41.0 if i%5 != 0 else 34.0))
+	seal.width = 2.0
+	seal.default_color = Color("#e8c782bd") if kind.begins_with("*") or kind == "nyxara" else Color("#b193d5ac")
+	for i: int in 48:
+		seal.add_point(Vector2.from_angle(TAU*i/48.0)*(24.0 if i%12 == 0 else 28.0))
 	seal.position = p
+	seal.z_as_relative = false
+	seal.z_index = 2
 	seal.scale.y = 0.54
 	chamber.actors.add_child(seal)
 	_pending.append({"kind":kind,"point":p,"time":spawn_warning_sec+delay,"seal":seal})
-	EventBus.vfx_requested.emit("spawn_telegraph", seal.global_position, Vector2.UP, seal.default_color, 1.0)
+	EventBus.vfx_requested.emit("spawn_portal", seal.global_position, Vector2.UP, seal.default_color, 0.65)
 	EventBus.sfx_requested.emit("enemy_telegraph", seal.global_position, 0.05)
 
 

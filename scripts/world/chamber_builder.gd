@@ -1,8 +1,11 @@
 class_name ChamberBuilder
 extends Node2D
 
-const PAINT_SIZE := Vector2i(4000, 4000)
+const PAINT_SIZE := Vector2i(2048, 1280)
+# Include the backdrop beyond the camera's maximum follow offset and shake.
+const BAKE_WORLD_SCALE := 1.24
 var index: int
+var biome_id: String
 var rows: Array
 var actors: Node2D
 var arrival: Vector2
@@ -18,6 +21,7 @@ var grid: AStarGrid2D = AStarGrid2D.new()
 
 func build(room_index: int) -> void:
 	index = room_index
+	biome_id = StyxChamberData.biome(index)
 	rows = StyxChamberData.LAYOUTS[index]
 	grid.region = Rect2i(0, 0, 11, 11)
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
@@ -44,7 +48,7 @@ func build(room_index: int) -> void:
 					grid.set_point_solid(Vector2i(x, y))
 					var pillar: StyxPillar = StyxPillar.new()
 					pillar.position = point
-					pillar.room_index = index
+					pillar.biome_id = biome_id
 					pillar.brazier = (x+y)%3 != 1
 					actors.add_child(pillar)
 					pillars.append(pillar)
@@ -116,17 +120,18 @@ func _bake_chamber() -> void:
 
 	var painting := ChamberPainting.new()
 	painting.index = index
+	painting.biome_id = biome_id
 	painting.rows = rows
 	painting.traps = traps
-	painting.volcanic = StyxChamberData.is_volcanic(index)
-	painting.ceremonial = StyxChamberData.is_sanctum(index)
 	painting.paving = AssetRegistry.get_texture("tiles/tile_tartarus_stone.png")
 	painting.position = Vector2(PAINT_SIZE) * 0.5
+	painting.scale = Vector2.ONE / BAKE_WORLD_SCALE
 	bake.add_child(painting)
 
 	var floor_sprite := Sprite2D.new()
 	floor_sprite.name = "PaintedChamber"
 	floor_sprite.texture = bake.get_texture()
+	floor_sprite.scale = Vector2.ONE * BAKE_WORLD_SCALE
 	floor_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(floor_sprite)
 	bake.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -200,6 +205,30 @@ func clip_ground_line(points: PackedVector2Array) -> Array[PackedVector2Array]:
 			clipped.append_array(Geometry2D.clip_polyline_with_polygon(line, _chasms[i]))
 		lines = clipped
 	return lines
+
+
+func clip_ground_area(quad: PackedVector2Array) -> Array[PackedVector2Array]:
+	var bounds := Rect2(quad[0], Vector2.ZERO)
+	var cells := Rect2i(StyxChamberData.cell(quad[0]), Vector2i.ONE)
+	for vertex: Vector2 in quad:
+		bounds = bounds.expand(vertex)
+		var id := StyxChamberData.cell(vertex)
+		cells = cells.merge(Rect2i(id, Vector2i.ONE))
+	# In a room without pits most warnings need just one convex surface.
+	var crosses_pit := false
+	for bank: Rect2 in _chasm_bounds:
+		if bounds.intersects(bank):
+			crosses_pit = true
+			break
+	if not crosses_pit:
+		return Geometry2D.intersect_polygons(quad, _floor_boundary)
+	var patches: Array[PackedVector2Array] = []
+	cells = cells.intersection(grid.region)
+	for y: int in range(cells.position.y, cells.end.y):
+		for x: int in range(cells.position.x, cells.end.x):
+			if StyxChamberData.glyph(rows, x, y) != "~":
+				patches.append_array(Geometry2D.intersect_polygons(quad, diamond(StyxChamberData.project(x, y))))
+	return patches
 
 
 func steering(origin: Vector2, destination: Vector2) -> Vector2:

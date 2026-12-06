@@ -13,6 +13,8 @@ var unlocked: bool = false:
 var mirrored: bool = false
 var sigil: Node2D
 var door_art: Texture2D
+var shrine_art: Texture2D
+var orb_art: Texture2D
 var crest: Texture2D
 
 
@@ -28,6 +30,10 @@ func _ready() -> void:
 	add_child(shape)
 	if kind == "door":
 		door_art = AssetRegistry.get_texture("sprites/prop_exit_door.png")
+	elif kind == "mirror":
+		shrine_art = AssetRegistry.get_texture("sprites/prop_hub_mirror_shrine.png")
+	elif kind == "boon":
+		orb_art = AssetRegistry.get_texture("sprites/prop_boon_orb.png")
 	if reward == "boon" or kind == "boon":
 		crest = AssetRegistry.get_texture("icons/crest_%s.png" % god_id)
 
@@ -79,6 +85,9 @@ func _draw() -> void:
 			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 			sigil.queue_redraw()
 		"mirror":
+			if shrine_art != null:
+				draw_texture_rect(shrine_art, Rect2(-108, -244, 216, 259), false)
+				return
 			_gate(0.7)
 			draw_set_transform(Vector2(0, -65), 0, Vector2(0.63, 1))
 			draw_circle(Vector2.ZERO, 40, Color("#99775c"), true, -1, true)
@@ -92,7 +101,7 @@ func _draw() -> void:
 				draw_arc(Vector2.ZERO, 8, 0, TAU, 18, Color("#805133"), 2, true)
 		"boon":
 			var tint: Color = _god_color()
-			draw_colored_polygon(PackedVector2Array([Vector2(-24, 0), Vector2(-9, -199), Vector2(9, -199), Vector2(24, 0)]), Color(tint, 0.10))
+			draw_texture_rect(FxMaterials.soft_dot_texture(), Rect2(-48, -19, 96, 38), false, Color(tint, 0.49))
 			draw_set_transform(Vector2.ZERO, 0, Vector2(1, 0.43))
 			draw_arc(Vector2.ZERO, 38, 0, TAU, 38, tint, 2, true)
 			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
@@ -123,6 +132,10 @@ func _god_color() -> Color:
 
 
 func _draw_sigil() -> void:
+	if kind == "boon" and orb_art != null:
+		sigil.draw_texture_rect(FxMaterials.soft_dot_texture(), Rect2(-62, -62, 124, 124), false, Color(_god_color(), 0.73))
+		sigil.draw_texture_rect(orb_art, Rect2(-38, -38, 76, 76), false)
+		return
 	var p := Vector2.ZERO
 	var symbol := reward if kind == "door" else "boon"
 	var lit := unlocked or kind == "boon"
