@@ -7,7 +7,7 @@ extends RefCounted
 static var _white_tex: ImageTexture = null
 static var _dot_tex: ImageTexture = null
 static var _streak_tex: ImageTexture = null
-static var _strike_tex: ImageTexture = null
+static var _shard_tex: ImageTexture = null
 static var _ghost_tex: ImageTexture = null
 static var _explosion_tex: Texture2D = null
 static var _slash_tex: Texture2D = null
@@ -17,7 +17,7 @@ static var _additive: CanvasItemMaterial = null
 static var _spark_ramp: Gradient = null
 static var _spark_curve: Curve = null
 static var _bolt_curve: Curve = null
-static var _starburst_tex: ImageTexture = null
+static var _impact_star_tex: ImageTexture = null
 static var _smoke_tex: ImageTexture = null
 static var _pool_tex: ImageTexture = null
 static var _smoke_ramp: Gradient = null
@@ -33,7 +33,7 @@ static func prewarm() -> void:
 	white_texture()
 	soft_dot_texture()
 	streak_texture()
-	strike_streak_texture()
+	shard_texture()
 	ghost_texture()
 	explosion_texture()
 	slash_texture()
@@ -43,7 +43,7 @@ static func prewarm() -> void:
 	spark_ramp()
 	spark_curve()
 	bolt_width_curve()
-	starburst_texture()
+	impact_star_texture()
 	smoke_puff_texture()
 	light_pool_texture()
 	smoke_ramp()
@@ -97,22 +97,26 @@ static func streak_texture() -> ImageTexture:
 	return _streak_tex
 
 
-## Long crisp impact needle: +Y is the direction of travel (the emitter aligns it to velocity), so a faint
-## thread trails behind a solid hot head that closes to a point.
-static func strike_streak_texture() -> ImageTexture:
-	if _strike_tex == null:
-		var w: int = 8
-		var h: int = 64
+## Sleek painted impact shard for normal blending: +Y is the direction of travel (the emitter aligns it to
+## velocity), so a thin tail trails a pointed head. Ivory spine, amber flank, inked rim.
+static func shard_texture() -> ImageTexture:
+	if _shard_tex == null:
+		var w: int = 10
+		var h: int = 56
 		var img: Image = Image.create(w, h, false, Image.FORMAT_RGBA8)
 		for y: int in range(h):
 			var fy: float = (float(y) + 0.5) / float(h)
-			var half: float = minf(lerpf(0.15, 1.0, fy / 0.8), (1.0 - fy) / 0.2)
-			var glow: float = clampf(fy * 1.5 + 0.12, 0.0, 1.0)
+			var half: float = minf(lerpf(0.12, 1.0, fy / 0.78), (1.0 - fy) / 0.22)
+			var body: float = clampf(fy * 1.8 + 0.1, 0.0, 1.0)
 			for x: int in range(w):
 				var fx: float = absf((float(x) + 0.5) / float(w) - 0.5) * 2.0
-				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf((half - fx) / 0.25, 0.0, 1.0) * glow))
-		_strike_tex = ImageTexture.create_from_image(img)
-	return _strike_tex
+				var across: float = fx / maxf(half, 0.01)
+				var col: Color = Color(1.0, 0.98, 0.9).lerp(Color(1.0, 0.7, 0.22), smoothstep(0.2, 0.55, across))
+				col = col.lerp(Color(0.36, 0.1, 0.05), smoothstep(0.62, 0.88, across))
+				col.a = clampf((half - fx) / 0.22, 0.0, 1.0) * body
+				img.set_pixel(x, y, col)
+		_shard_tex = ImageTexture.create_from_image(img)
+	return _shard_tex
 
 
 ## Flat capsule silhouette used as the dash-ghost afterimage (tinted by the hit_flash shader).
@@ -184,9 +188,10 @@ static func slash_arc_points() -> PackedVector2Array:
 	return _slash_points
 
 
-## Hot-core impact star: a long needle along +X (the blow), a shorter cross needle and a tight glow.
-static func starburst_texture() -> ImageTexture:
-	if _starburst_tex == null:
+## Painted impact star for normal blending: a long needle along +X (the blow), a shorter cross needle and a
+## small ivory heart cooling through gold to burnt-orange points, so it reads on bright floors without bloom.
+static func impact_star_texture() -> ImageTexture:
+	if _impact_star_tex == null:
 		var size: int = 64
 		var img: Image = Image.create(size, size, false, Image.FORMAT_RGBA8)
 		var c: float = float(size) * 0.5
@@ -194,14 +199,17 @@ static func starburst_texture() -> ImageTexture:
 			for x: int in range(size):
 				var p: Vector2 = Vector2(float(x) + 0.5 - c, float(y) + 0.5 - c) / c
 				var diag: Vector2 = p.rotated(PI * 0.25)
-				var a: float = clampf(1.0 - p.length() / 0.38, 0.0, 1.0) * 1.6
+				var a: float = clampf(1.0 - p.length() / 0.34, 0.0, 1.0) * 1.6
 				a = maxf(a, _needle(p.x, p.y, 1.0, 0.13))
 				a = maxf(a, _needle(p.y, p.x, 0.68, 0.1))
 				a = maxf(a, _needle(diag.x, diag.y, 0.52, 0.07))
 				a = maxf(a, _needle(diag.y, diag.x, 0.52, 0.07))
-				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(a, 0.0, 1.0)))
-		_starburst_tex = ImageTexture.create_from_image(img)
-	return _starburst_tex
+				var col: Color = Color(1.0, 0.98, 0.9).lerp(Color(1.0, 0.76, 0.26), smoothstep(0.12, 0.38, p.length()))
+				col = col.lerp(Color(0.9, 0.34, 0.08), smoothstep(0.4, 0.85, p.length()))
+				col.a = clampf(a * 1.8, 0.0, 1.0)
+				img.set_pixel(x, y, col)
+		_impact_star_tex = ImageTexture.create_from_image(img)
+	return _impact_star_tex
 
 
 ## Coverage of one tapered star point reaching `length` along its axis with half-width `width` at the root.
@@ -212,7 +220,7 @@ static func _needle(along: float, across: float, length: float, width: float) ->
 	return clampf(1.0 - absf(across) / (width * taper), 0.0, 1.0)
 
 
-## Lumpy ink-smoke puff (five fused lobes with a firm edge); tinted dark by the emitter.
+## Lumpy ink-smoke puff (five fused lobes, firm edge, darker inked rim); tinted by the emitter.
 static func smoke_puff_texture() -> ImageTexture:
 	if _smoke_tex == null:
 		var size: int = 64
@@ -227,7 +235,8 @@ static func smoke_puff_texture() -> ImageTexture:
 				var sd: float = 64.0
 				for lobe: Vector3 in lobes:
 					sd = minf(sd, at.distance_to(Vector2(lobe.x, lobe.y)) - lobe.z)
-				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(0.5 - sd / 3.0, 0.0, 1.0)))
+				var shade: float = lerpf(1.0, 0.22, smoothstep(-7.0, -3.5, sd))
+				img.set_pixel(x, y, Color(shade, shade, shade, clampf(0.5 - sd / 3.0, 0.0, 1.0)))
 		_smoke_tex = ImageTexture.create_from_image(img)
 	return _smoke_tex
 
