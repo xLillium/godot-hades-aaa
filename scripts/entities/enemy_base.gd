@@ -437,7 +437,13 @@ func _apply_damage(amount: int, crit: bool, backstab: bool, wall: bool, recoil: 
 	RunManager.total_damage_dealt += actual + absorb
 	if crit:
 		RunManager.crits_landed += 1
-	var kind: String = "wall_slam" if wall else ("crit" if crit else ("backstab" if backstab else "normal"))
+	var kind := "finisher" if tier == "finisher" else "normal"
+	if wall:
+		kind = "wall_slam"
+	elif crit:
+		kind = "crit"
+	elif backstab:
+		kind = "backstab"
 	impact_tier = tier
 	if hp <= 0:
 		impact_tier = "kill"

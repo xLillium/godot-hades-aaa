@@ -50,12 +50,18 @@ static func prewarm(room: ChamberBuilder) -> RunePool:
 	pool.name = "RunePool"
 	room.warning_layer.add_child(pool)
 	var size := room.grid.region.size
-	var field := Image.create_empty(size.x, size.y, false, Image.FORMAT_R8)
+	# Each walkable cell stores its four drawable half-extents in grid units.
+	# Inset just the banks to clear the broken lip of the painted floor.
+	var field := Image.create_empty(size.x + 2, size.y + 2, false, Image.FORMAT_RGBA8)
+	field.fill(Color(0, 0, 0, 0))
 	for y: int in size.y:
 		for x: int in size.x:
-			var glyph := StyxChamberData.glyph(room.rows, x, y)
-			var value := 0.0 if glyph == "~" else (0.5 if glyph == "#" else 1.0)
-			field.set_pixel(x, y, Color(value, 0.0, 0.0))
+			var tile := Vector2i(x, y)
+			if room.grid.is_point_solid(tile):
+				continue
+			field.set_pixel(x + 1, y + 1, Color(_bank_extent(room, tile + Vector2i.LEFT),
+					_bank_extent(room, tile + Vector2i.UP), _bank_extent(room, tile + Vector2i.RIGHT),
+					_bank_extent(room, tile + Vector2i.DOWN)))
 	pool.terrain = ImageTexture.create_from_image(field)
 	var half := StyxChamberData.HALF
 	pool.world_to_cells = Transform2D(Vector2(0.5, -0.5) / half.x, Vector2(0.5, 0.5) / half.y,
@@ -65,6 +71,10 @@ static func prewarm(room: ChamberBuilder) -> RunePool:
 	return pool
 
 
+static func _bank_extent(room: ChamberBuilder, neighbor: Vector2i) -> float:
+	return 1.0 if room.grid.region.has_point(neighbor) and not room.grid.is_point_solid(neighbor) else 0.88
+
+
 static func _new_rune(parent: Node2D, pool: RunePool) -> StyxAttackWarning:
 	var warning := StyxAttackWarning.new()
 	warning._pool = pool
@@ -72,10 +82,6 @@ static func _new_rune(parent: Node2D, pool: RunePool) -> StyxAttackWarning:
 	if pool != null:
 		warning._ink.set_shader_parameter("clip_floor", true)
 		warning._ink.set_shader_parameter("terrain", pool.terrain)
-		warning._ink.set_shader_parameter("cell_x", pool.world_to_cells.x)
-		warning._ink.set_shader_parameter("cell_y", pool.world_to_cells.y)
-		warning._ink.set_shader_parameter("cell_origin", pool.world_to_cells.origin)
-		warning._ink.set_shader_parameter("plinth_half", StyxPillar.BASE_FACTOR * 0.5)
 	parent.add_child(warning)
 	return warning
 
@@ -106,11 +112,15 @@ func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape
 	global_position = origin
 	global_rotation = heading.angle() if shape in [Shape.CONE, Shape.LANE] else 0.0
 	scale = FLOOR_SCALE if shape in [Shape.DISC, Shape.PHASE_SIGIL] else Vector2.ONE
-	if edge == DEFAULT_EDGE and is_instance_valid(room):
-		if room.biome_id == "sanctum":
-			edge = Color("#ff4f7e")
-		elif room.biome_id == "asphodel":
-			edge = Color("#ff4d88") if shape == Shape.DISC else Color("#ffe8a0")
+	var crest := Color("#fff4d8")
+	if is_instance_valid(room):
+		match room.biome_id:
+			"asphodel":
+				edge = Color("#ffd466")
+				crest = Color("#fff0a8")
+			"fury", "sanctum":
+				edge = Color("#ff78b8")
+				crest = Color("#ffeef8")
 	# Geometry is in world pixels so the feather width stays consistent at every attack range.
 	_shape = shape
 	_reach = reach
@@ -126,18 +136,19 @@ func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape
 	elif shape in [Shape.CONE, Shape.LANE]:
 		var lateral := maxf(ORIGIN_RADIUS, half_width if shape == Shape.LANE else reach * sin(_half_arc))
 		_bounds = Rect2(-ORIGIN_RADIUS, -lateral - pad, ORIGIN_RADIUS + maxf(reach, ORIGIN_RADIUS) + pad, 2.0 * (lateral + pad))
-	_world_bounds = global_transform * _bounds
+	_update_floor_transform()
 	_ink.set_shader_parameter("impacting", false)
 	_ink.set_shader_parameter("wave_only", false)
 	_ink.set_shader_parameter("mark_origin", true)
 	_ink.set_shader_parameter("source_offset", Vector2.ZERO)
 	_ink.set_shader_parameter("shape", int(shape))
-	_ink.set_shader_parameter("floor_axis", heading.normalized())
 	_ink.set_shader_parameter("reach", reach)
 	_ink.set_shader_parameter("half_width", half_width)
 	_ink.set_shader_parameter("cone_normal", Vector2(-sin(_half_arc), cos(_half_arc)))
+	_ink.set_shader_parameter("inverse_half_arc", 1.0 / maxf(_half_arc, 0.001))
 	_ink.set_shader_parameter("pigment", tint)
 	_ink.set_shader_parameter("leading_color", edge)
+	_ink.set_shader_parameter("crest_color", crest)
 	charge(0.0)
 	queue_redraw()
 
@@ -170,8 +181,19 @@ static func floor_distance(a: Vector2, b: Vector2) -> float:
 func follow_origin(at: Vector2) -> void:
 	if global_position.distance_squared_to(at) > 1.0:
 		global_position = at
-		_world_bounds = global_transform * _bounds
+		_update_floor_transform()
 		_update_occlusion()
+
+
+func _update_floor_transform() -> void:
+	_world_bounds = global_transform * _bounds
+	if _pool != null:
+		# Use the rune's own transform, including the 2:1 disc squash. Camera
+		# motion and CanvasGroup back-buffer coordinates never enter the mask.
+		var cells := _pool.world_to_cells * global_transform
+		_ink.set_shader_parameter(&"cell_x", cells.x)
+		_ink.set_shader_parameter(&"cell_y", cells.y)
+		_ink.set_shader_parameter(&"cell_origin", cells.origin)
 
 
 ## A mortar locks its impact disc to the target, but launches from a different
@@ -193,8 +215,8 @@ func release_caster() -> void:
 
 func _draw() -> void:
 	draw_rect(_bounds, Color.WHITE)
-	if not _source_offset.is_zero_approx() and not _bounds.grow(-8.0).has_point(_source_offset):
-		draw_rect(Rect2(_source_offset - Vector2.ONE * 8.0, Vector2.ONE * 16.0), Color.WHITE)
+	if not _source_offset.is_zero_approx() and not _bounds.grow(-14.0).has_point(_source_offset):
+		draw_rect(Rect2(_source_offset - Vector2.ONE * 14.0, Vector2.ONE * 28.0), Color.WHITE)
 
 
 func charge(fraction: float) -> void:
