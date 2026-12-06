@@ -89,6 +89,50 @@ static func icon_texture(boon: Resource) -> Texture2D:
 	return null
 
 
+## Passive crest keyword groups, checked in order on id + name first, then on the description.
+const PASSIVE_ICON_KEYWORDS: Array[Array] = [
+	["passive_owl", ["owl", "crit", "sight", "mark"]],
+	["passive_scales", ["counsel", "wisdom", "armor", "ward", "speed"]],
+	["passive", ["force", "damage", "strike", "blade"]],
+]
+
+
+static func passive_icon_id(boon: Resource) -> String:
+	## Deterministic passive crest (one of UnderworldTheme.PASSIVE_ICON_IDS) from the boon's
+	## keywords, with a stable hash fallback across the three crests.
+	var id: String = str_field(boon, "boon_id")
+	var head: String = (id + " " + str_field(boon, "display_name")).to_lower()
+	var desc: String = str_field(boon, "description").to_lower()
+	for text: String in [head, desc]:
+		for group: Array in PASSIVE_ICON_KEYWORDS:
+			for kw: Variant in group[1] as Array:
+				if text.contains(String(kw)):
+					return String(group[0])
+	var ids: Array[String] = UnderworldTheme.PASSIVE_ICON_IDS
+	return ids[absi(hash(id if not id.is_empty() else head)) % ids.size()]
+
+
+static func assign_passive_icons(offers: Array[Dictionary]) -> void:
+	## Writes "passive_icon" into every passive offer so no two visible cards share a crest:
+	## each keeps its preferred crest when free, else takes the next unused one.
+	var used: Dictionary = {}
+	var ids: Array[String] = UnderworldTheme.PASSIVE_ICON_IDS
+	for o: Dictionary in offers:
+		var b: Resource = o.get("boon") as Resource
+		if b == null or is_duo(b) or slot(b) != "passive":
+			continue
+		var pick: String = passive_icon_id(b)
+		if used.has(pick):
+			var start: int = maxi(ids.find(pick), 0)
+			for k: int in range(1, ids.size()):
+				var cand: String = ids[(start + k) % ids.size()]
+				if not used.has(cand):
+					pick = cand
+					break
+		used[pick] = true
+		o["passive_icon"] = pick
+
+
 static func level_scale(boon: Resource, level: int) -> float:
 	return 1.0 + float_field(boon, "pom_scaling_factor", 0.35) * float(maxi(level, 1) - 1)
 

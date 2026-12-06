@@ -11,6 +11,15 @@ const BUILD: Rect2 = Rect2(960.0, 272.0, 830.0, 624.0)
 const BUILD_LIST_TOP: float = 112.0
 const BUILD_LIST_BOTTOM_PAD: float = 30.0
 const ROW_SEP: int = 4
+const ROW_MIN_H: float = 52.0
+const ROW_MAX_H: float = 62.0
+## ARSENAL & ASPECT footer bar at the foot of the FINAL BUILD panel (shown when the blessings
+## still fit above it at >= ROW_MIN_H rows; a huge build gets the full list height instead).
+const FOOTER_H: float = 96.0
+const FOOTER_PAD: float = 24.0
+const FOOTER_GAP: float = 14.0
+## Weathering cracks stay inside this outer parchment band: never across ledger text.
+const LEDGER_CRACK_MARGIN: float = 26.0
 
 var victory: bool = false
 var summary: Dictionary = {}
@@ -20,6 +29,7 @@ var _again_btn: UnderworldButton = null
 var _hub_btn: UnderworldButton = null
 var _scroll: ScrollContainer = null
 var _list: VBoxContainer = null
+var _show_footer: bool = true
 
 
 func _build() -> void:
@@ -84,11 +94,17 @@ func _rebuild_build_list() -> void:
 	for e0: Dictionary in RunManager.active_boons:
 		if e0.get("boon") is Resource:
 			boon_count += 1
-	# Auto-fit: 58–62px rows so 6–8 blessings show without clipping; beyond that, scroll.
-	var avail: float = BUILD.size.y - BUILD_LIST_TOP - BUILD_LIST_BOTTOM_PAD
-	var row_h: float = 62.0
+	# Reserve the ARSENAL & ASPECT footer whenever the build still fits above it; otherwise give
+	# the list the full panel height (auto-fit rows, then scroll).
+	var full_avail: float = BUILD.size.y - BUILD_LIST_TOP - BUILD_LIST_BOTTOM_PAD
+	var footer_avail: float = BUILD.size.y - BUILD_LIST_TOP - FOOTER_PAD - FOOTER_H - FOOTER_GAP
+	var seps: float = float(ROW_SEP * maxi(boon_count - 1, 0))
+	_show_footer = float(boon_count) * ROW_MIN_H + seps <= footer_avail
+	var avail: float = footer_avail if _show_footer else full_avail
+	_scroll.size = Vector2(BUILD.size.x - 60.0, avail)
+	var row_h: float = ROW_MAX_H
 	if boon_count > 0:
-		row_h = clampf(floorf((avail - float(ROW_SEP * maxi(boon_count - 1, 0))) / float(boon_count)), 52.0, 62.0)
+		row_h = clampf(floorf((avail - seps) / float(boon_count)), ROW_MIN_H, ROW_MAX_H)
 	for entry: Dictionary in RunManager.active_boons:
 		if entry.get("boon") is Resource:
 			var row: BoonRow = BoonRow.new()
@@ -197,7 +213,8 @@ func _death_line() -> String:
 func _draw_ledger(off: Vector2) -> void:
 	var p: Rect2 = Rect2(off + LEDGER.position, LEDGER.size)
 	# No top-right flourish scroll here: it peeked out behind the ledger corner as a stray wing.
-	UnderworldTheme.draw_parchment_frame(self, p, UnderworldTheme.GOLD if victory else UnderworldTheme.CRIMSON, 13, false)
+	# Parchment + weathering first (cracks confined to the outer 26px band); all text after.
+	UnderworldTheme.draw_parchment_frame(self, p, UnderworldTheme.GOLD if victory else UnderworldTheme.CRIMSON, 13, false, LEDGER_CRACK_MARGIN)
 	var df: Font = UnderworldTheme.display_font()
 	# Header crest: gilded Stygian Blade aspect medallion seated on the top rim, flanked by the
 	# weapon-aspect and run-attempt cartouches, so the ledger reads as finished as the build panel.
@@ -267,3 +284,67 @@ func _draw_build_panel(off: Vector2) -> void:
 	draw_string_outline(df, Vector2(p.end.x - 40.0 - tw, p.position.y + 62.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, 4, UnderworldTheme.INK)
 	draw_string(df, Vector2(p.end.x - 40.0 - tw, p.position.y + 62.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 20, UnderworldTheme.NAME_IVORY)
 	UnderworldTheme.draw_greek_key(self, Rect2(p.position + Vector2(40.0, 88.0), Vector2(p.size.x - 80.0, 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.75), 1.3)
+	if _show_footer:
+		_draw_arsenal_footer(p, count)
+
+
+func _draw_arsenal_footer(p: Rect2, blessing_count: int) -> void:
+	## Sculpted ARSENAL & ASPECT bar: gilt divider rule, bevelled obsidian slab, weapon crest and
+	## three gold-label / ivory-value columns (weapon aspect, mirror, blessings).
+	var df: Font = UnderworldTheme.display_font()
+	var bf: Font = UnderworldTheme.body_font()
+	var bar: Rect2 = Rect2(Vector2(p.position.x + 30.0, p.end.y - FOOTER_PAD - FOOTER_H), Vector2(p.size.x - 60.0, FOOTER_H))
+	# Gold divider rule with a centre gem, tapering to transparent at both ends.
+	var rule_y: float = bar.position.y - FOOTER_GAP * 0.5
+	var cx: float = bar.get_center().x
+	var g0: Color = UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.0)
+	var g1: Color = UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.85)
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(bar.position.x, rule_y - 0.75), Vector2(bar.size.x * 0.5, 1.5)), g0, g1)
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(cx, rule_y - 0.75), Vector2(bar.size.x * 0.5, 1.5)), g1, g0)
+	# Bevelled slab.
+	var pts: PackedVector2Array = UnderworldTheme.chamfer_points(bar, 12.0)
+	draw_colored_polygon(UnderworldTheme.chamfer_points(bar.grow(3.0), 14.0), UnderworldTheme.INK)
+	var top_col: Color = Color(0.11, 0.085, 0.07, 1.0)
+	draw_colored_polygon(pts, UnderworldTheme.OBSIDIAN.darkened(0.35))
+	UnderworldTheme.draw_quad_gradient(self, Rect2(bar.position + Vector2(8.0, 3.0), Vector2(bar.size.x - 16.0, bar.size.y * 0.55)), UnderworldTheme.with_alpha(top_col, 0.95), UnderworldTheme.with_alpha(top_col, 0.0))
+	draw_polyline(UnderworldTheme.closed(pts), UnderworldTheme.GOLD_DIM, 1.6, true)
+	draw_line(bar.position + Vector2(14.0, 4.0), Vector2(bar.end.x - 14.0, bar.position.y + 4.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, 0.35), 1.0)
+	# Header ribbon label seated on the slab's top edge (doubles as the divider's centre jewel).
+	var head: String = "ARSENAL & ASPECT"
+	var hfs: int = 16
+	var hw: float = df.get_string_size(head, HORIZONTAL_ALIGNMENT_LEFT, -1.0, hfs).x
+	var hp: Rect2 = Rect2(Vector2(cx - hw * 0.5 - 18.0, bar.position.y - 12.0), Vector2(hw + 36.0, 24.0))
+	var hpts: PackedVector2Array = UnderworldTheme.chamfer_points(hp, 8.0)
+	draw_colored_polygon(UnderworldTheme.chamfer_points(hp.grow(2.0), 9.0), UnderworldTheme.INK)
+	draw_colored_polygon(hpts, UnderworldTheme.OBSIDIAN)
+	draw_polyline(UnderworldTheme.closed(hpts), UnderworldTheme.GOLD, 1.4, true)
+	UnderworldTheme.draw_text_centered(self, df, hp.get_center() + Vector2(0.0, 1.0), head, hfs, UnderworldTheme.GOLD_BRIGHT, 3)
+	# Weapon crest medallion on the left.
+	var crest_c: Vector2 = Vector2(bar.position.x + 50.0, bar.get_center().y + 4.0)
+	UnderworldTheme.draw_weapon_crest(self, crest_c, 24.0, UnderworldTheme.GOLD_BRIGHT)
+	# Three columns: WEAPON (wide), MIRROR, BLESSINGS, separated by thin gilt hairlines.
+	var mirror_text: String = "Nyx's Shadow Active" if SaveManager.get_mirror_rank("shadow_presence") > 0 else "Unawakened"
+	var cols: Array[Dictionary] = [
+		{"label": "WEAPON", "value": "Stygian Blade (Aspect of Kaelen)", "w": 0.47},
+		{"label": "MIRROR", "value": mirror_text, "w": 0.31},
+		{"label": "BLESSINGS", "value": "%d Equipped" % blessing_count, "w": 0.22},
+	]
+	var x: float = crest_c.x + 46.0
+	var total_w: float = bar.end.x - 18.0 - x
+	var label_y: float = bar.position.y + 42.0
+	var value_y: float = bar.position.y + 74.0
+	for i: int in range(cols.size()):
+		var c: Dictionary = cols[i]
+		var cw: float = total_w * float(c["w"])
+		if i > 0:
+			draw_line(Vector2(x - 12.0, bar.position.y + 22.0), Vector2(x - 12.0, bar.end.y - 14.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.6), 1.0)
+		var label: String = String(c["label"])
+		draw_string_outline(df, Vector2(x, label_y), label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 15, 3, UnderworldTheme.INK)
+		draw_string(df, Vector2(x, label_y), label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 15, UnderworldTheme.GOLD)
+		var value: String = String(c["value"])
+		var vfs: int = 22
+		while vfs > 15 and bf.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1.0, vfs).x > cw - 22.0:
+			vfs -= 1
+		draw_string_outline(bf, Vector2(x, value_y), value, HORIZONTAL_ALIGNMENT_LEFT, cw - 22.0, vfs, 4, UnderworldTheme.INK)
+		draw_string(bf, Vector2(x, value_y), value, HORIZONTAL_ALIGNMENT_LEFT, cw - 22.0, vfs, UnderworldTheme.NAME_IVORY)
+		x += cw

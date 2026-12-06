@@ -25,9 +25,21 @@ const CREST_MODULATE: Color = Color(1.12, 1.12, 1.12, 1.0)
 ## Chamber title toast lifetime: fades out before peak combat.
 const CHAMBER_BANNER_SEC: float = 1.45
 ## Banner title centre-y: chamber toasts sit in the top 11% (84..128px); with a boss bar up the
-## compact banner tucks right beneath it (78..126px, top 13%) so neither covers the arena.
+## compact banner sits clearly beneath its frame + notch diamond (109..147px) so "PHASE II"
+## never touches the bar and neither covers the arena.
 const BANNER_Y: float = 100.0
-const BANNER_Y_BOSS: float = 111.0
+const BANNER_Y_BOSS: float = 128.0
+const BOSS_BANNER_H: float = 38.0
+## Boss bar geometry: name baseline-centre well above the frame so notch/frame never crowd it.
+const BOSS_NAME_Y: float = 28.0
+const BOSS_BAR_Y: float = 66.0
+## Delayed-damage chip: never wider than 10% of the track, painted as a pale ivory flash (never
+## orange-red) so a big hit can't make an almost-empty bar read as full.
+const DRAIN_CHIP_MAX: float = 0.10
+const DRAIN_SNAP_DROP: float = 0.35
+const DRAIN_CHIP_COLOR: Color = Color(1.0, 0.94, 0.82, 0.55)
+## Warm ivory (#fff2d6) HP readout, legible over the crimson low-HP vignette.
+const HP_TEXT_IVORY: Color = Color(1.0, 0.949, 0.839, 1.0)
 
 
 ## Plain Control whose _draw() is delegated to a painter Callable (lets the HUD paint the Boon
@@ -278,9 +290,16 @@ func _on_health(current_hp: int, max_hp_value: int, _delayed_hp: float) -> void:
 	var prev_hp: int = hp
 	max_hp = maxi(1, max_hp_value)
 	hp = clampi(current_hp, 0, max_hp)
+	var prev_ratio: float = _hp_ratio
 	_hp_ratio = float(hp) / float(max_hp)
 	if hp < prev_hp:
 		_drain_hold = 0.42
+		if prev_ratio - _hp_ratio > DRAIN_SNAP_DROP:
+			# Huge single jump (scripted set / burst): snap so the empty track reads instantly.
+			_drain_ratio = minf(_drain_ratio, _hp_ratio + DRAIN_CHIP_MAX * 0.5)
+			_drain_hold = 0.2
+		else:
+			_drain_ratio = minf(_drain_ratio, _hp_ratio + DRAIN_CHIP_MAX)
 		_hit_shake = minf(1.0, 0.35 + float(prev_hp - hp) / float(max_hp) * 4.0)
 		if _vignette != null and _vignette.has_method("flash_hit"):
 			_vignette.call("flash_hit", clampf(float(prev_hp - hp) / float(max_hp) * 5.0, 0.25, 1.0))
@@ -424,6 +443,7 @@ func _process(delta: float) -> void:
 	_drain_hold -= delta
 	if _drain_hold <= 0.0:
 		_drain_ratio = move_toward(_drain_ratio, _hp_ratio, delta * 0.55)
+	_drain_ratio = minf(_drain_ratio, _hp_ratio + DRAIN_CHIP_MAX)
 	if _drain_ratio < _hp_ratio:
 		_drain_ratio = _hp_ratio
 	_heal_flash = move_toward(_heal_flash, 0.0, delta * 2.0)
@@ -513,11 +533,13 @@ func _draw_player_cluster(h: float) -> void:
 	draw_rect(frame, UnderworldTheme.GOLD_DIM)
 	draw_rect(frame.grow(-2.0), UnderworldTheme.INK)
 	draw_rect(bar, Color(0.09, 0.02, 0.025, 1.0))
-	# Delayed drain (amber -> crimson) then the live fill.
+	# Delayed damage: a narrow (<=10% track) pale ivory flash chip, then the live fill. The empty
+	# track stays dark obsidian, so remaining HP always reads at a glance.
 	var inner: Rect2 = bar.grow(-3.0)
-	if _drain_ratio > _hp_ratio + 0.001:
-		var dr: Rect2 = Rect2(Vector2(inner.position.x + inner.size.x * _hp_ratio, inner.position.y), Vector2(inner.size.x * (_drain_ratio - _hp_ratio), inner.size.y))
-		UnderworldTheme.draw_quad_gradient(self, dr, UnderworldTheme.AMBER, UnderworldTheme.EMBER.darkened(0.2))
+	var drain_vis: float = minf(_drain_ratio, _hp_ratio + DRAIN_CHIP_MAX)
+	if drain_vis > _hp_ratio + 0.001:
+		var dr: Rect2 = Rect2(Vector2(inner.position.x + inner.size.x * _hp_ratio, inner.position.y), Vector2(inner.size.x * (drain_vis - _hp_ratio), inner.size.y))
+		UnderworldTheme.draw_quad_gradient(self, dr, DRAIN_CHIP_COLOR, UnderworldTheme.with_alpha(DRAIN_CHIP_COLOR, DRAIN_CHIP_COLOR.a * 0.55))
 	if _hp_ratio > 0.0:
 		var fr: Rect2 = Rect2(inner.position, Vector2(inner.size.x * _hp_ratio, inner.size.y))
 		var top: Color = UnderworldTheme.CRIMSON_BRIGHT.lerp(Color(1.0, 0.95, 0.85, 1.0), _heal_flash * 0.6)
@@ -541,16 +563,18 @@ func _draw_player_cluster(h: float) -> void:
 	draw_circle(med, 15.0, UnderworldTheme.INK)
 	draw_circle(med, 12.5, UnderworldTheme.GOLD_DIM)
 	UnderworldTheme.draw_emblem(self, "kaelen", med, 9.0, UnderworldTheme.CRIMSON_BRIGHT, false)
-	# HP numbers.
-	var hp_col: Color = UnderworldTheme.CRIMSON_BRIGHT if low else UnderworldTheme.BONE
+	# HP numbers: crisp warm ivory with a 6px ink outline over a feathered obsidian pill, so the
+	# crimson low-HP vignette can never erode their contrast.
+	var hp_col: Color = HP_TEXT_IVORY
 	var tx0: float = frame.end.x + 22.0
 	var ty: float = bar.position.y + 28.0
 	var cur: String = str(hp)
-	_txt(_bfont, Vector2(tx0, ty), cur, 36, hp_col, 6)
 	var cw: float = _txt_w(_bfont, cur, 36)
-	_txt(_bfont, Vector2(tx0 + cw + 8.0, ty), "/", 30, UnderworldTheme.CRIMSON_BRIGHT if low else UnderworldTheme.TEXT_DIM, 5)
-	_txt(_bfont, Vector2(tx0 + cw + 26.0, ty), str(max_hp), 36, hp_col, 6)
 	var after_hp: float = tx0 + cw + 26.0 + _txt_w(_bfont, str(max_hp), 36)
+	_draw_readout_pill(Rect2(Vector2(tx0 - 12.0, bar.position.y - 6.0), Vector2(after_hp - tx0 + 24.0, 44.0)))
+	_txt(_bfont, Vector2(tx0, ty), cur, 36, hp_col, 6)
+	_txt(_bfont, Vector2(tx0 + cw + 8.0, ty), "/", 30, UnderworldTheme.CRIMSON_BRIGHT if low else UnderworldTheme.TEXT_DIM, 6)
+	_txt(_bfont, Vector2(tx0 + cw + 26.0, ty), str(max_hp), 36, hp_col, 6)
 	# Bloodstones.
 	var bs_c: Vector2 = Vector2(after_hp + 44.0, bar.position.y + 16.0)
 	UnderworldTheme.draw_diamond(self, bs_c, Vector2(16.0, 21.0), UnderworldTheme.OBSIDIAN, UnderworldTheme.GOLD_DIM, 2.0)
@@ -600,6 +624,16 @@ func _draw_player_cluster(h: float) -> void:
 				UnderworldTheme.draw_diamond(self, pc, Vector2(6.0 * dash_recharge, hh), UnderworldTheme.with_alpha(UnderworldTheme.BONE, 0.55), UnderworldTheme.INK, 0.0)
 	# Segmented Call meter under the bar.
 	_draw_call_meter(Rect2(Vector2(frame.position.x + 3.0, frame.end.y + 10.0), Vector2(frame.size.x - 6.0, 16.0)))
+
+
+func _draw_readout_pill(r: Rect2) -> void:
+	## Feathered dark obsidian backing pill: solid core, soft horizontal feather at both ends.
+	var ink: Color = Color(0.02, 0.016, 0.024, 1.0)
+	var feather: float = 18.0
+	var core: Rect2 = Rect2(Vector2(r.position.x + feather, r.position.y), Vector2(maxf(r.size.x - feather * 2.0, 8.0), r.size.y))
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(r.position, Vector2(feather, r.size.y)), UnderworldTheme.with_alpha(ink, 0.0), UnderworldTheme.with_alpha(ink, 0.66))
+	draw_rect(core, UnderworldTheme.with_alpha(ink, 0.66))
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(core.end.x, r.position.y), Vector2(feather, r.size.y)), UnderworldTheme.with_alpha(ink, 0.66), UnderworldTheme.with_alpha(ink, 0.0))
 
 
 func _draw_bar_caps(frame: Rect2, color: Color) -> void:
@@ -781,14 +815,14 @@ func _draw_boss_bar() -> void:
 	var a: float = _boss_alpha
 	var cx: float = size.x * 0.5
 	var bw: float = 680.0
-	var bar: Rect2 = Rect2(Vector2(cx - bw * 0.5, 62.0), Vector2(bw, 14.0))
+	var bar: Rect2 = Rect2(Vector2(cx - bw * 0.5, BOSS_BAR_Y), Vector2(bw, 14.0))
 	var phase2: bool = boss_phase >= 2
 	var nm: String = boss_name.to_upper()
 	var nfs: int = 30
 	while nfs > 18 and _txt_w(_dfont, nm, nfs) > bw - 40.0:
 		nfs -= 2
 	var name_col: Color = UnderworldTheme.BONE.lerp(UnderworldTheme.CRIMSON_BRIGHT.lightened(0.3), 0.35 if phase2 else 0.0)
-	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, 38.0), nm, nfs, UnderworldTheme.with_alpha(name_col, a), 6, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
+	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, BOSS_NAME_Y), nm, nfs, UnderworldTheme.with_alpha(name_col, a), 6, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
 	var frame: Rect2 = bar.grow(4.0)
 	draw_rect(frame.grow(3.0), UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
 	draw_rect(frame, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, a))
@@ -824,7 +858,7 @@ func _draw_banner() -> void:
 	if a <= 0.0:
 		return
 	var cx: float = size.x * 0.5
-	# Compact mode under a live boss bar: smaller title, no subtitle line, band ends by ~126px.
+	# Compact mode under a live boss bar: smaller title, no subtitle line, band spans ~109..147px.
 	var compact: bool = _boss_alpha > 0.1
 	var y: float = BANNER_Y_BOSS if compact else BANNER_Y
 	var e: float = 1.0 - pow(1.0 - minf(1.0, t / 0.35), 3.0)
@@ -833,7 +867,7 @@ func _draw_banner() -> void:
 		tfs -= 2
 	var tw: float = _txt_w(_dfont, _banner_title, tfs)
 	var band_w: float = (tw + 320.0) * (0.7 + 0.3 * e)
-	var band: Rect2 = Rect2(Vector2(cx - band_w * 0.5, y - 15.0), Vector2(band_w, 30.0)) if compact else Rect2(Vector2(cx - band_w * 0.5, y - 40.0), Vector2(band_w, 112.0))
+	var band: Rect2 = Rect2(Vector2(cx - band_w * 0.5, y - BOSS_BANNER_H * 0.5), Vector2(band_w, BOSS_BANNER_H)) if compact else Rect2(Vector2(cx - band_w * 0.5, y - 40.0), Vector2(band_w, 112.0))
 	# Feathered obsidian scrim: soft radial core + horizontally feathered band, so the title pops
 	# over any combat VFX without reading as a hard box.
 	if not compact:

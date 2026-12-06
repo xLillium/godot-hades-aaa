@@ -9,6 +9,12 @@ signal pom_chosen(boon_id: String)
 const CARD_X: float = 780.0
 const CARD_TOP: float = 266.0
 const CARD_GAP: float = 22.0
+## Portraits whose first opaque row is a wide flat cut (e.g. a plume cropped by the painter) get a
+## feathered dissolve over this many screen px so the crop never reads as a hard edge.
+const PORTRAIT_FEATHER_PX: float = 150.0
+const PORTRAIT_FLAT_MIN_SPAN: float = 0.2
+
+static var _flat_top_cache: Dictionary = {}
 
 var mode: String = "offer"
 var god_id: String = "zeus"
@@ -20,6 +26,7 @@ var _accent: Color = UnderworldTheme.GOLD
 var _resolving: bool = false
 var _card_root: Control = null
 var _intro: float = 0.0
+var _portrait_cut_v: float = -1.0
 
 
 func _build() -> void:
@@ -71,10 +78,13 @@ func open_pom(upgradable: Array) -> void:
 
 func _open_with(offers: Array[Dictionary]) -> void:
 	_offers = offers.slice(0, 4)
+	# Never show the same passive crest twice in one offer (gauntlet / owl / scales).
+	BoonPresenter.assign_passive_icons(_offers)
 	_resolving = false
 	_intro = 0.0
 	_accent = UnderworldTheme.CRIMSON_BRIGHT if mode == "pom" else UnderworldTheme.god_color(god_id)
 	_portrait = null if mode == "pom" else UnderworldTheme.portrait_texture(god_id)
+	_portrait_cut_v = _flat_top_v(_portrait)
 	_crest = null if mode == "pom" else UnderworldTheme.crest_texture(god_id)
 	for c: BoonCard in _cards:
 		c.queue_free()
@@ -217,16 +227,74 @@ func _draw() -> void:
 	if mode == "pom":
 		_draw_pom(off + Vector2(380.0 - 120.0 * (1.0 - e), 560.0), 190.0)
 	elif _portrait != null:
+		# Aspect-fit + bottom-aligned inside a 930px-tall box that starts 150px below the stage
+		# top: the bust is never scaled past the box, so the helmet plume (and the transparent
+		# headroom painted above it) is always fully on screen, never flat-cropped.
 		# Soft god-coloured halo hugging the painted bust (head/shoulders), then the bust itself.
 		var halo_c: Vector2 = pr.position + Vector2(pr.size.x * 0.5, pr.size.y * 0.42)
 		var breathe: float = 0.92 + 0.08 * sin(_anim_t * 1.6)
 		UnderworldTheme.draw_radial_glow(self, halo_c, 430.0 * breathe, UnderworldTheme.with_alpha(_accent.lerp(UnderworldTheme.GOLD_BRIGHT, 0.25), 0.7 * e), 10)
 		UnderworldTheme.draw_radial_glow(self, halo_c + Vector2(0.0, -120.0), 240.0, UnderworldTheme.with_alpha(_accent.lightened(0.3), 0.45 * e), 8)
-		UnderworldTheme.draw_texture_fit(self, _portrait, pr, true, Color(1.0, 1.0, 1.0, e))
+		_draw_portrait(_portrait, pr, e)
 	else:
 		UnderworldTheme.draw_portrait_bust(self, god_id, pr, _accent, _anim_t, true)
 	_draw_header(off, e)
 	_draw_footer(off)
+
+
+static func _flat_top_v(tex: Texture2D) -> float:
+	## Normalised v of the portrait's first opaque row when it is a wide flat crop, else -1.
+	## Computed once per texture (cached), never per frame.
+	if tex == null:
+		return -1.0
+	var key: String = tex.resource_path if not tex.resource_path.is_empty() else str(tex.get_instance_id())
+	if _flat_top_cache.has(key):
+		return float(_flat_top_cache[key])
+	var v: float = -1.0
+	var img: Image = tex.get_image()
+	if img != null and not img.is_empty():
+		if img.is_compressed():
+			img = img.duplicate() as Image
+			img.decompress()
+		var used: Rect2i = img.get_used_rect()
+		if used.size.y > 0 and used.position.y > 0:
+			var opaque: int = 0
+			for x: int in range(used.position.x, used.end.x, 2):
+				if img.get_pixel(x, used.position.y).a > 0.5:
+					opaque += 2
+			if float(opaque) / float(img.get_width()) >= PORTRAIT_FLAT_MIN_SPAN:
+				v = float(used.position.y) / float(img.get_height())
+	_flat_top_cache[key] = v
+	return v
+
+
+func _draw_portrait(tex: Texture2D, r: Rect2, e: float) -> void:
+	## Aspect-fit, bottom-aligned bust. A flat-cropped top edge dissolves over PORTRAIT_FEATHER_PX
+	## (eased 0 -> 0.45 -> 1 alpha) into the god bloom, so the plume never reads as clipped.
+	var ts: Vector2 = tex.get_size()
+	if ts.x <= 0.0 or ts.y <= 0.0:
+		return
+	var sc: float = minf(r.size.x / ts.x, r.size.y / ts.y)
+	var dst: Rect2 = Rect2(Vector2(r.position.x + (r.size.x - ts.x * sc) * 0.5, r.end.y - ts.y * sc), ts * sc)
+	var full: Color = Color(1.0, 1.0, 1.0, e)
+	if _portrait_cut_v < 0.0:
+		draw_texture_rect(tex, dst, false, full)
+		return
+	var v0: float = _portrait_cut_v
+	var v2: float = minf(1.0, v0 + PORTRAIT_FEATHER_PX / dst.size.y)
+	var v1: float = lerpf(v0, v2, 0.4)
+	var stops: PackedFloat32Array = PackedFloat32Array([v0, v1, v2, 1.0])
+	var alphas: PackedFloat32Array = PackedFloat32Array([0.0, 0.45, 1.0, 1.0])
+	for k: int in range(3):
+		var ya: float = dst.position.y + dst.size.y * stops[k]
+		var yb: float = dst.position.y + dst.size.y * stops[k + 1]
+		if yb - ya < 0.5:
+			continue
+		var ca: Color = Color(1.0, 1.0, 1.0, alphas[k] * e)
+		var cb: Color = Color(1.0, 1.0, 1.0, alphas[k + 1] * e)
+		var pts: PackedVector2Array = PackedVector2Array([Vector2(dst.position.x, ya), Vector2(dst.end.x, ya), Vector2(dst.end.x, yb), Vector2(dst.position.x, yb)])
+		var uvs: PackedVector2Array = PackedVector2Array([Vector2(0.0, stops[k]), Vector2(1.0, stops[k]), Vector2(1.0, stops[k + 1]), Vector2(0.0, stops[k + 1])])
+		draw_polygon(pts, PackedColorArray([ca, ca, cb, cb]), uvs, tex)
 
 
 func _draw_header(off: Vector2, e: float) -> void:

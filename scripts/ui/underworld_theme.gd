@@ -696,8 +696,10 @@ static func draw_shimmer(ci: CanvasItem, r: Rect2, phase: float, color: Color, b
 		ci.draw_primitive(PackedVector2Array([Vector2(x1, r.position.y), Vector2(x2, r.position.y), Vector2(xs2, r.end.y), Vector2(xs1, r.end.y)]), PackedColorArray([color, clear, clear, color]), PackedVector2Array())
 
 
-static func draw_parchment_frame(ci: CanvasItem, r: Rect2, accent: Color, seed_val: int = 7, flourish: bool = true) -> void:
+static func draw_parchment_frame(ci: CanvasItem, r: Rect2, accent: Color, seed_val: int = 7, flourish: bool = true, crack_margin: float = 0.0) -> void:
 	## Cracked parchment dialogue/summary box with double gold rim, ember foot band and flourish.
+	## `crack_margin` > 0 confines every weathering crack / edge tear to that outer band, so no
+	## line ever crosses the text area (callers draw their text after this frame).
 	if r.size.x < 60.0 or r.size.y < 40.0:
 		return
 	ci.draw_rect(Rect2(r.position + Vector2(10.0, 14.0), r.size), Color(0.0, 0.0, 0.0, 0.55))
@@ -711,7 +713,9 @@ static func draw_parchment_frame(ci: CanvasItem, r: Rect2, accent: Color, seed_v
 	# Hairline cracks.
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = seed_val
-	for i: int in range(5):
+	if crack_margin > 0.0:
+		_draw_edge_tears(ci, r, rng, crack_margin)
+	for i: int in range(5 if crack_margin <= 0.0 else 0):
 		var start: Vector2 = r.position + Vector2(rng.randf_range(0.05, 0.95) * r.size.x, (0.0 if i % 2 == 0 else 1.0) * r.size.y)
 		var crack: PackedVector2Array = PackedVector2Array([start])
 		var p: Vector2 = start
@@ -738,6 +742,35 @@ static func draw_parchment_frame(ci: CanvasItem, r: Rect2, accent: Color, seed_v
 		ci.draw_arc(tr + Vector2(-34.0 - float(k) * 10.0, -8.0), rad, PI * 1.05, PI * 1.95, 14, GOLD_BRIGHT if k == 0 else GOLD, 2.5, true)
 	draw_leaf(ci, tr + Vector2(-8.0, -6.0), Vector2(-1.0, -0.6), 40.0, 9.0, GOLD)
 	draw_leaf(ci, tr + Vector2(-8.0, -6.0), Vector2(-1.0, 0.35), 32.0, 7.0, GOLD_DIM)
+
+
+static func _draw_edge_tears(ci: CanvasItem, r: Rect2, rng: RandomNumberGenerator, margin: float) -> void:
+	## Weathered hairline tears that start on an edge and wander ALONG it, never deeper than
+	## `margin` px into the sheet (2 per long edge, 1 per short edge).
+	var col: Color = with_alpha(PARCHMENT_SHADE.darkened(0.15), 0.8)
+	var edges: Array[int] = [0, 0, 1, 1, 2, 3]
+	for e: int in edges:
+		var horizontal: bool = e < 2
+		var t0: float = rng.randf_range(0.08, 0.92)
+		var depth: float = 2.0
+		var along: float = (r.size.x if horizontal else r.size.y) * t0
+		var pts: PackedVector2Array = PackedVector2Array()
+		var dir: float = -1.0 if rng.randf() < 0.5 else 1.0
+		for _s: int in range(6):
+			var p: Vector2
+			match e:
+				0:
+					p = Vector2(r.position.x + along, r.position.y + depth)
+				1:
+					p = Vector2(r.position.x + along, r.end.y - depth)
+				2:
+					p = Vector2(r.position.x + depth, r.position.y + along)
+				_:
+					p = Vector2(r.end.x - depth, r.position.y + along)
+			pts.append(p)
+			along = clampf(along + dir * rng.randf_range(12.0, 30.0), 4.0, (r.size.x if horizontal else r.size.y) - 4.0)
+			depth = clampf(depth + rng.randf_range(-5.0, 8.0), 2.0, margin - 2.0)
+		ci.draw_polyline(pts, col, 1.4, true)
 
 
 static func draw_ember_particles(ci: CanvasItem, r: Rect2, t: float, count: int, color: Color, seed_val: int = 3) -> void:
@@ -812,13 +845,22 @@ static func crest_texture(god_id: String) -> Texture2D:
 	return AssetRegistry.get_texture("icons/crest_%s.png" % key)
 
 
-const SLOT_ICON_IDS: Array[String] = ["attack", "special", "dash", "cast", "call", "passive"]
+const SLOT_ICON_IDS: Array[String] = ["attack", "special", "dash", "cast", "call", "passive", "passive_owl", "passive_scales"]
+## The three distinct passive Boon crests: laurel gauntlet, golden Athenian owl, golden scales.
+const PASSIVE_ICON_IDS: Array[String] = ["passive", "passive_owl", "passive_scales"]
+## Softened Duo card palette (~35% less saturated than the lime DUO god colour): deep
+## emerald-slate obsidian fill, muted emerald-teal accent and a luminous teal-gold rim, so a Duo
+## card harmonises beside a gold god portrait instead of glowing neon green.
+const DUO_SOFT_ACCENT: Color = Color(0.40, 0.74, 0.62, 1.0)
+const DUO_SOFT_RIM: Color = Color(0.64, 0.86, 0.66, 1.0)
+const DUO_SLATE: Color = Color(0.045, 0.075, 0.072, 1.0)
 
 
 static func slot_icon_texture(slot_id: String) -> Texture2D:
 	## HD Boon slot icon (assets/icons/slot_<slot>.png: attack broadsword, special crescents,
-	## dash winged sandal, cast bloodstone, call sunburst crown, passive laurel gauntlet).
-	## Unknown slots fall back to the passive gauntlet; null when the art is missing.
+	## dash winged sandal, cast bloodstone, call sunburst crown, passive laurel gauntlet, plus the
+	## passive_owl / passive_scales variants). Unknown slots fall back to the passive gauntlet;
+	## null when the art is missing.
 	var key: String = slot_id.to_lower().strip_edges()
 	if not key in SLOT_ICON_IDS:
 		key = "passive"
