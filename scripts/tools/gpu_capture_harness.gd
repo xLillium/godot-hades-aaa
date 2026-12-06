@@ -203,7 +203,7 @@ func _run_stills_and_benchmark() -> void:
 	var ep: Vector2 = foe_s4.global_position if foe_s4 != null else p.global_position + Vector2(110.0, -25.0)
 	EventBus.vfx_requested.emit("explosion", ep, Vector2.UP, Color("#ff8a28"), 1.35)
 	EventBus.damage_number_requested.emit(ep + Vector2(0.0, -98.0), 216, "crit", Color("#ffe066"))
-	await _wait_frames(4)
+	await _wait_sec(0.085)
 	await _save_still("S04")
 
 	# --- S06: Glowing Boon Orb + 3-Card Olympian Boon Selection Modal (Athena HD Portrait) ---
@@ -232,7 +232,7 @@ func _run_stills_and_benchmark() -> void:
 	EventBus.vfx_requested.emit("nova_burst", hit_s8, Vector2.UP, Color("#ffd166"), 1.35)
 	EventBus.vfx_requested.emit("deflect_ripple", p.global_position + Vector2(20.0, -20.0), Vector2.RIGHT, Color("#ffd166"), 0.95)
 	EventBus.damage_number_requested.emit(hit_s8 + Vector2(36.0, -112.0), 184, "crit", Color("#ffe066"))
-	await _wait_frames(3)
+	await _wait_sec(0.08)
 	await _save_still("S08")
 
 	# --- S01: Boss Phase 1 Iconic Blazing Slash + Boss HP Bar + Soft Outer Low-HP Vignette ---
@@ -253,7 +253,7 @@ func _run_stills_and_benchmark() -> void:
 		EventBus.vfx_requested.emit("slash_3", p.global_position + dir_to_boss * 12.0, dir_to_boss, Color("#ff8a2e"), 1.35)
 		EventBus.vfx_requested.emit("hit_spark", boss_pos + Vector2.UP * 44.0, dir_to_boss, Color("#ffe066"), 1.2)
 		EventBus.damage_number_requested.emit(boss_pos + Vector2(68.0, -124.0), 124, "crit", Color("#ffdf59"))
-	await _wait_frames(2)
+	await _wait_sec(0.035)
 	await _save_still("S01")
 
 	# --- S05: Boss Phase 2 Arena Hazard Shift + Winged Silhouette + Boss HP Bar ---
