@@ -22,6 +22,10 @@ instance uniform vec4 halo_color : source_color = vec4(1.0, 0.86, 0.52, 0.0);
 // Ground bounce multiplied into the lower body (alpha = strength): seats a
 // hovering figure in the chamber's shadowed floor light.
 instance uniform vec4 floor_bounce : source_color = vec4(1.0, 1.0, 1.0, 0.0);
+// Hades figure-ground key rim (alpha = strength): a crisp bright ink-edge band
+// lit from a world-fixed key up-left of the room, independent of facing, so dark
+// armour peels off dark basalt and overlapping melee bodies stay separate.
+instance uniform vec4 key_rim : source_color = vec4(1.0, 0.94, 0.82, 0.0);
 
 const vec3 INK_LINE = vec3(0.035, 0.027, 0.055);
 
@@ -109,6 +113,16 @@ void fragment() {
 		ink *= mix(vec3(1.0), floor_bounce.rgb, ground);
 	}
 	ink += (rim_color.rgb * warm * (0.42 + rim_floor) + vec3(0.11, 0.20, 0.34) * cool) * paint;
+	if (key_rim.a > 0.001) {
+		// Screen up-left in this cell's UV space (dFdx sign carries the flip).
+		vec2 kd = TEXTURE_PIXEL_SIZE * max(rim_px * 0.75, 1.0) * vec2(-facing, -1.0) * 0.7071;
+		float open_side = 0.5 * (CELL_A(UV + kd) + CELL_A(UV + kd * 1.9));
+		float lit = smoothstep(0.08, 0.62, art.a - open_side);
+		// Even jet-black edge texels catch a dimmer band; painted planes take it fully.
+		float body = mix(0.58, 1.0, smoothstep(0.01, 0.12, luma));
+		float k = lit * body * key_rim.a * (1.0 - dissolve_amount);
+		ink = mix(ink, max(ink, key_rim.rgb), k * 0.55) + key_rim.rgb * k * 0.32;
+	}
 	if (enemy_flash && flash_amount > 0.0) {
 		// Hades-style strike: never wash the body to a flat cream. Lift value
 		// along each texel's own hue (saturation and identity preserved), add a
