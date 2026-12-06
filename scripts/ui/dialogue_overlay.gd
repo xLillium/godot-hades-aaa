@@ -13,6 +13,8 @@ const PLAQUE: Rect2 = Rect2(744.0, 626.0, 384.0, 106.0)
 const PORTRAIT: Rect2 = Rect2(150.0, 300.0, 640.0, 800.0)
 const CHARS_PER_SEC: float = 78.0
 const BARK_DURATION: float = 3.4
+## Warm luminous gold-coral (#ffad70) speaker epithet: >= 5:1 on the obsidian plaque.
+const SPEAKER_SUBTITLE_COLOR: Color = Color(1.0, 0.678, 0.439, 1.0)
 
 var is_active: bool = false
 var blocking: bool = true
@@ -323,7 +325,7 @@ func _draw_conversation(off: Vector2) -> void:
 		var sub_size: int = 24
 		while sub_size > 14 and sf.get_string_size(_subtitle, HORIZONTAL_ALIGNMENT_LEFT, -1.0, sub_size).x > pl.size.x - 30.0:
 			sub_size -= 1
-		UnderworldTheme.draw_text_centered(self, sf, Vector2(0.0, 30.0), _subtitle, sub_size, UnderworldTheme.CRIMSON_BRIGHT, 4, UnderworldTheme.INK)
+		UnderworldTheme.draw_text_centered(self, sf, Vector2(0.0, 30.0), _subtitle, sub_size, SPEAKER_SUBTITLE_COLOR, 4, UnderworldTheme.INK)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# Advance indicator.
 	if _line_complete() and blocking:

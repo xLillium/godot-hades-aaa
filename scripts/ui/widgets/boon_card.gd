@@ -9,7 +9,9 @@ signal chosen(index: int)
 const CARD_SIZE: Vector2 = Vector2(1090.0, 206.0)
 ## Warm ivory (#fbf6eb) card copy.
 const DESC_COLOR: Color = Color(0.984, 0.965, 0.922, 1.0)
-const DESC_SIZE: int = 28
+const DESC_SIZE: int = 27
+## Description box width (card-local): +24px wider than R3 so two-line copy breaks naturally.
+const DESC_W: float = CARD_SIZE.x - 224.0
 ## Fixed stat-comparison columns (card-local x) so "Label: from -> to" lines up on every card.
 const STAT_X: float = 208.0
 const STAT_FROM_X: float = 208.0 + 236.0
@@ -58,7 +60,7 @@ func _ready() -> void:
 	_desc_label = Label.new()
 	_desc_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_desc_label.position = Vector2(208.0, 68.0)
-	_desc_label.size = Vector2(CARD_SIZE.x - 248.0, 84.0)
+	_desc_label.size = Vector2(DESC_W, 84.0)
 	_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_desc_label.max_lines_visible = 2
 	_desc_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -98,7 +100,35 @@ func _apply_labels() -> void:
 	_name_label.text = BoonPresenter.display_name(boon)
 	_name_label.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.display_font(), 34, _accent.lightened(0.1), 5, UnderworldTheme.INK)
 	var desc: String = BoonPresenter.str_field(boon, "description", "A blessing whispered from Olympus.")
-	_desc_label.text = desc.replace("\n", " ")
+	_desc_label.text = _balanced_wrap(desc.replace("\n", " ").strip_edges())
+
+
+func _balanced_wrap(text: String) -> String:
+	## Two-line copy is split at the word boundary that best balances both lines, so a card never
+	## ends on a lone orphan word ("lasts."). Single-line copy is returned untouched.
+	var f: Font = UnderworldTheme.body_medium_font()
+	var limit: float = DESC_W - 10.0
+	if f == null or f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, DESC_SIZE).x <= limit:
+		return text
+	var words: PackedStringArray = text.split(" ", false)
+	if words.size() < 4:
+		return text
+	var best: int = -1
+	var best_w: float = INF
+	for i: int in range(2, words.size() - 1):
+		var a: String = " ".join(words.slice(0, i))
+		var b: String = " ".join(words.slice(i))
+		var wa: float = f.get_string_size(a, HORIZONTAL_ALIGNMENT_LEFT, -1.0, DESC_SIZE).x
+		var wb: float = f.get_string_size(b, HORIZONTAL_ALIGNMENT_LEFT, -1.0, DESC_SIZE).x
+		if wa > limit or wb > limit:
+			continue
+		var worst: float = maxf(wa, wb)
+		if worst < best_w:
+			best_w = worst
+			best = i
+	if best < 0:
+		return text
+	return " ".join(words.slice(0, best)) + "\n" + " ".join(words.slice(best))
 
 
 func flash_selected() -> void:
@@ -221,8 +251,19 @@ func _draw_stat_row(origin: Vector2) -> void:
 	for line: Dictionary in _lines:
 		if shown >= 2:
 			break
-		var label_end: float = _seg(f, block_x, y, String(line.get("label", "")) + ":", fs, UnderworldTheme.GOLD_BRIGHT)
-		var from_x: float = maxf(label_end + 12.0, block_x + (STAT_FROM_X - STAT_X))
+		var label_text: String = String(line.get("label", "")) + ":"
+		if bool(line.get("toggle", false)):
+			# Boolean grant: one crisp unclipped "Deflect: Enabled" — no blank from/arrow columns.
+			var lbl_end: float = _seg(f, block_x, y, label_text, fs, UnderworldTheme.GOLD_BRIGHT, true)
+			x = _seg(f, lbl_end + 12.0, y, String(line.get("to", "Enabled")), fs, UnderworldTheme.STAT_UP, true)
+			x += 40.0
+			block_x = x
+			shown += 1
+			continue
+		var label_end: float = _seg(f, block_x, y, label_text, fs, UnderworldTheme.GOLD_BRIGHT)
+		# Fixed column only for the first block (aligns across cards); later blocks pack tightly.
+		var col_x: float = block_x + (STAT_FROM_X - STAT_X) if shown == 0 else label_end + 12.0
+		var from_x: float = maxf(label_end + 12.0, col_x)
 		var from_text: String = String(line.get("from", "—"))
 		var from_w: float = f.get_string_size(from_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
 		var from_right: float = from_x + maxf(STAT_FROM_W, from_w)
@@ -231,12 +272,12 @@ func _draw_stat_row(origin: Vector2) -> void:
 		var tone: String = BoonPresenter.stat_tone(line)
 		var to_col: Color = UnderworldTheme.STAT_UP
 		if tone == "lower":
-			to_col = UnderworldTheme.STAT_GOLD
+			to_col = UnderworldTheme.STAT_LOWER
 		elif tone == "decrease":
 			to_col = UnderworldTheme.STAT_DOWN
 		x = _seg(f, x + 10.0, y, String(line.get("to", "")), fs, to_col)
 		if tone == "lower":
-			# Positive value, but below what you carry: small coral chevron, value stays gold.
+			# Positive value, but below what you carry: warm coral-amber value + small down chevron.
 			x = _down_chevron(x + 6.0, y - 9.0)
 		x += 40.0
 		block_x = x
@@ -253,7 +294,7 @@ func _draw_stat_row(origin: Vector2) -> void:
 
 func _down_chevron(x: float, y: float) -> float:
 	var pts: PackedVector2Array = PackedVector2Array([Vector2(x, y - 4.0), Vector2(x + 12.0, y - 4.0), Vector2(x + 6.0, y + 5.0)])
-	draw_colored_polygon(pts, UnderworldTheme.STAT_DOWN)
+	draw_colored_polygon(pts, UnderworldTheme.STAT_LOWER)
 	draw_polyline(UnderworldTheme.closed(pts), UnderworldTheme.INK, 1.2, true)
 	return x + 12.0
 
@@ -265,10 +306,17 @@ func _arrow(x: float, y: float) -> float:
 	return x + 26.0
 
 
-func _seg(f: Font, x: float, y: float, text: String, fs: int, color: Color) -> float:
+func _seg(f: Font, x: float, y: float, text: String, fs: int, color: Color, must_show: bool = false) -> float:
 	var w: float = f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
 	if x + w > size.x - 24.0:
-		return x
+		if not must_show:
+			return x
+		# Never silently drop a required value: shrink it to fit the remaining card width.
+		var room: float = size.x - 24.0 - x
+		if room < 24.0:
+			return x
+		fs = maxi(14, int(floor(float(fs) * room / maxf(w, 1.0))))
+		w = f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
 	draw_string_outline(f, Vector2(x, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 4, UnderworldTheme.INK)
 	draw_string(f, Vector2(x, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, color)
 	return x + w

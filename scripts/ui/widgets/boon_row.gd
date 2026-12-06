@@ -108,5 +108,8 @@ func _draw() -> void:
 	var tw: float = f.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS).x
 	var tx: float = r.size.x - tw - 10.0
 	var ty: float = r.size.y * 0.5 + 7.0 if compact else 32.0
+	# Dark ink plate under the rarity tag so the lifted tints read at >= 5.5:1 over any god wash.
+	var plate: Rect2 = Rect2(tx - 10.0, ty - float(TAG_FS) - 1.0, tw + 16.0, float(TAG_FS) + 9.0)
+	draw_colored_polygon(UnderworldTheme.chamfer_points(plate, 5.0), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.62))
 	draw_string_outline(f, Vector2(tx, ty), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS, 5, UnderworldTheme.INK)
 	draw_string(f, Vector2(tx, ty), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS, UnderworldTheme.rarity_text_color(_rarity))

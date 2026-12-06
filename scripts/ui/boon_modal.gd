@@ -254,7 +254,7 @@ func _draw_header(off: Vector2, e: float) -> void:
 	draw_string(tfont, Vector2(x, crest_c.y + 18.0), name_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 64, _accent.lightened(0.15))
 	var bfont: Font = UnderworldTheme.body_font()
 	draw_string_outline(bfont, Vector2(x + 4.0, crest_c.y + 56.0), sub_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 28, 5, UnderworldTheme.INK)
-	draw_string(bfont, Vector2(x + 4.0, crest_c.y + 56.0), sub_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 28, UnderworldTheme.CRIMSON_BRIGHT)
+	draw_string(bfont, Vector2(x + 4.0, crest_c.y + 56.0), sub_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 28, UnderworldTheme.SUBTITLE_GILT)
 	var rule_c: Vector2 = off + Vector2(CARD_X + BoonCard.CARD_SIZE.x * 0.5, 240.0)
 	UnderworldTheme.draw_filigree_rule(self, rule_c, BoonCard.CARD_SIZE.x * 0.5, UnderworldTheme.GOLD)
 

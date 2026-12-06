@@ -15,6 +15,8 @@ const BACKDROP_PATH: String = "tiles/title_backdrop_tartarus.png"
 const KEY_ART_MODULATE: Color = Color(1.08, 1.05, 1.02, 1.0)
 ## Entrance: whole intro (wordmark settle + menu fade) completes in INTRO_SEC.
 const INTRO_SEC: float = 0.32
+## Luminous warm ember-gold (#ffba78) subtitle for >= 5:1 contrast on the obsidian ribbon.
+const SUBTITLE_EMBER_GOLD: Color = Color(1.0, 0.729, 0.471, 1.0)
 
 var _t: float = 0.0
 var _intro: float = 0.0
@@ -269,13 +271,37 @@ func _draw_wordmark(off: Vector2) -> void:
 	draw_string(_title_font, pos + Vector2(0.0, -2.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.with_alpha(Color(1.0, 0.97, 0.80, 1.0), 0.42 * a))
 	var glint_rect: Rect2 = Rect2(Vector2(pos.x, y - float(fs) * 0.72), Vector2(tw, float(fs) * 0.8))
 	UnderworldTheme.draw_shimmer(self, glint_rect, fposmod(_t * 0.22, 1.0) * 1.6 - 0.3, UnderworldTheme.with_alpha(Color(1.0, 0.95, 0.75, 1.0), 0.22 * a), 120.0)
-	# Subtitle with crimson laurels.
+	# Subtitle on a feathered obsidian-crimson ribbon pill; gold hairlines flank it on the LEFT and
+	# RIGHT only, so no rule, laurel or spark ever crosses the letters.
 	var sub: String = "DESCENT OF TARTARUS"
 	var sfs: int = 40
 	var sw: float = _dfont.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1.0, sfs).x
 	var sy: float = y + 78.0
+	_draw_subtitle_ribbon(Vector2(cx, sy), sw, a, e)
 	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx + 3.0, sy + 5.0), sub, sfs, UnderworldTheme.with_alpha(Color(0.0, 0.0, 0.0, 1.0), 0.7 * a), 7, UnderworldTheme.with_alpha(Color(0.0, 0.0, 0.0, 1.0), 0.7 * a))
-	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, sy), sub, sfs, UnderworldTheme.with_alpha(Color(1.0, 0.42, 0.34, 1.0), a), 8, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
-	UnderworldTheme.draw_laurel(self, Vector2(cx - sw * 0.5 - 30.0, sy + 14.0), 120.0 * e, PI + 0.25, 6, UnderworldTheme.BLOOD.lightened(0.2), UnderworldTheme.EMBER, true)
-	UnderworldTheme.draw_laurel(self, Vector2(cx + sw * 0.5 + 30.0, sy + 14.0), 120.0 * e, -0.25, 6, UnderworldTheme.BLOOD.lightened(0.2), UnderworldTheme.EMBER, false)
-	UnderworldTheme.draw_filigree_rule(self, Vector2(cx, sy + 52.0), 360.0 * e, UnderworldTheme.with_alpha(UnderworldTheme.GOLD, a))
+	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, sy), sub, sfs, UnderworldTheme.with_alpha(SUBTITLE_EMBER_GOLD, a), 8, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
+	UnderworldTheme.draw_filigree_rule(self, Vector2(cx, sy + 56.0), 360.0 * e, UnderworldTheme.with_alpha(UnderworldTheme.GOLD, a))
+
+
+func _draw_subtitle_ribbon(c: Vector2, text_w: float, a: float, e: float) -> void:
+	var half_w: float = text_w * 0.5 + 34.0
+	var hh: float = 27.0
+	var feather: float = 46.0
+	var ink: Color = Color(0.075, 0.018, 0.028, 1.0) # obsidian-crimson
+	var core_a: float = 0.84 * a
+	var core: Rect2 = Rect2(c.x - half_w, c.y - hh, half_w * 2.0, hh * 2.0)
+	draw_rect(core, UnderworldTheme.with_alpha(ink, core_a))
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(core.position.x - feather, core.position.y, feather, core.size.y), UnderworldTheme.with_alpha(ink, 0.0), UnderworldTheme.with_alpha(ink, core_a))
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(core.end.x, core.position.y, feather, core.size.y), UnderworldTheme.with_alpha(ink, core_a), UnderworldTheme.with_alpha(ink, 0.0))
+	# Fine gilt edges top & bottom of the ribbon (above/below the cap height, never through it).
+	var edge: Color = UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, 0.55 * a)
+	draw_line(Vector2(core.position.x, core.position.y), Vector2(core.end.x, core.position.y), edge, 1.0)
+	draw_line(Vector2(core.position.x, core.end.y), Vector2(core.end.x, core.end.y), edge, 1.0)
+	# Flanking tapered gold hairlines with diamond terminals, strictly outside the ribbon.
+	var gold: Color = UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.95 * a)
+	var reach: float = 150.0 * e
+	for side: float in [-1.0, 1.0]:
+		var inner: Vector2 = Vector2(c.x + side * (half_w + feather + 8.0), c.y)
+		var outer: Vector2 = inner + Vector2(side * reach, 0.0)
+		draw_primitive(PackedVector2Array([inner + Vector2(0.0, -1.6), inner + Vector2(0.0, 1.6), outer]), PackedColorArray([gold, gold, UnderworldTheme.with_alpha(gold, 0.0)]), PackedVector2Array())
+		UnderworldTheme.draw_diamond(self, inner, Vector2(6.0, 6.0), gold, UnderworldTheme.INK, 1.5)
