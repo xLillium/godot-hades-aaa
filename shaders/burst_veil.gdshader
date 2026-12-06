@@ -5,7 +5,7 @@ render_mode blend_mix;
 // stands at ground zero shows through it, while the outer billows keep the node's full modulate alpha.
 
 uniform float veil : hint_range(0.0, 1.0) = 0.0;
-uniform float core_alpha : hint_range(0.0, 1.0) = 0.4;
+uniform float core_alpha : hint_range(0.0, 1.0) = 0.2;
 
 void fragment() {
 	// COLOR already holds texture * modulate; radius is rotation-proof so the sprite can keep spinning
