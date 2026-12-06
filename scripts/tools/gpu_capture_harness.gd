@@ -200,9 +200,18 @@ func _run_stills_and_benchmark() -> void:
 	await _wait_sec(1.25)
 	p = _director.player
 	var foe_s4: Node2D = _nearest_enemy(p.global_position)
-	var ep: Vector2 = foe_s4.global_position if foe_s4 != null else p.global_position + Vector2(110.0, -25.0)
-	EventBus.vfx_requested.emit("explosion", ep, Vector2.UP, Color("#ff8a28"), 1.35)
-	EventBus.damage_number_requested.emit(ep + Vector2(0.0, -98.0), 216, "crit", Color("#ffe066"))
+	var ep: Vector2 = foe_s4.global_position if foe_s4 != null else p.global_position + Vector2(145.0, -25.0)
+	var dir_s4: Vector2 = p.global_position.direction_to(ep)
+	if dir_s4.is_zero_approx():
+		dir_s4 = Vector2.RIGHT
+	# Keep Kaelen clearly separated (~145px) and mid-strike so his silhouette reads cleanly beside the blast!
+	if p.global_position.distance_to(ep) < 135.0:
+		p.global_position = _director.chamber.to_global(_director.chamber.nearest_floor(_director.chamber.to_local(ep - dir_s4 * 150.0)))
+	p.set_scripted_input(dir_s4 * 0.25, ep, {"attack": true})
+	if foe_s4 != null and foe_s4.has_method("receive_hit"):
+		foe_s4.call("receive_hit", 42, dir_s4 * 140.0, p.global_position, true, false)
+	EventBus.vfx_requested.emit("explosion", ep + dir_s4 * 24.0, dir_s4, Color("#ff8a28"), 1.25)
+	EventBus.damage_number_requested.emit(ep + Vector2(32.0, -118.0), 216, "crit", Color("#ffe066"))
 	await _wait_sec(0.085)
 	await _save_still("S04")
 
@@ -228,11 +237,19 @@ func _run_stills_and_benchmark() -> void:
 	p.add_wrath(100.0)
 	p.publish_meters()
 	var foe_s8: Node2D = _nearest_enemy(p.global_position)
-	var hit_s8: Vector2 = foe_s8.global_position if foe_s8 != null else p.global_position + Vector2(120.0, -20.0)
-	EventBus.vfx_requested.emit("nova_burst", hit_s8, Vector2.UP, Color("#ffd166"), 1.35)
-	EventBus.vfx_requested.emit("deflect_ripple", p.global_position + Vector2(20.0, -20.0), Vector2.RIGHT, Color("#ffd166"), 0.95)
-	EventBus.damage_number_requested.emit(hit_s8 + Vector2(36.0, -112.0), 184, "crit", Color("#ffe066"))
-	await _wait_sec(0.08)
+	var hit_s8: Vector2 = foe_s8.global_position if foe_s8 != null else p.global_position + Vector2(145.0, -20.0)
+	var dir_s8: Vector2 = p.global_position.direction_to(hit_s8)
+	if dir_s8.is_zero_approx():
+		dir_s8 = Vector2.RIGHT
+	if p.global_position.distance_to(hit_s8) < 130.0:
+		p.global_position = _director.chamber.to_global(_director.chamber.nearest_floor(_director.chamber.to_local(hit_s8 - dir_s8 * 145.0)))
+	p.set_scripted_input(dir_s8 * 0.25, hit_s8, {"attack": true})
+	if foe_s8 != null and foe_s8.has_method("receive_hit"):
+		foe_s8.call("receive_hit", 48, dir_s8 * 165.0, p.global_position, true, false)
+	EventBus.vfx_requested.emit("nova_burst", hit_s8 + dir_s8 * 28.0, dir_s8, Color("#ffd166"), 1.2)
+	EventBus.vfx_requested.emit("hit_spark", hit_s8 + Vector2.UP * 40.0, dir_s8, Color("#ffe066"), 1.15)
+	EventBus.damage_number_requested.emit(hit_s8 + Vector2(46.0, -132.0), 184, "crit", Color("#ffe066"))
+	await _wait_sec(0.065)
 	await _save_still("S08")
 
 	# --- S01: Boss Phase 1 Iconic Blazing Slash + Boss HP Bar + Soft Outer Low-HP Vignette ---
