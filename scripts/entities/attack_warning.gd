@@ -4,7 +4,7 @@ extends Node2D
 ## One reusable paint surface per attack. The chamber mask clips paint to walkable tiles.
 enum Shape { DISC, CONE, LANE, PLATE, PHASE_SIGIL }
 const FLOOR_SCALE := Vector2(1.0, 0.50)
-const MAX_OPACITY := 0.92
+const MAX_OPACITY := 0.86
 const REACH_SAMPLES := 49
 const ORIGIN_RADIUS := 26.0
 const DEFAULT_EDGE := Color("#ffe49c")
@@ -12,12 +12,15 @@ var _ink := ShaderMaterial.new()
 const FLOOR_RUNE := preload("res://scripts/entities/floor_rune.gdshader")
 class RunePool extends Node2D:
 	var idle: Array[StyxAttackWarning] = []
+	var enemy_warnings: Array[StyxAttackWarning] = []
 	var terrain: ImageTexture
 	var world_to_cells: Transform2D
 
 var _pool: RunePool
 var _release_time: float = 0.0
 var _bounds: Rect2
+var _world_bounds: Rect2
+var _hero: PlayerController
 var _source_offset := Vector2.ZERO
 
 var _shape: Shape
@@ -85,12 +88,17 @@ static func paint(host: Node2D, room: ChamberBuilder, origin: Vector2, heading: 
 	else:
 		warning = _new_rune(host.get_parent() as Node2D, null)
 	warning._ray.exclude = [(host as CollisionObject2D).get_rid()] if host is CollisionObject2D else []
+	if host is EnemyBase:
+		warning._hero = (host as EnemyBase).hero
+		if warning._pool != null:
+			warning._pool.enemy_warnings.append(warning)
 	warning.setup(room, origin, heading, shape, reach, half_width, arc, tint, edge, blocker_mask)
 	return warning
 
 
 func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color, edge: Color = DEFAULT_EDGE, blocker_mask: int = 1) -> void:
 	_source_offset = Vector2.ZERO
+	_release_time = 0.0
 	self_modulate.a = MAX_OPACITY if _pool == null else 1.0
 	show()
 	z_as_relative = false
@@ -118,6 +126,8 @@ func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape
 	elif shape in [Shape.CONE, Shape.LANE]:
 		var lateral := maxf(ORIGIN_RADIUS, half_width if shape == Shape.LANE else reach * sin(_half_arc))
 		_bounds = Rect2(-ORIGIN_RADIUS, -lateral - pad, ORIGIN_RADIUS + maxf(reach, ORIGIN_RADIUS) + pad, 2.0 * (lateral + pad))
+	_world_bounds = global_transform * _bounds
+	_ink.set_shader_parameter("impacting", false)
 	_ink.set_shader_parameter("wave_only", false)
 	_ink.set_shader_parameter("mark_origin", true)
 	_ink.set_shader_parameter("source_offset", Vector2.ZERO)
@@ -160,6 +170,7 @@ static func floor_distance(a: Vector2, b: Vector2) -> float:
 func follow_origin(at: Vector2) -> void:
 	if global_position.distance_squared_to(at) > 1.0:
 		global_position = at
+		_world_bounds = global_transform * _bounds
 		_update_occlusion()
 
 
@@ -188,6 +199,13 @@ func _draw() -> void:
 
 func charge(fraction: float) -> void:
 	_ink.set_shader_parameter("progress", clampf(fraction, 0.0, 1.0))
+	if is_instance_valid(_hero) and _pool != null:
+		var distance := global_position.distance_to(_hero.global_position)
+		self_modulate.a = 1.0
+		for other: StyxAttackWarning in _pool.enemy_warnings:
+			if other != self and _world_bounds.intersects(other._world_bounds):
+				var lead := distance - other.global_position.distance_to(_hero.global_position)
+				self_modulate.a = minf(self_modulate.a, 1.0 - 0.32 * smoothstep(0.0, 96.0, lead))
 
 
 func begin_nova_wave() -> void:
@@ -197,13 +215,14 @@ func begin_nova_wave() -> void:
 
 func impact() -> void:
 	charge(1.0)
-	_release_time = 0.135
+	_ink.set_shader_parameter("impacting", true)
+	_release_time = 0.23
 	set_process(true)
 
 
 func _process(dt: float) -> void:
 	_release_time -= dt
-	self_modulate.a = clampf(_release_time / 0.10, 0.0, 1.0) * (MAX_OPACITY if _pool == null else 1.0)
+	self_modulate.a = minf(self_modulate.a, smoothstep(0.0, 0.12, _release_time))
 	if _release_time <= 0.0:
 		dismiss()
 
@@ -213,7 +232,9 @@ func dismiss() -> void:
 	if not visible:
 		return
 	hide()
+	_hero = null
 	if _pool == null:
 		queue_free()
 	else:
+		_pool.enemy_warnings.erase(self)
 		_pool.idle.append(self)
