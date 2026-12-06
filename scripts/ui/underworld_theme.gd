@@ -52,7 +52,7 @@ const RARITY_COLORS: Dictionary = {
 const RARITY_TEXT_COLORS: Dictionary = {
 	"Common": Color(0.941, 0.886, 0.776, 1.0), # #f0e2c6
 	"Rare": Color(0.604, 0.847, 1.0, 1.0), # #9ad8ff
-	"Epic": Color(0.922, 0.831, 1.0, 1.0), # #ebd4ff — lifted for obsidian rarity pills
+	"Epic": Color(0.949, 0.847, 1.0, 1.0), # #f2d8ff — luminous lavender-white on the plum plate
 	"Heroic": Color(1.0, 0.824, 0.863, 1.0), # #ffd2dc — lifted for obsidian rarity pills
 	"Legendary": Color(1.0, 0.80, 0.44, 1.0),
 	"Duo": Color(0.541, 1.0, 0.941, 1.0) # #8afff0
@@ -135,6 +135,36 @@ static func rarity_text_color(rarity: String) -> Color:
 	if RARITY_TEXT_COLORS.has(rarity):
 		return RARITY_TEXT_COLORS[rarity] as Color
 	return RARITY_TEXT_COLORS["Common"] as Color
+
+
+## Deep crisp plum plate (#241236) behind EPIC pills so the lavender-white text punches like
+## HEROIC / DUO; other rarities keep the near-opaque ink plate.
+const EPIC_PILL_PLATE: Color = Color(0.141, 0.071, 0.212, 0.96)
+
+
+static func rarity_pill_plate(rarity: String) -> Color:
+	if rarity == "Epic":
+		return EPIC_PILL_PLATE
+	return with_alpha(INK, 0.9)
+
+
+static func rarity_pill_rim(rarity: String) -> Color:
+	## Pill border: EPIC lifts to the bright lavender-white text tint, others a soft rarity rim.
+	if rarity == "Epic":
+		return with_alpha(rarity_text_color(rarity), 0.9)
+	return with_alpha(rarity_color(rarity), 0.55)
+
+
+static func format_thousands(value: int) -> String:
+	## 12880 -> "12,880" (sign-aware).
+	var digits: String = str(absi(value))
+	var out: String = ""
+	var n: int = digits.length()
+	for i: int in range(n):
+		if i > 0 and (n - i) % 3 == 0:
+			out += ","
+		out += digits[i]
+	return ("-" if value < 0 else "") + out
 
 
 static func portrait_texture(speaker_id: String) -> Texture2D:

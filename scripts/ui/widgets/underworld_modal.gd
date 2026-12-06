@@ -123,6 +123,11 @@ func _tick(_delta: float) -> void:
 
 
 func _draw() -> void:
+	_draw_backdrop()
+
+
+## Override to restyle the full-screen scrim (e.g. a translucent veil over the live chamber).
+func _draw_backdrop() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), backdrop_color)
 	# Inked vignette edges so the world dims toward the frame like the reference plates.
 	var edge: float = minf(size.x, size.y) * 0.22

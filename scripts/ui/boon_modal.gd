@@ -13,8 +13,17 @@ const CARD_GAP: float = 22.0
 ## feathered dissolve over this many screen px so the crop never reads as a hard edge.
 const PORTRAIT_FEATHER_PX: float = 150.0
 const PORTRAIT_FLAT_MIN_SPAN: float = 0.2
+## Translucent obsidian-navy veil: the paused live chamber (pillars, Boon orb glow) breathes
+## through at ~0.72 coverage in the centre, deepening radially to ~0.86 in the corners.
+const SCRIM_COLOR: Color = Color(0.022, 0.026, 0.055, 0.72)
+## Extra vignette alpha at the screen corners: 1 - (1 - 0.72) * (1 - 0.5) = 0.86 total.
+const SCRIM_CORNER_ALPHA: float = 0.5
+const SCRIM_INNER: float = 0.5 # vignette starts at this fraction of the half-diagonal ellipse
+const SCRIM_SEGS: int = 40
 
 static var _flat_top_cache: Dictionary = {}
+static var _scrim_dirs: PackedVector2Array = PackedVector2Array()
+static var _scrim_indices: PackedInt32Array = PackedInt32Array()
 
 var mode: String = "offer"
 var god_id: String = "zeus"
@@ -209,6 +218,45 @@ func _focused_index() -> int:
 		if _cards[i].has_focus():
 			return i
 	return -1
+
+
+func _draw_backdrop() -> void:
+	## Soft translucent veil + one vertex-coloured radial vignette mesh (single draw), replacing
+	## the near-opaque inked scrim so the dimmed live chamber shows behind the god and the cards.
+	var full: Rect2 = Rect2(Vector2.ZERO, size)
+	draw_rect(full, SCRIM_COLOR)
+	_ensure_scrim_mesh()
+	var c: Vector2 = full.get_center()
+	# Elliptical rings sized to the screen aspect; the outer ring passes exactly through the corners.
+	var outer: Vector2 = size * 0.5 * sqrt(2.0)
+	var radii: Array[float] = [SCRIM_INNER, 0.78, 1.0]
+	var alphas: Array[float] = [0.0, SCRIM_CORNER_ALPHA * 0.45, SCRIM_CORNER_ALPHA]
+	var pts: PackedVector2Array = PackedVector2Array()
+	var cols: PackedColorArray = PackedColorArray()
+	pts.resize(radii.size() * SCRIM_SEGS)
+	cols.resize(radii.size() * SCRIM_SEGS)
+	for k: int in range(radii.size()):
+		var col: Color = Color(SCRIM_COLOR.r, SCRIM_COLOR.g, SCRIM_COLOR.b, alphas[k])
+		for j: int in range(SCRIM_SEGS):
+			var idx: int = k * SCRIM_SEGS + j
+			pts[idx] = c + _scrim_dirs[j] * outer * radii[k]
+			cols[idx] = col
+	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _scrim_indices, pts, cols)
+
+
+static func _ensure_scrim_mesh() -> void:
+	if not _scrim_dirs.is_empty():
+		return
+	for j: int in range(SCRIM_SEGS):
+		_scrim_dirs.append(Vector2.from_angle(TAU * float(j) / float(SCRIM_SEGS)))
+	for k: int in range(2):
+		for j: int in range(SCRIM_SEGS):
+			var j2: int = (j + 1) % SCRIM_SEGS
+			var a: int = k * SCRIM_SEGS + j
+			var b: int = k * SCRIM_SEGS + j2
+			var d: int = (k + 1) * SCRIM_SEGS + j
+			var e: int = (k + 1) * SCRIM_SEGS + j2
+			_scrim_indices.append_array(PackedInt32Array([a, d, b, b, d, e]))
 
 
 func _draw() -> void:

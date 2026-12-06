@@ -36,6 +36,8 @@ const BOSS_BAR_Y: float = 66.0
 ## Delayed-damage chip: never wider than 10% of the track, painted as a pale ivory flash (never
 ## orange-red) so a big hit can't make an almost-empty bar read as full.
 const DRAIN_CHIP_MAX: float = 0.10
+## Boss bar delayed-drain chip cap (fraction of bar width) — short pale ivory flash, never a long run.
+const BOSS_DRAIN_CHIP_MAX: float = 0.08
 const DRAIN_SNAP_DROP: float = 0.35
 const DRAIN_CHIP_COLOR: Color = Color(1.0, 0.94, 0.82, 0.55)
 ## Warm ivory (#fff2d6) HP readout, legible over the crimson low-HP vignette.
@@ -393,15 +395,22 @@ func _on_boss_health(current_hp: int, max_hp_value: int, phase: int) -> void:
 	var prev: int = boss_hp
 	boss_max = maxi(1, max_hp_value)
 	boss_hp = clampi(current_hp, 0, boss_max)
+	var phase_jump: bool = phase != boss_phase
 	boss_phase = phase
 	_boss_ratio = float(boss_hp) / float(boss_max)
-	if boss_hp < prev:
+	if phase_jump:
+		# Phase transitions snap the delayed chip so the bar never splits into a long two-tone run.
+		_boss_drain = _boss_ratio
+	elif boss_hp < prev:
 		_boss_hold = 0.35
 		_boss_flash = 1.0
+	# Same clean treatment as the player HP bar: the delayed chip never exceeds BOSS_DRAIN_CHIP_MAX.
+	_boss_drain = clampf(_boss_drain, _boss_ratio, _boss_ratio + BOSS_DRAIN_CHIP_MAX)
 
 
 func _on_boss_phase(new_phase: int, _name_text: String) -> void:
 	boss_phase = new_phase
+	_boss_drain = _boss_ratio
 	_boss_flash = 1.0
 	_show_event_banner("PHASE %s" % UnderworldTheme.to_roman(new_phase), "The Fury unleashes her obsidian wrath.", UnderworldTheme.CRIMSON_BRIGHT, 2.0)
 
@@ -461,8 +470,7 @@ func _process(delta: float) -> void:
 	_boss_hold -= delta
 	if _boss_hold <= 0.0:
 		_boss_drain = move_toward(_boss_drain, _boss_ratio, delta * 0.5)
-	if _boss_drain < _boss_ratio:
-		_boss_drain = _boss_ratio
+	_boss_drain = clampf(_boss_drain, _boss_ratio, _boss_ratio + BOSS_DRAIN_CHIP_MAX)
 	_boss_flash = move_toward(_boss_flash, 0.0, delta * 5.0)
 	if _banner_time >= 0.0:
 		_banner_time += delta
@@ -827,9 +835,11 @@ func _draw_boss_bar() -> void:
 	draw_rect(frame.grow(3.0), UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
 	draw_rect(frame, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DIM, a))
 	draw_rect(bar, UnderworldTheme.with_alpha(Color(0.08, 0.02, 0.03, 1.0), a))
-	if _boss_drain > _boss_ratio + 0.001:
-		var dr: Rect2 = Rect2(Vector2(bar.position.x + bar.size.x * _boss_ratio, bar.position.y), Vector2(bar.size.x * (_boss_drain - _boss_ratio), bar.size.y))
-		draw_rect(dr, UnderworldTheme.with_alpha(UnderworldTheme.AMBER, a))
+	# Delayed drain: a short (<= 8% of the bar) pale translucent ivory chip, never a bright amber run.
+	var boss_drain_vis: float = minf(_boss_drain, _boss_ratio + BOSS_DRAIN_CHIP_MAX)
+	if boss_drain_vis > _boss_ratio + 0.001:
+		var dr: Rect2 = Rect2(Vector2(bar.position.x + bar.size.x * _boss_ratio, bar.position.y), Vector2(bar.size.x * (boss_drain_vis - _boss_ratio), bar.size.y))
+		draw_rect(dr, Color(1.0, 0.94, 0.85, 0.50 * a))
 	if _boss_ratio > 0.0:
 		var fr: Rect2 = Rect2(bar.position, Vector2(bar.size.x * _boss_ratio, bar.size.y))
 		var top: Color = (Color(0.95, 0.25, 0.75, 1.0) if phase2 else UnderworldTheme.CRIMSON_BRIGHT).lerp(Color.WHITE, _boss_flash * 0.5)

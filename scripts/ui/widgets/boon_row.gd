@@ -108,11 +108,11 @@ func _draw() -> void:
 	var tw: float = f.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS).x
 	var tx: float = r.size.x - tw - 10.0
 	var ty: float = r.size.y * 0.5 + 7.0 if compact else 32.0
-	# Deep obsidian rarity pill (near-opaque ink + thin rarity rim) so the lifted tints
-	# (EPIC #ebd4ff, HEROIC #ffd2dc) pop at >= 9:1 over any god wash.
+	# Deep rarity pill (near-opaque ink, or crisp plum #241236 for EPIC) so the lifted tints
+	# (EPIC #f2d8ff, HEROIC #ffd2dc) pop at >= 9:1 over any god wash.
 	var plate: Rect2 = Rect2(tx - 10.0, ty - float(TAG_FS) - 1.0, tw + 16.0, float(TAG_FS) + 9.0)
 	var plate_pts: PackedVector2Array = UnderworldTheme.chamfer_points(plate, 5.0)
-	draw_colored_polygon(plate_pts, UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.9))
-	draw_polyline(UnderworldTheme.closed(plate_pts), UnderworldTheme.with_alpha(rc, 0.55), 1.0, true)
+	draw_colored_polygon(plate_pts, UnderworldTheme.rarity_pill_plate(_rarity))
+	draw_polyline(UnderworldTheme.closed(plate_pts), UnderworldTheme.rarity_pill_rim(_rarity), 1.2 if _rarity == "Epic" else 1.0, true)
 	draw_string_outline(f, Vector2(tx, ty), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS, 5, UnderworldTheme.INK)
 	draw_string(f, Vector2(tx, ty), tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS, UnderworldTheme.rarity_text_color(_rarity))

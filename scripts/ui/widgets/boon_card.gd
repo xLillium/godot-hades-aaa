@@ -5,7 +5,8 @@ extends Control
 ## description and live "Current -> New" stat comparison. Focusable for pad/keyboard.
 ## Standard god boons show their distinct HD slot icon (broadsword / crescents / winged sandal /
 ## bloodstone / sunburst crown / laurel gauntlet) seated in a god-accent crest; Duos keep the
-## Duo crest. Offers that replace an equipped core-slot boon carry an "EXCHANGES: <name>" badge.
+## Duo crest. Offers that replace an equipped core-slot boon carry a full-width, never-truncated
+## "Replaces <name>" line just above the stat comparison; the header corner holds only SLOT + RARITY.
 
 signal chosen(index: int)
 
@@ -22,13 +23,14 @@ const STAT_X: float = 208.0
 const STAT_FROM_X: float = 208.0 + 236.0
 const STAT_FROM_W: float = 86.0
 const POM_PREFIX_W: float = 168.0
-## Golden-amber EXCHANGES badge (header, right after the boon name).
-const EXCHANGE_FILL: Color = Color(0.11, 0.07, 0.025, 1.0)
-const EXCHANGE_RIM: Color = Color(1.0, 0.72, 0.28, 1.0)
-const EXCHANGE_TEXT: Color = Color(1.0, 0.86, 0.55, 1.0)
-const EXCHANGE_FS: int = 18
-const EXCHANGE_H: float = 34.0
-const EXCHANGE_PAD: float = 48.0
+## Warm gold-amber (#ffc46e) "Replaces <name>" line, seated just above the stat comparison row.
+const REPLACE_COLOR: Color = Color(1.0, 0.769, 0.431, 1.0)
+const REPLACE_FS: int = 21
+## Card-local baselines used when a Replaces line is shown (stat row drops 5px to make room);
+## the Replaces line rides higher under one-line copy, lower under two-line copy.
+const REPLACE_BASELINE_Y: float = 139.0
+const REPLACE_BASELINE_Y_2L: float = 147.0
+const REPLACE_STAT_Y: float = 177.0
 const CORE_SLOTS: Array[String] = ["attack", "special", "dash", "cast", "call"]
 ## DUO BOON pill: deep obsidian fill, prismatic cyan-gold rim, crisp bright text.
 const DUO_FILL: Color = Color(0.043, 0.055, 0.086, 1.0) # #0b0e16
@@ -49,7 +51,6 @@ var _icon: Texture2D = null
 var _slot_icon: bool = false
 var _duo: bool = false
 var _exchange_name: String = ""
-var _name_w: float = 0.0
 var _accent: Color = UnderworldTheme.GOLD
 var _rarity_col: Color = UnderworldTheme.BONE
 var _lines: Array[Dictionary] = []
@@ -139,7 +140,6 @@ func setup(card_index: int, offer: Dictionary, card_mode: String) -> void:
 func _apply_labels() -> void:
 	_name_label.text = BoonPresenter.display_name(boon)
 	_name_label.label_settings = UnderworldTheme.make_label_settings(UnderworldTheme.display_font(), 34, _accent.lightened(0.1), 5, UnderworldTheme.INK)
-	_name_w = minf(_name_label.size.x, UnderworldTheme.display_font().get_string_size(_name_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 34).x)
 	var desc: String = BoonPresenter.str_field(boon, "description", "A blessing whispered from Olympus.").replace("\n", " ").strip_edges()
 	# Largest size whose copy balances cleanly over <= 2 lines (no orphan, no ellipsis).
 	var fs: int = DESC_SIZE
@@ -239,11 +239,11 @@ func _draw() -> void:
 	for g: int in range(gems):
 		var gx: float = ic.x + (float(g) - float(gems - 1) * 0.5) * 15.0
 		UnderworldTheme.draw_diamond(self, Vector2(gx, ic.y + half + 12.0), Vector2(5.0, 6.5), _rarity_col, UnderworldTheme.INK, 1.5)
-	# Top-right tags: one prismatic DUO BOON badge for Duos, else slot pill + rarity word.
+	# Top-right tags (reserved for SLOT + RARITY only): one prismatic DUO BOON badge for Duos,
+	# else slot pill + rarity word.
 	var body: Font = UnderworldTheme.display_font()
-	var tags_left: float = r.size.x - 36.0
 	if rarity == "Duo" or BoonPresenter.is_duo(boon):
-		tags_left = _draw_duo_badge(body, r)
+		_draw_duo_badge(body, r)
 	else:
 		var rarity_text: String = rarity.to_upper()
 		var rw: float = body.get_string_size(rarity_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 22).x
@@ -256,11 +256,13 @@ func _draw() -> void:
 		draw_colored_polygon(UnderworldTheme.chamfer_points(pill, 8.0), UnderworldTheme.with_alpha(_accent.darkened(0.55), 0.95))
 		draw_polyline(UnderworldTheme.closed(UnderworldTheme.chamfer_points(pill, 8.0)), _accent, 1.5, true)
 		draw_string(body, Vector2(pill.position.x + 13.0, pill.position.y + 21.0), slot_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17, UnderworldTheme.IVORY)
-		tags_left = pill.position.x
+	# Stat comparison row (with the full "Replaces <name>" line seated directly above it).
 	if not _exchange_name.is_empty():
-		_draw_exchange_badge(body, 208.0 + _name_w + 22.0, tags_left - 18.0)
-	# Stat comparison row.
-	_draw_stat_row(Vector2(208.0, r.size.y - 34.0))
+		var two_line: bool = _desc_label != null and _desc_label.get_line_count() > 1
+		_draw_replaces_line(REPLACE_BASELINE_Y_2L if two_line else REPLACE_BASELINE_Y)
+		_draw_stat_row(Vector2(208.0, REPLACE_STAT_Y))
+	else:
+		_draw_stat_row(Vector2(208.0, r.size.y - 34.0))
 	# Shimmer + selection flash.
 	if hot > 0.01:
 		UnderworldTheme.draw_shimmer(self, r.grow(-10.0), _phase, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, 0.10 * hot), 140.0)
@@ -271,39 +273,29 @@ func _draw() -> void:
 		draw_colored_polygon(UnderworldTheme.chamfer_points(r, 18.0), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, 0.45 * _flash))
 
 
-func _draw_exchange_badge(font: Font, x0: float, x_max: float) -> void:
-	## Crisp golden-amber "EXCHANGES: <current boon>" badge in the header, so a "+49% -> +40%"
-	## line reads as a deliberate swap. Shrinks, then trims the name, to never touch the tags.
-	var room: float = x_max - x0
-	if room < 120.0:
-		return
-	var name_text: String = _exchange_name.to_upper()
-	var fs: int = EXCHANGE_FS
-	var label: String = "EXCHANGES: %s" % name_text
-	var tw: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
-	while fs > 15 and tw + EXCHANGE_PAD > room:
+func _draw_replaces_line(baseline: float) -> void:
+	## Crisp warm gold-amber "Replaces <Full Boon Name>" with a small swap glyph, spanning the full
+	## text column so the name is never ellipsized (it only shrinks in the pathological case).
+	var f: Font = UnderworldTheme.body_font()
+	var text: String = "Replaces %s" % _exchange_name
+	var x0: float = 208.0
+	var text_x: float = x0 + 30.0
+	var room: float = size.x - 40.0 - text_x
+	var fs: int = REPLACE_FS
+	var tw: float = f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
+	while fs > 14 and tw > room:
 		fs -= 1
-		tw = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
-	while tw + EXCHANGE_PAD > room and name_text.length() > 4:
-		name_text = name_text.left(name_text.length() - 1)
-		label = "EXCHANGES: %s…" % name_text.strip_edges()
-		tw = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
-	if tw + EXCHANGE_PAD > room:
-		return
-	# Roomy pill vertically centred on the 34px title line (same band as the slot/rarity tags).
-	var badge: Rect2 = Rect2(x0, 22.0, tw + EXCHANGE_PAD, EXCHANGE_H)
-	var pts: PackedVector2Array = UnderworldTheme.chamfer_points(badge, 8.0)
-	draw_colored_polygon(UnderworldTheme.chamfer_points(badge.grow(2.5), 9.5), UnderworldTheme.INK)
-	draw_colored_polygon(pts, EXCHANGE_FILL)
-	UnderworldTheme.draw_quad_gradient(self, Rect2(badge.position + Vector2(6.0, 3.0), Vector2(badge.size.x - 12.0, badge.size.y * 0.45)), UnderworldTheme.with_alpha(EXCHANGE_RIM, 0.16), UnderworldTheme.with_alpha(EXCHANGE_RIM, 0.0))
-	draw_polyline(UnderworldTheme.closed(pts), EXCHANGE_RIM, 1.6, true)
-	# Twin swap chevrons as the badge glyph.
-	var gc: Vector2 = Vector2(badge.position.x + 17.0, badge.get_center().y)
-	draw_colored_polygon(PackedVector2Array([gc + Vector2(-6.0, -6.0), gc + Vector2(5.0, -6.0), gc + Vector2(5.0, -9.0), gc + Vector2(9.0, -4.0), gc + Vector2(5.0, 1.0), gc + Vector2(5.0, -2.0), gc + Vector2(-6.0, -2.0)]), EXCHANGE_RIM)
-	draw_colored_polygon(PackedVector2Array([gc + Vector2(6.0, 2.0), gc + Vector2(-5.0, 2.0), gc + Vector2(-5.0, -1.0), gc + Vector2(-9.0, 4.0), gc + Vector2(-5.0, 9.0), gc + Vector2(-5.0, 6.0), gc + Vector2(6.0, 6.0)]), EXCHANGE_RIM)
-	var base: Vector2 = Vector2(badge.position.x + 34.0, badge.get_center().y + float(fs) * 0.36)
-	draw_string_outline(font, base, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 3, UnderworldTheme.INK)
-	draw_string(font, base, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, EXCHANGE_TEXT)
+		tw = f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
+	# Twin swap chevrons (exchange arrows), inked so they read on any god wash.
+	var gc: Vector2 = Vector2(x0 + 11.0, baseline - float(fs) * 0.36)
+	var top_arrow: PackedVector2Array = PackedVector2Array([gc + Vector2(-7.0, -6.0), gc + Vector2(4.0, -6.0), gc + Vector2(4.0, -9.5), gc + Vector2(9.5, -4.0), gc + Vector2(4.0, 1.5), gc + Vector2(4.0, -2.0), gc + Vector2(-7.0, -2.0)])
+	var bot_arrow: PackedVector2Array = PackedVector2Array([gc + Vector2(7.0, 2.0), gc + Vector2(-4.0, 2.0), gc + Vector2(-4.0, -1.5), gc + Vector2(-9.5, 4.0), gc + Vector2(-4.0, 9.5), gc + Vector2(-4.0, 6.0), gc + Vector2(7.0, 6.0)])
+	draw_polyline(UnderworldTheme.closed(top_arrow), UnderworldTheme.INK, 3.0, true)
+	draw_polyline(UnderworldTheme.closed(bot_arrow), UnderworldTheme.INK, 3.0, true)
+	draw_colored_polygon(top_arrow, REPLACE_COLOR)
+	draw_colored_polygon(bot_arrow, REPLACE_COLOR)
+	draw_string_outline(f, Vector2(text_x, baseline), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 4, UnderworldTheme.INK)
+	draw_string(f, Vector2(text_x, baseline), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, REPLACE_COLOR)
 
 
 func _draw_duo_badge(font: Font, r: Rect2) -> float:
