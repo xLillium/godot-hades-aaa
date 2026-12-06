@@ -20,6 +20,10 @@ const LUNGES := {
 	"fury_dash": Vector2(1220, 0.35), "triple_dash": Vector2(1220, 0.35)
 }
 const STATUS_COLORS: Dictionary = {"doom": Color("#fd5e82"), "jolted": Color("#ffd55a"), "exposed": Color("#b0e8ff"), "marked": Color("#99f67d"), "rupture": Color("#77dddc")}
+const SEPARATION_RADIUS := 66.0
+var _separation_target := Vector2.ZERO
+var _separation_velocity := Vector2.ZERO
+var warning_edge := StyxAttackWarning.DEFAULT_EDGE
 var hp: int
 var max_hp: int
 var _trail_hp: float
@@ -83,6 +87,7 @@ func _ready() -> void:
 	rig = StyxActorRig.new()
 	rig.identity = archetype
 	add_child(rig)
+	rig.head_socket.draw.connect(_draw_health)
 	if chamber != null:
 		rig.set_biome(chamber.biome_id)
 	hero = get_tree().get_first_node_in_group("player") as PlayerController
@@ -99,7 +104,7 @@ func _physics_process(dt: float) -> void:
 		_trail_hold -= dt
 		if _trail_hold <= 0.0:
 			_trail_hp = move_toward(_trail_hp, hp, max_hp * dt * 1.65)
-			queue_redraw()
+			rig.head_socket.queue_redraw()
 	_tick_effects(dt)
 	if dead:
 		return
@@ -131,12 +136,14 @@ func _physics_process(dt: float) -> void:
 				RunManager.wall_slams_landed += 1
 				EventBus.wall_slam_triggered.emit(contact.get_position(), contact.get_normal(), slam)
 				EventBus.hitstop_requested.emit(config.hitstop_heavy, 0.8)
-				_apply_damage(slam, false, false, true)
+				_apply_damage(slam, false, false, true, contact.get_normal())
 				break
 	impulse = impulse.move_toward(Vector2.ZERO, dt * 1380.0)
 	if is_instance_valid(_warning):
 		if mode == "windup":
-			if pattern not in ["ashen_bombardier", "nova"]:
+			if pattern == "ashen_bombardier":
+				_warning.follow_caster(global_position, locked_dir)
+			elif pattern != "nova":
 				_warning.follow_origin(global_position)
 			var total := duration + (CombatProjectile.MORTAR_FLIGHT if pattern == "ashen_bombardier" else 0.0)
 			_warning.charge((duration - clock) / total)
@@ -176,13 +183,15 @@ func _brain(dt: float) -> void:
 			if _path_refresh <= 0.0:
 				_path_refresh = 0.16
 				_path_dir = navigation.call(global_position, hero.global_position) if navigation.is_valid() else facing
+				_separation_target = _separation()
 			var run_dir: Vector2 = _path_dir
 			if ranged and sight:
 				if distance < reach * 0.42:
 					run_dir = -facing
 				elif distance < reach * 0.8:
 					run_dir = facing.orthogonal() * sin(elapsed * 1.7)
-			velocity = run_dir * speed
+			_separation_velocity = _separation_velocity.move_toward(_separation_target, speed * 7.0 * dt)
+			velocity = (run_dir * speed + _separation_velocity).limit_length(speed)
 		"windup":
 			if clock <= 0.0:
 				_execute_attack()
@@ -200,6 +209,22 @@ func _brain(dt: float) -> void:
 			if clock <= 0.0:
 				mode = "pursue"
 				clock = 0.18
+
+
+func _separation() -> Vector2:
+	var away := Vector2.ZERO
+	for node: Node in get_tree().get_nodes_in_group("enemies"):
+		var peer := node as EnemyBase
+		if peer == self or peer == null or peer.dead:
+			continue
+		var offset := global_position - peer.global_position
+		var distance_sq := offset.length_squared()
+		if distance_sq >= SEPARATION_RADIUS * SEPARATION_RADIUS:
+			continue
+		var distance := sqrt(distance_sq)
+		var dir := offset / distance if distance > 0.001 else (Vector2.RIGHT if get_instance_id() < peer.get_instance_id() else Vector2.LEFT)
+		away += dir * (1.0 - smoothstep(0.0, SEPARATION_RADIUS, distance))
+	return away.limit_length(1.0) * speed
 
 
 func _choose_attack() -> void:
@@ -247,7 +272,9 @@ func _telegraph(attack_id: String, seconds: float, area_radius: float = 0.0) -> 
 			radius = area_radius if area_radius > 0 else 60.0
 		"fan", "wraith_weaver":
 			arc = rad_to_deg(1.12 if pattern == "fan" else 0.52)
-	_warning = StyxAttackWarning.paint(self, chamber, center, locked_dir, shape, maxf(3.0, radius), body_radius + 28.0, arc, telegraph_color())
+	_warning = StyxAttackWarning.paint(self, chamber, center, locked_dir, shape, maxf(3.0, radius), body_radius + 28.0, arc, telegraph_color(), warning_edge)
+	if pattern == "ashen_bombardier":
+		_warning.follow_caster(global_position, locked_dir)
 
 
 func _cancel_warning() -> void:
@@ -274,6 +301,8 @@ func _execute_attack() -> void:
 		"ashen_bombardier":
 			var shell: CombatProjectile = _shot("mortar_shell", locked_dir, 0)
 			shell.target_point = locked_point
+			if is_instance_valid(_warning):
+				_warning.release_caster()
 			shell.warning = _warning
 			shell.windup_elapsed = duration
 			_warning = null
@@ -322,7 +351,8 @@ func receive_hit(amount: int, knockback: Vector2, origin: Vector2, crit: bool = 
 		CombatProjectile.show_ring(get_parent(), global_position + facing * 15, 32, Color("#f6d496"))
 		return false
 	var had_armor: bool = armor > 0
-	_apply_damage(amount, crit, backstab, false)
+	var recoil := knockback if not knockback.is_zero_approx() else origin.direction_to(global_position)
+	_apply_damage(amount, crit, backstab, false, recoil)
 	if not dead and not invulnerable and armor == 0:
 		impulse = knockback
 		if archetype != "nyxara":
@@ -333,7 +363,7 @@ func receive_hit(amount: int, knockback: Vector2, origin: Vector2, crit: bool = 
 	return true
 
 
-func _apply_damage(amount: int, crit: bool, backstab: bool, wall: bool) -> void:
+func _apply_damage(amount: int, crit: bool, backstab: bool, wall: bool, recoil: Vector2 = Vector2.ZERO) -> void:
 	if dead or invulnerable:
 		return
 	var absorb: int = mini(armor, amount)
@@ -342,8 +372,8 @@ func _apply_damage(amount: int, crit: bool, backstab: bool, wall: bool) -> void:
 	hp -= actual
 	if actual > 0:
 		_trail_hold = 0.14
-	rig.hit_flash()
-	queue_redraw()
+	rig.hit_flash(recoil)
+	rig.head_socket.queue_redraw()
 	RunManager.total_damage_dealt += actual + absorb
 	if crit:
 		RunManager.crits_landed += 1
@@ -379,6 +409,14 @@ func die() -> void:
 	EventBus.enemy_killed.emit(self, global_position, archetype)
 	EventBus.decal_requested.emit("blood", global_position, facing.angle(), Color("#742340"))
 	remove_from_group("enemies")
+	if rig.flash > 0.0 and rig.sprite != null:
+		# Remove the combat body immediately. Its final hit can still register
+		# on screen while the banishment effect starts at the same feet.
+		rig.head_socket.hide()
+		rig.reparent(get_parent(), true)
+		var release := rig.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_STOP)
+		release.tween_property(rig, "modulate:a", 0.0, StyxActorRig.ENEMY_FLASH_TIME)
+		release.tween_callback(rig.queue_free)
 	queue_free()
 
 
@@ -391,14 +429,14 @@ func apply_status(id: String, power: int) -> void:
 		return
 	var stacks: int = mini(3, int((statuses.get(id, {}) as Dictionary).get("stacks", 0)) + 1)
 	statuses[id] = {"ttl": 1.05 if id == "doom" else 4.0, "power": maxi(5, roundi(power * 0.33)) * stacks, "stacks": stacks, "pulse": 0.5}
-	queue_redraw()
+	rig.head_socket.queue_redraw()
 	EventBus.status_applied.emit(self, id, stacks, STATUS_COLORS[id])
 
 
 func consume_status(id: String) -> int:
 	var power: int = int((statuses.get(id, {}) as Dictionary).get("power", 0))
 	statuses.erase(id)
-	queue_redraw()
+	rig.head_socket.queue_redraw()
 	return power
 
 
@@ -423,24 +461,26 @@ func _tick_effects(dt: float) -> void:
 
 
 func telegraph_color() -> Color:
-	return Color("#d86eff") if archetype == "nyxara" else Color("#ff3b5c")
+	return Color("#ff3b5c")
 
 
 func _draw() -> void:
-	if archetype != "nyxara" and (hp < max_hp or is_elite):
-		var y := -rig.height - 13.0
-		draw_rect(Rect2(-24, y, 48, 11), Color("#140e1b"))
-		draw_line(Vector2(-23, y + 1), Vector2(23, y + 1), Color("#735861"), 1)
-		draw_rect(Rect2(-22, y + 2, 44.0 * _trail_hp / max_hp, 7), Color("#fff1da"))
-		draw_rect(Rect2(-22, y + 2, 44.0 * hp / max_hp, 7), Color("#ed3153"))
-		draw_rect(Rect2(-22, y + 2, 44.0 * hp / max_hp, 2), Color("#ff8b89"))
-		if armor > 0:
-			draw_rect(Rect2(-24, y-5, 48, 5), Color("#100e19"))
-			draw_rect(Rect2(-22, y-4, 44.0*armor/max_armor, 3), Color("#ffd172"))
 	for i: int in stones.size():
 		var angle: float = elapsed * 2.4 + TAU*i/stones.size()
 		BloodstonePickup.draw_crystal(self, Vector2(cos(angle)*26, -60+sin(angle)*9), 0.65)
+
+
+func _draw_health() -> void:
+	var head := rig.head_socket
+	if archetype != "nyxara" and (hp < max_hp or is_elite):
+		head.draw_rect(Rect2(-22, -10, 44, 7), Color("#140e1b"))
+		head.draw_rect(Rect2(-20, -9, 40.0 * _trail_hp / max_hp, 5), Color("#fff1da"))
+		head.draw_rect(Rect2(-20, -9, 40.0 * hp / max_hp, 5), Color("#ed3153"))
+		head.draw_rect(Rect2(-20, -9, 40.0 * hp / max_hp, 1.5), Color("#ff8b89"))
+		if armor > 0:
+			head.draw_rect(Rect2(-22, -14, 44, 4), Color("#100e19"))
+			head.draw_rect(Rect2(-20, -13, 40.0 * armor / max_armor, 2), Color("#ffd172"))
 	var index: int = 0
 	for id: String in statuses:
-		draw_circle(Vector2(-18 + index * 10, -rig.height - 25.0), 4, STATUS_COLORS[id], true, -1, true)
+		head.draw_circle(Vector2(-18 + index * 10, -20.0), 4, STATUS_COLORS[id], true, -1, true)
 		index += 1

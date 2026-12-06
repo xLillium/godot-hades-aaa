@@ -7,6 +7,8 @@ const TITLE: String = "Nyxara"
 const EPITHET: String = "The Obsidian Fury"
 const PHASE_ONE: Array[String] = ["fury_dash", "fan", "summon"]
 const PHASE_TWO: Array[String] = ["triple_dash", "spiral", "nova"]
+const PHASE_TWO_FILL := Color("#ff3868")
+const PHASE_TWO_EDGE := Color("#ffd67a")
 @export var transition_duration: float = 1.8
 @export var nova_radius: float = 375.0
 var phase: int = 1
@@ -30,6 +32,10 @@ func _minimum_health() -> int:
 	return ceili(max_hp * 0.5) if phase == 1 else 0
 
 
+func telegraph_color() -> Color:
+	return PHASE_TWO_FILL if phase == 2 else Color("#f07450")
+
+
 func _art_stance() -> String:
 	match mode:
 		"windup", "transition":
@@ -50,6 +56,10 @@ func _health_changed() -> void:
 		_cancel_warning()
 		invulnerable = true
 		clock = transition_duration
+		warning_edge = PHASE_TWO_EDGE
+		_nova_wave = StyxAttackWarning.paint(self, chamber, global_position, facing, StyxAttackWarning.Shape.DISC,
+				nova_radius * 0.60, 0.0, 0.0, PHASE_TWO_FILL, warning_edge)
+		_nova_wave.begin_nova_wave()
 		_pattern_index = 0
 		_chain_left = 0
 		impulse = Vector2.ZERO
@@ -64,7 +74,12 @@ func _health_changed() -> void:
 func _brain(dt: float) -> void:
 	match mode:
 		"transition":
+			if is_instance_valid(_nova_wave):
+				_nova_wave.charge(1.0 - clock / maxf(transition_duration, 0.001))
 			if clock <= 0.0:
+				if is_instance_valid(_nova_wave):
+					_nova_wave.impact()
+					_nova_wave = null
 				invulnerable = false
 				_choose_attack()
 		"spiral":

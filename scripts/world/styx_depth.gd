@@ -4,6 +4,7 @@ extends Node2D
 const PIGMENT := preload("res://scripts/world/depth_pigment.gdshader")
 var volcanic: bool
 var biome: String
+var room_index: int
 
 
 func _ready() -> void:
@@ -14,6 +15,7 @@ func _ready() -> void:
 	glaze.set_shader_parameter("molten", volcanic)
 	glaze.set_shader_parameter("elysium", biome == "sanctum")
 	glaze.set_shader_parameter("shore_extent", StyxChamberData.HALF * 11.0)
+	glaze.set_shader_parameter("slag_offset", Vector2(181, -327) if room_index == 3 else Vector2(-264, 92))
 	material = glaze
 
 

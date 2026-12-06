@@ -15,6 +15,7 @@ var portals: Array[Vector2] = []
 var doors: Array[ChamberInteractable] = []
 var traps: Array[TrapHazard] = []
 var pillars: Array[StyxPillar] = []
+var dialogue_overlay: Control
 var _floor_boundary: PackedVector2Array
 var _chasms: Array[PackedVector2Array] = []
 var _chasm_bounds: Array[Rect2] = []
@@ -25,6 +26,8 @@ func build(room_index: int) -> void:
 	index = room_index
 	biome_id = StyxChamberData.biome(index)
 	rows = StyxChamberData.LAYOUTS[index]
+	if biome_id == "asphodel":
+		rows = _space_volcanic_pillars(rows)
 	grid.region = Rect2i(0, 0, 11, 11)
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
 	grid.update()
@@ -115,6 +118,46 @@ func build(room_index: int) -> void:
 		_solid(PackedVector2Array([a, b, b+outward, a+outward]), 1)
 	if DisplayServer.get_name() != "headless":
 		_bake_chamber()
+	_bind_dialogue.call_deferred()
+
+
+func _space_volcanic_pillars(layout: Array) -> Array:
+	# The flame is part of the volcanic column painting. Reserve these tall
+	# silhouettes for the shoreline and leave both central combat lanes open.
+	var spaced := layout.duplicate()
+	var feet := PackedVector2Array()
+	for y: int in 11:
+		var row: String = layout[y]
+		for x: int in 11:
+			if row[x] != "#":
+				continue
+			var foot := StyxChamberData.project(x, y)
+			var clear := mini(mini(x, 10 - x), mini(y, 10 - y)) <= 1
+			for other: Vector2 in feet:
+				if ((foot - other) / Vector2(151, 213)).length_squared() < 1.0:
+					clear = false
+					break
+			if clear:
+				feet.append(foot)
+			else:
+				row[x] = "."
+		spaced[y] = row
+	return spaced
+
+
+func _bind_dialogue() -> void:
+	dialogue_overlay = get_node_or_null("../../UiRoot/DialogueOverlay") as Control
+	if dialogue_overlay != null:
+		dialogue_overlay.visibility_changed.connect(_refresh_dialogue_props)
+		_refresh_dialogue_props()
+
+
+func _refresh_dialogue_props() -> void:
+	for actor: Node in actors.get_children():
+		if actor is ChamberInteractable:
+			actor.queue_redraw()
+		elif actor is StyxPillar and biome_id == "hub":
+			actor.refresh_cover(0.0)
 
 
 func _bake_chamber() -> void:
@@ -134,6 +177,7 @@ func _bake_chamber() -> void:
 	painting.biome_id = biome_id
 	painting.rows = rows
 	painting.traps = traps
+	painting.chamber = self
 	painting.position = Vector2(PAINT_SIZE) * 0.5
 	painting.scale = Vector2.ONE / BAKE_WORLD_SCALE
 	bake.add_child(painting)

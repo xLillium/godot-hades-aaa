@@ -24,6 +24,8 @@ const ACTOR_INK := preload("res://scripts/entities/actor_ink.gdshader")
 static var _ink: ShaderMaterial
 var stature: float = 1.0
 var height: float = 112.0
+var head_socket: Node2D
+var _painted_head: Vector2
 var _rest_scale: float = 1.0
 var _rest_rim := 0.45
 var _dash_lift := 0.0
@@ -52,6 +54,16 @@ var windup_art: Texture2D
 var recover_art: Texture2D
 var impact_frames: int = 0
 var hit_recoil: float = 0.0
+var _impact_direction: Vector2
+var _flash_tween: Tween
+const ENEMY_FLASH_TIME := 0.075
+const RECOIL_TIME := 0.13
+# Horizontal head registration on the 256px rest/strike paintings.
+const HEAD_X := {
+	"cinder_skull": Vector2(77, 77), "shade_stalker": Vector2(103, 172),
+	"aegis_hoplite": Vector2(139, 137), "ashen_bombardier": Vector2(182, 182),
+	"wraith_weaver": Vector2(143, 111), "stygian_brute": Vector2(130, 168),
+}
 
 # Rear and leading sole contacts in the action paintings' original pixel coordinates.
 const ATTACK_FEET := {
@@ -67,7 +79,7 @@ const ATTACK_FEET := {
 func _ready() -> void:
 	_hovers = identity == "cinder_skull" or identity == "wraith_weaver"
 	stature = 1.75 if identity == "nyxara" else (1.3 if identity == "stygian_brute" else 1.0)
-	height = 142.0
+	height = 126.0
 	match identity:
 		"kaelen":
 			height = 152.0
@@ -79,15 +91,15 @@ func _ready() -> void:
 			dash_art = AssetRegistry.get_texture("sprites/hero_kaelen_dash.png")
 		"nyxara":
 			height = 285.0
-			_rest_rim = 0.60
-			_rim_color = Color("#df75ff")
+			_rest_rim = 0.85
+			_rim_color = Color("#f8c6ff")
 			strike_art = AssetRegistry.get_texture("sprites/boss_nyxara_attack.png")
 			windup_art = AssetRegistry.get_texture("sprites/boss_nyxara_whip_windup.png")
 		"cinder_skull":
-			height = 98.0
+			height = 82.0
 			_side_margin = 34
 		"stygian_brute":
-			height = 176.0
+			height = 158.0
 			_side_margin = 26
 		"shade_stalker":
 			_side_margin = 13
@@ -103,7 +115,7 @@ func _ready() -> void:
 	if identity in ["stygian_brute", "shade_stalker", "wraith_weaver", "aegis_hoplite"]:
 		strike_art = AssetRegistry.get_texture("sprites/enemy_%s_attack.png" % identity)
 	var radius := 44.0 if identity == "nyxara" else (30.0 if identity == "kaelen" else 24.0 * stature)
-	_shadow = StyxContactShadow.new(radius, identity == "nyxara")
+	_shadow = StyxContactShadow.new(radius)
 	add_child(_shadow)
 	var prefix: String = "hero" if identity == "kaelen" else ("boss" if identity == "nyxara" else "enemy")
 	rest_art = AssetRegistry.get_texture("sprites/%s_%s.png" % [prefix, identity])
@@ -115,13 +127,21 @@ func _ready() -> void:
 		sprite.material = _ink
 		sprite.set_instance_shader_parameter("rim_strength", _rest_rim)
 		sprite.set_instance_shader_parameter("rim_color", _rim_color)
+		sprite.set_instance_shader_parameter("enemy_flash", identity != "kaelen")
 		match identity:
 			"kaelen": sprite.modulate = Color(1.24, 1.20, 1.16)
 			"stygian_brute": sprite.modulate = Color(1.22, 1.18, 1.14)
-			"nyxara": sprite.modulate = Color(1.16, 1.12, 1.22)
+			"nyxara":
+				sprite.modulate = Color(1.24, 1.18, 1.32)
+				sprite.set_instance_shader_parameter("rim_floor", 0.84)
 		_set_art(rest_art)
 		add_child(sprite)
 		_ground_shadow(1.0)
+	if identity != "kaelen":
+		head_socket = Node2D.new()
+		add_child(head_socket)
+		head_socket.position = Vector2(0, -height)
+		_update_head_socket(1.0)
 
 
 func set_biome(biome: String) -> void:
@@ -170,6 +190,13 @@ func _set_art(art: Texture2D) -> void:
 				headroom = 55.0
 				pose_height *= 0.83
 	_rest_scale = pose_height / (art.get_height() - headroom - 10.0)
+	if HEAD_X.has(identity):
+		var columns: Vector2 = HEAD_X[identity]
+		var on_strike := art == strike_art
+		var head_y := headroom
+		if on_strike and identity in ["wraith_weaver", "stygian_brute"]:
+			head_y = 68.0 # The orb or raised axe extends above the crown.
+		_painted_head = Vector2(columns.y if on_strike else columns.x, head_y) - Vector2(art.get_width() * 0.5, art.get_height() - 10.0)
 	# Keep six texels beyond the ink for the rim kernel, and skip shading the
 	# wide transparent gutters around narrow figures in crowded encounters.
 	sprite.region_enabled = true
@@ -191,7 +218,7 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 	var changed_pose := winding != anticipation
 	strike = reach
 	anticipation = winding
-	if flash > 0.0:
+	if flash > 0.0 and identity == "kaelen":
 		flash = maxf(0.0, flash - delta * 13.0)
 		if sprite != null:
 			sprite.set_instance_shader_parameter("flash_amount", flash)
@@ -228,11 +255,13 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 			var planted := Vector2(side * lerpf(21.0, 35.0, strike), -4)
 			sprite.position = planted - (_lead_foot * Vector2(side, 1) * sprite.scale).rotated(sprite.rotation)
 		if hit_recoil > 0.0:
-			var kick := hit_recoil / 0.15
-			sprite.scale *= Vector2(1.0 + 0.15 * kick, 1.0 - 0.12 * kick)
-			sprite.rotation -= side * 0.10 * kick
+			var kick := hit_recoil / RECOIL_TIME
+			var squash := (0.15 * absf(_impact_direction.x) - 0.12 * absf(_impact_direction.y)) * kick
+			sprite.scale *= Vector2(1.0 + squash, 1.0 / (1.0 + squash))
+			sprite.rotation += _impact_direction.x * 0.14 * kick
 			hit_recoil = maxf(0.0, hit_recoil - delta)
 		_ground_shadow(side)
+		_update_head_socket(side)
 	else:
 		queue_redraw()
 
@@ -269,10 +298,28 @@ func _ground_shadow(side: float) -> void:
 	_shadow.modulate.a = 1.0 - 0.24 * _dash_lift
 
 
-func hit_flash() -> void:
-	flash = 0.65
+func _update_head_socket(side: float) -> void:
+	if head_socket != null and sprite != null and identity != "nyxara":
+		head_socket.position = sprite.transform * (_painted_head * Vector2(side, 1.0))
+
+
+func hit_flash(direction: Vector2 = Vector2.ZERO) -> void:
 	if identity != "kaelen":
-		hit_recoil = 0.15
+		hit_recoil = RECOIL_TIME
+		_impact_direction = -facing if direction.is_zero_approx() else direction.normalized()
+		if _flash_tween != null:
+			_flash_tween.kill()
+		_set_flash(1.0)
+		# Room hit-stop disables physics processing. Keep the 75ms flash clock
+		# running across those held poses, while respecting an actual menu pause.
+		_flash_tween = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_STOP)
+		_flash_tween.tween_method(_set_flash, 1.0, 0.0, ENEMY_FLASH_TIME)
+	else:
+		_set_flash(0.65)
+
+
+func _set_flash(amount: float) -> void:
+	flash = amount
 	if sprite != null:
 		sprite.set_instance_shader_parameter("flash_amount", flash)
 	else:

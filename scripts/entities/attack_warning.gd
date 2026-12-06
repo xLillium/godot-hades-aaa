@@ -5,24 +5,26 @@ extends MeshInstance2D
 enum Shape { DISC, CONE, LANE, PLATE }
 const MAX_OPACITY := 0.52
 const ORIGIN_RADIUS := 26.0
+const DEFAULT_EDGE := Color("#fff0c2")
 var _ink: ShaderMaterial
 const FLOOR_RUNE := preload("res://scripts/entities/floor_rune.gdshader")
 var _room: ChamberBuilder
 var _bounds: Rect2
+var _source_offset := Vector2.ZERO
 
 
-static func paint(host: Node2D, room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color) -> StyxAttackWarning:
+static func paint(host: Node2D, room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color, edge: Color = DEFAULT_EDGE) -> StyxAttackWarning:
 	var warning := StyxAttackWarning.new()
 	if is_instance_valid(room) and is_instance_valid(room.warning_layer):
 		room.warning_layer.add_child(warning)
 	else:
 		host.get_parent().add_child(warning)
 		warning.self_modulate.a = MAX_OPACITY
-	warning.setup(room, origin, heading, shape, reach, half_width, arc, tint)
+	warning.setup(room, origin, heading, shape, reach, half_width, arc, tint, edge)
 	return warning
 
 
-func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color) -> void:
+func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape, reach: float, half_width: float, arc: float, tint: Color, edge: Color = DEFAULT_EDGE) -> void:
 	_room = room
 	z_as_relative = false
 	z_index = 2
@@ -46,6 +48,7 @@ func setup(room: ChamberBuilder, origin: Vector2, heading: Vector2, shape: Shape
 	_ink.set_shader_parameter("half_width", half_width)
 	_ink.set_shader_parameter("cone_normal", Vector2(-sin(half_arc), cos(half_arc)))
 	_ink.set_shader_parameter("pigment", tint)
+	_ink.set_shader_parameter("leading_color", edge)
 	_ink.set_shader_parameter("origin_radius", ORIGIN_RADIUS)
 	charge(0.0)
 	_build_surface()
@@ -57,8 +60,29 @@ func follow_origin(at: Vector2) -> void:
 		_build_surface()
 
 
+## A mortar locks its impact disc to the target, but launches from a different
+## flagstone. Both marks share the same clipped floor mesh during the windup.
+func follow_caster(at: Vector2, heading: Vector2) -> void:
+	var local := to_local(at)
+	if _source_offset.distance_squared_to(local) < 0.01:
+		return
+	_source_offset = local
+	_ink.set_shader_parameter("source_offset", local)
+	_ink.set_shader_parameter("source_axis", heading)
+	_build_surface()
+
+
+func release_caster() -> void:
+	_source_offset = Vector2.ZERO
+	_ink.set_shader_parameter("mark_origin", false)
+	_build_surface()
+
+
 func _build_surface() -> void:
-	var quad := PackedVector2Array([_bounds.position, Vector2(_bounds.end.x, _bounds.position.y), _bounds.end, Vector2(_bounds.position.x, _bounds.end.y)])
+	var bounds := _bounds
+	if not _source_offset.is_zero_approx():
+		bounds = bounds.merge(Rect2(_source_offset - Vector2.ONE * ORIGIN_RADIUS, Vector2.ONE * ORIGIN_RADIUS * 2.0))
+	var quad := PackedVector2Array([bounds.position, Vector2(bounds.end.x, bounds.position.y), bounds.end, Vector2(bounds.position.x, bounds.end.y)])
 	var patches: Array[PackedVector2Array] = []
 	if is_instance_valid(_room):
 		var local_from_room := global_transform.affine_inverse() * _room.global_transform

@@ -5,6 +5,7 @@ extends Node2D
 var index: int
 var rows: Array
 var traps: Array[TrapHazard]
+var chamber: ChamberBuilder
 var paving: Texture2D
 var biome_id := "tartarus"
 var volcanic: bool
@@ -22,6 +23,7 @@ func _ready() -> void:
 	var depth := StyxDepth.new()
 	depth.volcanic = volcanic
 	depth.biome = biome_id
+	depth.room_index = index
 	add_child(depth)
 	_plan_lighting()
 	# This additive pass lives and dies with the one-shot chamber bake.
@@ -36,6 +38,8 @@ func _draw() -> void:
 		return
 	_floor_rng.seed = 1909 + index * 127
 	_backdrop()
+	if volcanic or biome_id == "sanctum":
+		_peripheral_shade()
 	# Floor slabs mask the ends of the descending masonry at each cutaway.
 	for y: int in 11:
 		for x: int in 11:
@@ -68,6 +72,8 @@ func _draw() -> void:
 			_rune_medallion(stone, 50.0 if i == 0 else 37.0)
 	elif ceremonial:
 		_mosaic(StyxChamberData.project(5, 5), 240.0)
+	if biome_id in ["tartarus", "fury", "sanctum"]:
+		_floor_wear()
 	if biome_id == "sanctum":
 		_wash(Vector2(-318, 156), Vector2(590, 242), Color("#206d663d"), -0.39)
 		_wash(Vector2(111, -115), Vector2(936, 126), Color("#ffe4a648"), -0.57)
@@ -97,6 +103,49 @@ func _wash(at: Vector2, size_px: Vector2, tint: Color, angle: float = 0.0) -> vo
 	draw_set_transform(at, angle, Vector2.ONE)
 	draw_texture_rect(FxMaterials.soft_dot_texture(), Rect2(-size_px * 0.5, size_px), false, tint)
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+
+
+func _peripheral_shade() -> void:
+	# These contours are outside the combat platform and include the distant arcades.
+	var opacity := 0.32 if volcanic else 0.25
+	var inner := ChamberBuilder.diamond(Vector2.ZERO, 11.0)
+	var previous := Color(Color.BLACK, 0.0)
+	for spread: float in [1.18, 1.42, 1.74, 2.0, 4.0]:
+		var outer := ChamberBuilder.diamond(Vector2.ZERO, 11.0 * spread)
+		# The bake stores sRGB pigment. Convert the desired linear attenuation
+		# to a blend weight before the HDR canvas samples the finished painting.
+		var transmission := 1.0 - opacity * smoothstep(1.10, 2.0, spread)
+		var shade := Color(Color.BLACK, 1.0 - pow(transmission, 1.0 / 2.2))
+		for i: int in 4:
+			var j := (i + 1) % 4
+			draw_polygon(PackedVector2Array([inner[i], inner[j], outer[j], outer[i]]),
+					PackedColorArray([previous, previous, shade, shade]))
+		inner = outer
+		previous = shade
+
+
+func _floor_wear() -> void:
+	# Broken drags of soot, old blood and damp. Clip each brush imprint so the
+	# stain can span several flags without painting over water or the cliff.
+	var sites := PackedVector2Array([Vector2(-321, -86), Vector2(210, 172),
+			Vector2(340, -99), Vector2(-99, 246)])
+	var pigments := PackedColorArray([Color("#373b3a38"), Color("#60333c42"),
+			Color("#474a3c36"), Color("#55433932")])
+	var brush := FxMaterials.soft_dot_texture()
+	for i: int in sites.size():
+		var center := _nearest_glyph(sites[i], ".")
+		var angle := -0.39 if i % 2 == 0 else 0.42
+		for dab: int in 7:
+			var extent := Vector2(196, 74) * (1.0 - dab * 0.115)
+			var offset := Vector2(27.0 * dab - 41.0, _floor_rng.randf_range(-25, 22))
+			var frame := Transform2D(angle, center + offset.rotated(angle))
+			var quad := PackedVector2Array([-extent, Vector2(extent.x, -extent.y), extent, Vector2(-extent.x, extent.y)])
+			var local := frame.affine_inverse()
+			for patch: PackedVector2Array in chamber.clip_ground_area(frame * quad):
+				var uv := PackedVector2Array()
+				for vertex: Vector2 in patch:
+					uv.append((local * vertex) / (extent * 2.0) + Vector2(0.5, 0.5))
+				draw_polygon(patch, PackedColorArray([pigments[i]]), uv, brush)
 
 
 func _foreground_pier(at: Vector2, width: float) -> void:
@@ -458,24 +507,21 @@ func _mirror_carpet() -> void:
 
 
 func _rune_medallion(p: Vector2, radius: float) -> void:
-	draw_texture_rect(FxMaterials.soft_dot_texture(), Rect2(p-Vector2(94,53), Vector2(188,106)), false, Color("#5ce8b04a"))
 	draw_set_transform(p, 0, Vector2(1, 0.53))
-	draw_circle(Vector2.ZERO, radius, Color("#243b3d"), true, -1, true)
-	draw_arc(Vector2.ZERO, radius-2, 0, TAU, 48, Color("#a1c7a2"), 2.5, true)
-	draw_arc(Vector2.ZERO, radius*0.71, 0, TAU, 40, Color("#63e4b7"), 2, true)
+	draw_circle(Vector2.ZERO, radius, Color("#3d4c4733"), true, -1, true)
 	for k: int in 12:
 		var ray := Vector2.from_angle(k * TAU / 12)
 		var tip := ray * radius * 0.88
-		draw_polyline(PackedVector2Array([tip-ray*4, tip, tip+ray.orthogonal()*3, tip+ray.orthogonal()*3-ray*4]), Color("#a1d5af"), 1.6)
+		draw_polyline(PackedVector2Array([tip-ray*4, tip, tip+ray.orthogonal()*3, tip+ray.orthogonal()*3-ray*4]), Color("#8d99887a"), 1.6)
 	var glyph := PackedVector2Array([Vector2(-0.49,0.22), Vector2(-0.05,-0.5), Vector2(-0.17,0.04), Vector2(0.13,-0.03), Vector2(0.01,0.54), Vector2(0.48,-0.21)])
 	for i: int in glyph.size():
 		glyph[i] *= radius
-	draw_polyline(glyph, Color("#44bb8c"), 6, true)
-	draw_polyline(glyph, Color("#c2ffe2"), 2.2, true)
+	draw_polyline(glyph, Color("#32433f99"), 4, true)
+	draw_polyline(glyph, Color("#a9b29b8c"), 1.6, true)
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 	var crack := PackedVector2Array([p+Vector2(radius*0.5,4), p+Vector2(radius*0.8,8), p+Vector2(radius,6), p+Vector2(radius+11,13)])
 	draw_polyline(crack, Color("#193735"), 4)
-	draw_polyline(crack, Color("#93eec8"), 1.4)
+	draw_polyline(crack, Color("#969e8990"), 1.4)
 
 
 func _scatter_relics() -> void:
@@ -625,13 +671,13 @@ func _basalt_coast(near_bank: bool) -> void:
 			draw_texture_rect(cliff, Rect2(-width * 0.5, -height_px, width, height_px), false, tint)
 			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 			distance += width * _floor_rng.randf_range(0.35, 0.51)
-		if side != 3:
-			var anchor := a.lerp(b, [0.63, 0.70, 0.62][side]) + out * (76 if front else 56)
-			var extent := Vector2.ONE * (262.0 if side == 0 else (210.0 if side == 1 else 286.0))
-			if front:
-				anchor.y += extent.y * 0.41
-			_wash(anchor, extent * Vector2(1.16, 0.43), Color("#ffbe548c"))
-			draw_set_transform(anchor, -0.035 if side == 1 else 0.02, Vector2(-1 if side == 2 else 1, 1))
+		if not front or side == 2:
+			# The western shoulder leaves the entry lane and the lower HUD clear.
+			var berth := 0.78 if front else (0.63 if side == 0 else 0.40)
+			var anchor := a.lerp(b, berth) + out * (43.0 if front else 54.0)
+			var extent := Vector2.ONE * (170.0 if front else (225.0 if side == 0 else 158.0))
+			_wash(anchor, extent * Vector2(1.04, 0.33), Color("#d881474d"))
+			draw_set_transform(anchor, -0.035 if front else 0.02, Vector2(-1 if side == 2 else 1, 1))
 			draw_texture_rect(ribs, Rect2(-extent * Vector2(0.5, 0.97), extent), false)
 			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 
@@ -665,6 +711,11 @@ func _wall(x: int, y: int, p: Vector2) -> void:
 
 func _wall_segment(a: Vector2, b: Vector2, n: int) -> void:
 	var up: Vector2 = Vector2(0, -94)
+	var inward := Vector2.DOWN * 36.0
+	var occlusion := Color("#17202799")
+	var clear := Color(occlusion, 0.0)
+	draw_polygon(PackedVector2Array([a, b, b + inward, a + inward]),
+			PackedColorArray([occlusion, occlusion, clear, clear]))
 	if biome_id == "sanctum":
 		_marble_parapet(a + up, b + up, -up)
 		return
@@ -782,42 +833,20 @@ func _chasm(x: int, y: int, p: Vector2) -> void:
 
 func _mosaic(p: Vector2, r: float) -> void:
 	var sanctum := biome_id == "sanctum"
-	var ground := Color("#a7bfad") if sanctum else Color("#6f7b84")
-	var gold := Color("#d6c89a") if sanctum else Color("#9f7fd4")
-	var inlay := Color("#f3dfa7") if sanctum else Color("#c3a4ee")
-	var gilt := Color("#e6c373")
-	var ink := ground.darkened(0.23)
-	if not sanctum:
-		_wash(p, Vector2(r * 3.18, r * 2.12), Color("#a878ff38"))
+	# Incise the motif into the existing flags. The pavement remains visible
+	# between feathers and through the worn high spots of the carving.
+	var ground := Color("#89998b") if sanctum else Color("#93a097")
+	var ink := Color(ground.darkened(0.42), 0.56)
+	var relief := Color(ground.lightened(0.32), 0.48)
 	draw_set_transform(p, -0.02, Vector2(1, 0.60))
-	draw_circle(Vector2.ZERO, r, ground, true, -1, true)
-	if not sanctum:
-		# A broad fall of skylight exposes the marble beneath the folded dark wing.
-		var polish := FxMaterials.soft_dot_texture()
-		draw_texture_rect(polish, Rect2(-r*1.38, -r*1.68, r*2.7, r*3.0), false, Color("#dfd5f1bd"))
-	draw_arc(Vector2.ZERO, r-1, 0, TAU, 120, gilt, 2.6, true)
-	draw_arc(Vector2.ZERO, r*0.83, 0, TAU, 96, inlay, 3, true)
 	for i: int in 32:
-		var d: Vector2 = Vector2.from_angle(TAU*i/32.0)
-		var next: Vector2 = d.rotated(TAU/32.0)
-		var tessera := ground.lerp(gold, 0.47 + 0.22 * sin(i*2.7))
-		draw_colored_polygon(PackedVector2Array([d*r*0.84, next*r*0.84, next*(r-5), d*(r-5)]), tessera)
-		draw_line(d*r*0.83, d*(r-3), ink, 2, true)
-		if i%2 == 0:
-			draw_line(d*r*0.92, d.rotated(0.075)*r*0.94, gilt, 2.2, true)
-	draw_arc(Vector2.ZERO, r*0.81, 0, TAU, 82, gold, 3, true)
-	if ceremonial:
-		for band: int in 4:
-			var inner := r * (0.25 + 0.125 * band)
-			draw_arc(Vector2.ZERO, inner, 0, TAU, 88, Color(inlay, 0.68), 2.0, true)
-			for k: int in 32:
-				var spoke := Vector2.from_angle(TAU * (k + (band % 2)*0.5) / 32.0)
-				draw_line(spoke*inner, spoke*(inner+r*0.11), Color(ink, 0.39), 1.3, true)
-		for k: int in 40:
-			var d := Vector2.from_angle(TAU * k / 40.0)
-			var tangent := d.orthogonal()
-			var center := d * r * 0.74
-			draw_colored_polygon(PackedVector2Array([center, center-d*r*0.08+tangent*r*0.045, center+tangent*r*0.091]), Color(gold, 0.75))
+		if i % 7 in [0, 3]:
+			continue
+		var d := Vector2.from_angle(TAU * i / 32.0)
+		var next := d.rotated(0.12)
+		var tessera := PackedVector2Array([d*r*0.84, next*r*0.84, next*r*0.91, d*r*0.91])
+		draw_colored_polygon(tessera, Color(ground, 0.18))
+		draw_line(tessera[0], tessera[3], ink, 1.4, true)
 	for side: int in [-1, 1]:
 		var points: PackedVector2Array = PackedVector2Array([Vector2(0, 0.16), Vector2(0.22, -0.15), Vector2(0.96, -0.57), Vector2(0.76, -0.18), Vector2(0.58, -0.15), Vector2(0.75, -0.09), Vector2(0.49, 0.14), Vector2(0.28, 0.12), Vector2(0.46, 0.22), Vector2(0.2, 0.38), Vector2(0.03, 0.27)])
 		for i: int in points.size():
@@ -825,7 +854,7 @@ func _mosaic(p: Vector2, r: float) -> void:
 		var enamel := PackedColorArray()
 		for vertex: Vector2 in points:
 			var light := clampf(0.52 - vertex.y/r*0.52 + vertex.x/r*0.18, 0.0, 1.0)
-			enamel.append(gold.lerp(inlay, light))
+			enamel.append(Color(ground, 0.31).lerp(relief, light))
 		draw_polygon(points, enamel)
 		points.append(points[0])
 		draw_polyline(points, ink, 2, true)
@@ -834,23 +863,12 @@ func _mosaic(p: Vector2, r: float) -> void:
 			var start: Vector2 = Vector2(side*(0.09+0.46*u), 0.14-0.37*u)*r
 			var tip: Vector2 = start + Vector2(side*(0.14+0.23*u), -0.2-0.11*u)*r
 			var feather: PackedVector2Array = PackedVector2Array([start, tip, start+Vector2(side*0.085, -0.015)*r])
-			draw_colored_polygon(feather, gold.darkened(0.12))
-			draw_line(start, tip, gilt, 1.8, true)
+			draw_colored_polygon(feather, Color(ground, 0.38))
+			draw_line(start, tip, relief, 1.5, true)
 			for j: int in range(1, 5):
 				var joint := start.lerp(tip, j*0.18)
 				draw_line(joint, joint+Vector2(side*r*0.028, r*0.015), Color(ink,0.51), 1.4, true)
-	draw_colored_polygon(PackedVector2Array([Vector2(0, -0.66)*r, Vector2(0.12, -0.26)*r, Vector2(0, 0.60)*r, Vector2(-0.12, -0.26)*r]), inlay)
-	# A translucent layer of the underlying paving breaks up the pigment on the wings.
-	var disk := PackedVector2Array()
-	var grain_uv := PackedVector2Array()
-	for i: int in 80:
-		var point := Vector2.from_angle(i * TAU / 80.0) * (r - 2.0)
-		disk.append(point)
-		var world_point := p + (point * Vector2(1.0, 0.60)).rotated(-0.02)
-		grain_uv.append(_marble_uv(world_point))
-	var marble := AssetRegistry.get_texture("tiles/tile_sanctum_marble.png")
-	draw_polygon(disk, PackedColorArray([Color(1, 0.98, 0.94, 0.23)]), grain_uv, marble)
-	draw_arc(Vector2.ZERO, r + 1.0, 0.11, PI - 0.24, 46, Color("#c0ad996b"), 2.1, true)
+	draw_colored_polygon(PackedVector2Array([Vector2(0, -0.66)*r, Vector2(0.12, -0.26)*r, Vector2(0, 0.60)*r, Vector2(-0.12, -0.26)*r]), relief)
 	# Carry slab joints across the carved wings and the central boss of the seal.
 	var axis := Vector2(1.0, -0.84).normalized()
 	var normal := axis.orthogonal()
@@ -860,7 +878,7 @@ func _mosaic(p: Vector2, r: float) -> void:
 		var start := offset - axis * half_chord
 		var end := offset + axis * half_chord
 		draw_line(start, end, Color(ink, 0.53), 1.8, true)
-		draw_line(start + normal * 1.6, end + normal * 1.6, Color(inlay, 0.36), 1.2, true)
+		draw_line(start + normal * 1.6, end + normal * 1.6, Color(relief, 0.31), 1.2, true)
 		for j: int in 3:
 			var joint := start.lerp(end, (j + (0.26 if row % 2 == 0 else 0.64)) / 3.0)
 			var lip := joint + normal * r * 0.29
