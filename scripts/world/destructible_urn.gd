@@ -1,16 +1,30 @@
 class_name DestructibleUrn
 extends Area2D
 
+const INK := Color("#101619")
+## The marble amphora is tessellated once and shared: one triangle batch per urn, then its ink.
+static var _marble_points := PackedVector2Array()
+static var _marble_colors := PackedColorArray()
+static var _marble_indices := PackedInt32Array()
+static var _marble_hull := PackedVector2Array()
+static var _marble_handle_ink := PackedVector2Array()
+
 var broken: bool = false
 var age: float = 0.0
 var pieces: Array[Vector2] = []
 var healing: bool = false
 var pottery: Texture2D
 var sanctum: bool = false
+var _shadow: StyxContactShadow
 
 
 func _ready() -> void:
-	add_child(StyxContactShadow.new(20.0))
+	_shadow = StyxContactShadow.new(26.0 if sanctum else 20.0)
+	if sanctum:
+		# Pale marble needs a dense, wide umbra or it floats on the floor.
+		_shadow.self_modulate = Color("#010507")
+		(_shadow.get_node("ContactCore") as Sprite2D).scale = Vector2(0.84, 0.88)
+	add_child(_shadow)
 	if not sanctum:
 		pottery = AssetRegistry.get_texture("sprites/prop_urn_cluster.png")
 	collision_layer = 64
@@ -29,6 +43,8 @@ func shatter() -> void:
 		return
 	broken = true
 	remove_from_group("urns")
+	if sanctum:
+		_shadow.scale *= 20.0 / 26.0
 	healing = RunManager.rng.randf() < 0.24
 	for i: int in 9:
 		pieces.append(Vector2.from_angle(i*2.39)*RunManager.rng.randf_range(42, 112))
@@ -85,20 +101,60 @@ func _draw() -> void:
 
 
 func _marble_urn() -> void:
-	var gold := Color("#cda859")
-	var sage := Color("#829c89")
-	for side: int in [-1, 1]:
-		draw_arc(Vector2(side*12,-32), 7, 0, TAU, 20, sage, 4.0, true)
-		draw_arc(Vector2(side*12,-32), 7, PI, TAU, 12, gold, 2, true)
+	if _marble_points.is_empty():
+		_build_marble_urn()
+	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _marble_indices, _marble_points, _marble_colors)
+	draw_multiline(_marble_handle_ink, INK, 1.4, true)
+	draw_polyline(_marble_hull, INK, 2.2, true)
+
+
+static func _build_marble_urn() -> void:
+	var gold := Color("#c49c4c")
+	var sage := Color("#708a79")
 	var body := PackedVector2Array([Vector2(-10,-47),Vector2(10,-47),Vector2(6,-40),
 			Vector2(15,-32),Vector2(17,-24),Vector2(13,-15),Vector2(4,-6),Vector2(7,-2),
 			Vector2(-7,-2),Vector2(-4,-6),Vector2(-13,-15),Vector2(-17,-24),Vector2(-15,-32),Vector2(-6,-40)])
+	for side: int in [-1, 1]:
+		var hub := Vector2(side * 12, -32)
+		_add_band(hub, 3.8, 10.0, 0.0, TAU, 20, INK)
+		_add_band(hub, 5.0, 8.8, 0.0, TAU, 20, sage)
+		_add_band(hub, 6.0, 8.0, PI, TAU, 10, gold)
+		# Antialias only the part of each handle that breaks the silhouette.
+		for i: int in 20:
+			var a := hub + Vector2.from_angle(TAU * i / 20.0) * 10.0
+			var b := hub + Vector2.from_angle(TAU * (i + 1) / 20.0) * 10.0
+			if not Geometry2D.is_point_in_polygon(a.lerp(b, 0.5), body):
+				_marble_handle_ink.append(a)
+				_marble_handle_ink.append(b)
 	var glaze := PackedColorArray()
 	for point: Vector2 in body:
-		glaze.append(sage.lerp(Color("#fff0cc"), clampf(0.65+point.x*0.027,0,1)))
-	draw_polygon(body, glaze)
-	draw_line(Vector2(-10,-47), Vector2(10,-47), gold, 3.0, true)
-	draw_arc(Vector2(0,-35), 16, 0.38, PI-0.38, 18, gold, 2, true)
+		var lit := sage.lerp(Color("#e9d8b0"), clampf(0.62 + point.x * 0.030, 0.0, 1.0))
+		# The belly turns away from the sky toward its foot.
+		glaze.append(lit.darkened(0.36 * smoothstep(-24.0, -3.0, point.y)))
+	_add_shape(body, glaze)
+	_add_shape(PackedVector2Array([Vector2(-9.4,-46.2),Vector2(9.4,-46.2),Vector2(7.6,-43.4),Vector2(-7.6,-43.4)]),
+			PackedColorArray([gold, gold, gold, gold]))
+	_add_band(Vector2(0, -35), 15.0, 17.0, 0.38, PI - 0.38, 14, gold)
+	var laurel := Color("#4f7d68")
 	for j: int in 5:
-		var leaf := Vector2(-10+j*4, -26+sin(j*PI/4)*3.0)
-		draw_colored_polygon(PackedVector2Array([leaf,leaf+Vector2(1,-5),leaf+Vector2(5,-6),leaf+Vector2(4,-2)]), Color("#62917c"))
+		var leaf := Vector2(-10 + j * 4, -26 + sin(j * PI / 4.0) * 3.0)
+		_add_shape(PackedVector2Array([leaf, leaf + Vector2(1,-5), leaf + Vector2(5,-6), leaf + Vector2(4,-2)]),
+				PackedColorArray([laurel, laurel, laurel, laurel]))
+	_marble_hull = body.duplicate()
+	_marble_hull.append(body[0])
+
+
+static func _add_shape(points: PackedVector2Array, colors: PackedColorArray) -> void:
+	var first := _marble_points.size()
+	for corner: int in Geometry2D.triangulate_polygon(points):
+		_marble_indices.append(first + corner)
+	_marble_points.append_array(points)
+	_marble_colors.append_array(colors)
+
+
+static func _add_band(hub: Vector2, inner: float, outer: float, from: float, to: float, steps: int, tint: Color) -> void:
+	for i: int in steps:
+		var a := Vector2.from_angle(lerpf(from, to, float(i) / steps))
+		var b := Vector2.from_angle(lerpf(from, to, float(i + 1) / steps))
+		_add_shape(PackedVector2Array([hub + a * outer, hub + b * outer, hub + b * inner, hub + a * inner]),
+				PackedColorArray([tint, tint, tint, tint]))
