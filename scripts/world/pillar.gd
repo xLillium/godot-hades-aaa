@@ -24,12 +24,14 @@ func _ready() -> void:
 	match biome_id:
 		"asphodel":
 			stone_art = AssetRegistry.get_texture("sprites/prop_pillar_asphodel.png")
-		"hub", "sanctum":
+		"hub":
 			stone_art = AssetRegistry.get_texture("sprites/prop_pillar_sanctum.png")
+		"sanctum":
+			stone_art = AssetRegistry.get_texture("sprites/prop_sanctum_parapet.png")
 		_:
 			stone_art = AssetRegistry.get_texture("sprites/prop_pillar_tartarus.png")
 	var variation := fposmod(position.x * 0.013 + position.y * 0.007, 1.0)
-	bronze_art = AssetRegistry.get_texture("sprites/prop_brazier.png")
+	bronze_art = AssetRegistry.get_texture("sprites/prop_sanctum_brazier.png" if biome_id == "sanctum" else "sprites/prop_brazier.png")
 	collision_layer = 1
 	collision_mask = 0
 	disable_mode = CollisionObject2D.DISABLE_MODE_KEEP_ACTIVE
@@ -44,14 +46,18 @@ func _ready() -> void:
 		var extent := Vector2(150, 214)
 		if biome_id == "asphodel":
 			extent = Vector2(141, 212)
-		elif biome_id in ["hub", "sanctum"]:
+		elif biome_id == "sanctum":
+			extent = Vector2(238, 238)
+		elif biome_id == "hub":
 			extent = Vector2(163, 244)
 		stone = _art_sprite(stone_art, extent, Vector2(0, 22))
 		stone.scale *= lerpf(0.94, 1.06, variation)
 		stone.flip_h = sin(position.x + position.y) < 0
 		stone.self_modulate = stone_tint
-	if brazier and biome_id in ["tartarus", "fury", "hub"] and bronze_art != null:
+	if brazier and biome_id != "asphodel" and bronze_art != null:
 		var extent := Vector2(60, 83) if biome_id == "hub" else Vector2(40, 55)
+		if biome_id == "sanctum":
+			extent = Vector2(91, 91)
 		bronze = _art_sprite(bronze_art, extent, BRAZIER_FOOT)
 	set_physics_process(false)
 

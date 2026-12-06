@@ -30,9 +30,15 @@ func _minimum_health() -> int:
 
 
 func _art_stance() -> String:
-	var casting := mode in ["windup", "lunge", "spiral", "nova", "transition"]
-	var whip_follow_through := mode == "recover" and pattern == "fan" and clock > 0.62
-	return "strike" if casting or whip_follow_through else ""
+	match mode:
+		"windup", "transition":
+			return "windup"
+		"lunge", "spiral", "nova":
+			return "strike"
+		"recover":
+			if pattern == "fan" and clock > 0.62:
+				return "strike"
+	return ""
 
 
 func _health_changed() -> void:
@@ -51,7 +57,6 @@ func _health_changed() -> void:
 		EventBus.sfx_requested.emit("boss_phase", global_position, 0.0)
 		EventBus.boss_phase_changed.emit(phase, TITLE)
 		EventBus.music_state_requested.emit("boss_p2")
-		CombatProjectile.show_ring(get_parent(), global_position, 360, Color("#d97bff"))
 	EventBus.boss_health_changed.emit(hp, max_hp, phase)
 
 
@@ -133,10 +138,7 @@ func get_state_snapshot() -> Dictionary:
 
 func _draw() -> void:
 	super._draw()
-	if mode == "transition":
-		draw_circle(Vector2(0, -64), 94, Color("#b46eff42"), true, -1, true)
-		draw_arc(Vector2(0, -64), 94, elapsed*3, elapsed*3+TAU-0.18, 64, Color("#edb6ff"), 4, true)
-	elif mode == "nova":
+	if mode == "nova":
 		var r: float = maxf(2.0, _nova_time * nova_radius)
 		_ground_ring(to_local(_nova_center), r, Color("#ad45ef77"), 9)
 		_ground_ring(to_local(_nova_center), r, Color("#ffe1ff"), 2.4)
