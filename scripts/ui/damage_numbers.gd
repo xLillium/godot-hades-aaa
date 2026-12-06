@@ -43,7 +43,7 @@ extends Control
 ##   and sprite, so a popup can never be clipped by scenery.
 
 const POOL_SIZE: int = 64
-const LIFETIME: float = 0.95
+const LIFETIME: float = 0.58
 const COALESCE_WINDOW: float = 0.09
 const COALESCE_RADIUS: float = 70.0
 const MIN_TOP_Y: float = 185.0
@@ -65,8 +65,8 @@ const NORMAL_IVORY: Color = Color(1.0, 0.965, 0.878, 1.0) # #fff6e0
 const SHADOW_OFFSET: Vector2 = Vector2(2.5, 4.0)
 const SHADOW_ALPHA: float = 0.55
 const BIG_KINDS: Array[String] = ["crit", "doom", "wall_slam", "backstab"]
-const OUTLINE_PX: int = 13 # ~6.5px crisp black ink each side of the number glyphs
-const TAG_OUTLINE_PX: int = 12 # ~6px each side of the CRIT! / BACKSTAB! tag glyphs
+const OUTLINE_PX: int = 16 # ~8px crisp black ink each side of the number glyphs
+const TAG_OUTLINE_PX: int = 14 # ~7px each side of the CRIT! / BACKSTAB! tag glyphs
 const TAG_FS: int = 24
 const INK_BLACK: Color = Color(0.031, 0.024, 0.047, 1.0) # #08060c
 ## Head anchor: popups sit this far above the struck target's sprite top.
@@ -736,12 +736,12 @@ func _draw() -> void:
 
 
 func _draw_popup(i: int, age: float, outline_pass: bool) -> void:
-	# Punchy pop: overshoot scale then settle (re-pops on coalesce), fade the last 35%.
+	# Punchy pop: overshoot scale then settle (re-pops on coalesce), finish the fade in 120 ms.
 	var pop: float = 1.0
 	if age < 0.1:
 		pop = lerpf(1.7, 1.0, age / 0.1)
 	pop = maxf(pop, 1.0 + 0.35 * _bump[i])
-	var fade: float = clampf((LIFETIME - age) / (LIFETIME * 0.35), 0.0, 1.0)
+	var fade: float = smoothstep(0.0, 0.12, LIFETIME - age)
 	var p: Vector2 = _base[i] + _push[i] - Vector2(0.0, _rise(age))
 	var origin: Vector2 = p
 	if pop > 1.001:

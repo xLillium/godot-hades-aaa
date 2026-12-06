@@ -1,6 +1,33 @@
 class_name PlayerController
 extends CharacterBody2D
 
+## Sample each authored segment against the physical swing clock. The rig's
+## breathing, cloth, hit recoil and transforms still advance in real seconds.
+class PlayerRig extends StyxActorRig:
+	var segment_seconds := 0.0
+	var segment_elapsed := 0.0
+
+	func _advance_clip(delta: float, speed: float) -> void:
+		if segment_seconds <= 0.0 or _want_sub.is_empty() or not _clips.has(_want_clip):
+			super._advance_clip(delta, speed)
+			return
+		var clip: Dictionary = _clips[_want_clip]
+		var segments: Vector2i = clip["segs"]
+		var frames: Array = clip["frames"]
+		var cells := segments.x
+		if _want_sub == "strike":
+			cells = segments.y
+		elif _want_sub == "recover":
+			cells = frames.size() - segments.x - segments.y
+		var target_frame := clampf(segment_elapsed / segment_seconds, 0.0, 1.0) * maxi(1, cells)
+		var previous := _seg_phase if _clip_name == _want_clip and _subphase == _want_sub else 0.0
+		super._advance_clip(maxf(0.0, target_frame - previous) / float(clip["fps"]), speed)
+
+	# World-space sprint samples and the wind ribbon are both pooled by VfxManager.
+	func _step_trail(_delta: float) -> void:
+		pass
+
+
 @export var config: CombatConfig
 @export var minor_call_damage: int = 72
 @export var greater_call_damage: int = 190
@@ -20,7 +47,7 @@ var bloodstones: int = 1
 var wrath: float = 0.0
 var dash_charges: int = 2
 var max_charges: int = 2
-var rig: StyxActorRig
+var rig: PlayerRig
 const FOOT_SORT_BIAS := Vector2(0, 6)
 var _scripted: bool = false
 var _move_input: Vector2
@@ -40,7 +67,6 @@ var _thrust_carry: Vector2
 var _landing_offset: Vector2
 var _hold := CombatConfig.ImpactHold.new()
 var _multi_frame_rig: bool
-var _weapon_tip: Node2D
 var _actor_root: Node
 var _interactables: Array[ChamberInteractable] = []
 var _urns: Array[DestructibleUrn] = []
@@ -91,12 +117,11 @@ func _ready() -> void:
 	var sort_anchor := Node2D.new()
 	sort_anchor.position = FOOT_SORT_BIAS
 	add_child(sort_anchor)
-	rig = StyxActorRig.new()
+	rig = PlayerRig.new()
 	rig.identity = "kaelen"
 	rig.position = -FOOT_SORT_BIAS
 	sort_anchor.add_child(rig)
 	_multi_frame_rig = rig.has_method("get_animation_telemetry")
-	_weapon_tip = rig.get_node_or_null("WeaponTip") as Node2D
 	_sight.collision_mask = 1
 	_refresh_room_lighting()
 	max_charges = SaveManager.get_dash_charge_count()
@@ -113,8 +138,14 @@ func publish_meters() -> void:
 	EventBus.player_health_changed.emit(RunManager.current_hp, RunManager.max_hp, float(RunManager.current_hp))
 
 
-func enter_room(where: Vector2, new_life: bool) -> void:
+func teleport_to(where: Vector2) -> void:
 	global_position = where
+	_last_ribbon_point = where
+	get_tree().call_group("vfx_manager", "clear_dash_trail")
+
+
+func enter_room(where: Vector2, new_life: bool) -> void:
+	teleport_to(where)
 	collision_mask = 3
 	velocity = Vector2.ZERO
 	_push = Vector2.ZERO
@@ -297,6 +328,7 @@ func _process(_dt: float) -> void:
 func _physics_process(dt: float) -> void:
 	set_process(false)
 	if state == "dead":
+		rig.pose(Vector2.ZERO, aim, 0.0, false, dt, "dead")
 		return
 	_read_aim()
 	var held := _hold.remaining > 0.0
@@ -324,20 +356,34 @@ func _pose(dt: float) -> void:
 		var plant := smoothstep(_windup * 0.67, _windup + _active * 0.24, _step_time)
 		var recoil := smoothstep(_windup + _active, _windup + _active + _recovery, _step_time)
 		extension = plant * (1.0 - recoil * 0.80)
-		if not _multi_frame_rig:
-			stance = "windup" if winding else ("strike" if recoil <= 0.0 or rig.impact_frames > 0 else "recover")
+		# The rig resolves these segments against the current hit1/2/3 or dash_strike clip.
+		if winding:
+			stance = "windup"
+			rig.segment_seconds = _windup
+			rig.segment_elapsed = _step_time
+		elif _step_time < _windup + _active:
+			stance = "strike"
+			rig.segment_seconds = _active
+			rig.segment_elapsed = _step_time - _windup
+		else:
+			stance = "recover"
+			rig.segment_seconds = _recovery
+			rig.segment_elapsed = _step_time - _windup - _active
 	elif state == "idle":
 		stance = "run" if velocity.length_squared() > 1.0 else "idle"
 	elif state == "call_wrath":
 		stance = "cast"
 	rig.pose(velocity, look, extension, winding, dt, stance)
+	rig.segment_seconds = 0.0
 	if melee and not winding and _slash_pending:
 		_slash_pending = false
 		_emit_slash()
 
 
 func _process_buffer(dt: float, held: bool) -> void:
-	var consumed := held
+	if held:
+		return
+	var consumed := false
 	for action: String in ACTIONS:
 		if not _buffer.has(action):
 			continue
@@ -406,7 +452,7 @@ func _tick(dt: float) -> void:
 			if not _valid_floor(global_position + velocity * _dash_time) and _valid_floor(global_position):
 				collision_mask = 3
 		_move_with_clearance(travel)
-		if _dash_time > 0.0 and global_position.distance_to(_last_ribbon_point) >= config.dash_ribbon_spacing:
+		if state == "dash" and global_position.distance_to(_last_ribbon_point) >= config.dash_ribbon_spacing:
 			var segment := global_position - _last_ribbon_point
 			EventBus.vfx_requested.emit("dash_ghost", global_position, segment, Color("#b56097"), 1.0)
 			_last_ribbon_point = global_position
@@ -566,7 +612,7 @@ func _finish_dash() -> void:
 			if found:
 				break
 		var correction: Vector2 = global_position - landing
-		global_position = landing
+		teleport_to(landing)
 		_landing_offset = correction
 	collision_mask = 3
 	if state == "dash":
@@ -601,14 +647,7 @@ func _start_swing(dash_strike: bool) -> void:
 func _emit_slash() -> void:
 	var thrust := state == "dash_strike"
 	var slash_id := "dash_strike" if thrust else "slash_%d" % _combo
-	var tip := global_position + Vector2.UP * 48.0 + _swing_dir * (_reach * 0.76)
-	if is_instance_valid(_weapon_tip):
-		tip = _weapon_tip.global_position
-	elif rig.sprite != null and rig.sprite.texture == rig.strike_art:
-		# Sword endpoint (243,156) registered against the original 256px painting.
-		var socket := Vector2(-115.0 if rig.sprite.flip_h else 115.0, -90.0)
-		tip = rig.sprite.to_global(socket)
-	EventBus.vfx_requested.emit(slash_id, tip, _swing_dir, _slot_tint("attack", Color("#ff8a34")), _reach / 145.0)
+	EventBus.vfx_requested.emit(slash_id, global_position, _swing_dir, _slot_tint("attack", Color("#ff8a34")), _reach / 145.0)
 
 
 func _slot_tint(slot: String, fallback: Color) -> Color:

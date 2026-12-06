@@ -22,6 +22,7 @@ var _phase: int = 0
 var _pause_left: float = 0.0
 var _hits: Dictionary = {}
 var _range: float = 380.0
+var flight_height: float = 12.0
 var _arc_height: float = 0.0
 var _spent: bool = false
 var _hero: PlayerController
@@ -80,7 +81,7 @@ func deflect(new_dir: Vector2, deflect_damage_mult: float = 2.5) -> bool:
 	if friendly or _spent or new_dir.is_zero_approx():
 		return false
 	if is_instance_valid(warning):
-		warning.queue_free()
+		warning.dismiss()
 		warning = null
 	friendly = true
 	source = _hero
@@ -269,7 +270,7 @@ static func show_ring(host: Node, center: Vector2, radius: float, tint: Color) -
 
 func _draw() -> void:
 	var tint: Color = Color("#ffb84d") if friendly else Color("#ff5393")
-	draw_set_transform(Vector2(0, -12.0-_arc_height), direction.angle(), Vector2.ONE)
+	draw_set_transform(Vector2(0, -flight_height - _arc_height), direction.angle(), Vector2.ONE)
 	match kind:
 		"bloodstone":
 			BloodstonePickup.draw_crystal(self, Vector2.ZERO, 1.1)

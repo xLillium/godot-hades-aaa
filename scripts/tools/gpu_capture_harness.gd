@@ -59,23 +59,28 @@ func _wait_sec(sec: float) -> void:
 
 func _save_still(shot_id: String) -> void:
 	_measuring = false
-	await RenderingServer.frame_post_draw
-	var out_dir: String = ProjectSettings.globalize_path("res://cook/stills/%s" % _round)
-	DirAccess.make_dir_recursive_absolute(out_dir)
-	var img: Image = get_viewport().get_texture().get_image()
-	if img != null:
-		img.save_png(out_dir.path_join("%s.png" % shot_id))
+	await _capture_png("%s.png" % shot_id)
 	await _wait_frames(2)
 
 
 func _save_strip_frame(strip_name: String, idx: int) -> void:
+	await _capture_png("strips/%s/f%02d.png" % [strip_name, idx], true)
+
+
+func _capture_png(relative_path: String, strip: bool = false) -> void:
 	await RenderingServer.frame_post_draw
-	var out_dir: String = ProjectSettings.globalize_path("res://cook/stills/%s/strips/%s" % [_round, strip_name])
-	DirAccess.make_dir_recursive_absolute(out_dir)
-	var img: Image = get_viewport().get_texture().get_image()
-	if img != null:
-		img.resize(960, 540, Image.INTERPOLATE_BILINEAR)
-		img.save_png(out_dir.path_join("f%02d.png" % idx))
+	var path := ProjectSettings.globalize_path("res://cook/stills/%s/%s" % [_round, relative_path])
+	var img := get_viewport().get_texture().get_image()
+	var result := DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	if img == null or img.is_empty():
+		result = ERR_CANT_ACQUIRE_RESOURCE
+	elif result == OK:
+		if strip:
+			img.resize(960, 540, Image.INTERPOLATE_BILINEAR)
+		result = img.save_png(path)
+	if result != OK:
+		push_error("Capture failed for %s (%s)" % [path, error_string(result)])
+		get_tree().quit(1)
 
 
 func _equip_showcase_build() -> void:
@@ -152,34 +157,12 @@ func _run_stills_strips_and_benchmark() -> void:
 	await _wait_frames(6)
 	await _save_still("S02")
 
-	# --- M01: Frame-by-frame Kaelen 3-hit Melee Combo Motion Strip (8 sequential action keyframes) ---
-	_director.load_chamber_by_id("chamber_02_emerald_chasm")
-	await _wait_sec(0.20)
-	_director.spawn_test_swarm(4)
-	await _wait_sec(0.95)
-	p = _director.player
-	var combo_target: Vector2 = p.global_position + Vector2(150.0, 20.0)
-	var combo_dir: Vector2 = Vector2(1.0, 0.13).normalized()
-	for idx: int in range(8):
-		var acts: Dictionary = {}
-		if idx in [0, 3, 6]:
-			acts["attack"] = true
-		p.set_scripted_input(combo_dir * 0.35, combo_target, acts)
-		await _wait_sec(0.055)
-		await _save_strip_frame("kaelen_combo", idx)
-
-	# --- M02: Frame-by-frame Kaelen 8-dir Run -> Shadow Dash -> Dash-Strike Strip ---
-	for idx: int in range(8):
-		var ang: float = float(idx) * 0.42
-		var mv: Vector2 = Vector2(cos(ang), sin(ang) * 0.72).normalized()
-		var acts: Dictionary = {}
-		if idx == 3:
-			acts["dash"] = true
-		elif idx == 5:
-			acts["attack"] = true
-		p.set_scripted_input(mv, p.global_position + mv * 200.0, acts)
-		await _wait_sec(0.05)
-		await _save_strip_frame("kaelen_dash_run", idx)
+	# One simulation step per render during readback keeps short contact poses observable.
+	var normal_steps := Engine.max_physics_steps_per_frame
+	Engine.max_physics_steps_per_frame = 1
+	await _capture_combo()
+	await _capture_dash()
+	Engine.max_physics_steps_per_frame = normal_steps
 
 	# --- S03: Heavy Swarm & Multi-Hit Combo Smear in Asphodel + Real-GPU 120 FPS Benchmark! ---
 	_director.load_chamber_by_id("chamber_03_pillar_colonnade")
@@ -234,37 +217,22 @@ func _run_stills_strips_and_benchmark() -> void:
 		await _wait_sec(0.07)
 		await _save_strip_frame("enemies_action", idx)
 
-	# Pose S03 crisp combat frame
-	var foe_s3: Node2D = _nearest_enemy(p.global_position)
-	var aim_s3: Vector2 = foe_s3.global_position if foe_s3 != null else p.global_position + Vector2(120.0, -20.0)
-	var dir_s3: Vector2 = p.global_position.direction_to(aim_s3)
-	p.set_scripted_input(dir_s3 * 0.4, aim_s3, {"attack": true})
-	await _wait_frames(4)
-	EventBus.vfx_requested.emit("chain_lightning", p.global_position + Vector2(20.0, -34.0), (aim_s3 - p.global_position), Color("#7ef9ff"), 1.0)
-	EventBus.damage_number_requested.emit(aim_s3 + Vector2(0.0, -96.0), 148, "crit", Color("#5effa8"))
-	await _wait_frames(3)
+	# Keep the surviving swarm in frame for the live dash-strike contact.
+	Engine.max_physics_steps_per_frame = 1
+	p.set_scripted_input(Vector2.ZERO, p.global_position + Vector2.RIGHT, {})
+	var dash_foe := _stage_opponent(Vector2(-180, -143), Vector2(125, -120))
+	await _dash_contact(dash_foe, false)
 	await _save_still("S03")
+	Engine.max_physics_steps_per_frame = normal_steps
 
 	# --- S04: Explosive Crucible Pit Lava Combat ---
 	_director.load_chamber_by_id("chamber_05_crucible_pit")
 	await _wait_sec(0.20)
 	_director.spawn_test_swarm(8)
 	await _wait_sec(1.25)
-	p = _director.player
-	var foe_s4: Node2D = _nearest_enemy(p.global_position)
-	var ep: Vector2 = foe_s4.global_position if foe_s4 != null else p.global_position + Vector2(145.0, -25.0)
-	var dir_s4: Vector2 = p.global_position.direction_to(ep)
-	if dir_s4.is_zero_approx():
-		dir_s4 = Vector2.RIGHT
-	if p.global_position.distance_to(ep) < 135.0:
-		p.global_position = _director.chamber.to_global(_director.chamber.nearest_floor(_director.chamber.to_local(ep - dir_s4 * 150.0)))
-	p.set_scripted_input(dir_s4 * 0.25, ep, {"attack": true})
-	if foe_s4 != null and foe_s4.has_method("receive_hit"):
-		foe_s4.call("receive_hit", 42, dir_s4 * 140.0, p.global_position, true, false)
-	EventBus.vfx_requested.emit("explosion", ep + dir_s4 * 24.0, dir_s4, Color("#ff8a28"), 1.25)
-	EventBus.damage_number_requested.emit(ep + Vector2(32.0, -118.0), 216, "crit", Color("#ffe066"))
-	await _wait_sec(0.085)
-	await _save_still("S04")
+	Engine.max_physics_steps_per_frame = 1
+	await _capture_blast(false)
+	Engine.max_physics_steps_per_frame = normal_steps
 
 	# --- S06: Glowing Boon Orb + 3-Card Athena Boon Modal ---
 	_director.load_chamber_by_id("chamber_04_twin_bridges")
@@ -287,67 +255,10 @@ func _run_stills_strips_and_benchmark() -> void:
 	p = _director.player
 	p.add_wrath(100.0)
 	p.publish_meters()
-	var foe_s8: Node2D = _nearest_enemy(p.global_position)
-	var hit_s8: Vector2 = foe_s8.global_position if foe_s8 != null else p.global_position + Vector2(145.0, -20.0)
-	var dir_s8: Vector2 = p.global_position.direction_to(hit_s8)
-	if dir_s8.is_zero_approx():
-		dir_s8 = Vector2.RIGHT
-	if p.global_position.distance_to(hit_s8) < 130.0:
-		p.global_position = _director.chamber.to_global(_director.chamber.nearest_floor(_director.chamber.to_local(hit_s8 - dir_s8 * 145.0)))
-	p.set_scripted_input(dir_s8 * 0.25, hit_s8, {"attack": true})
-	if foe_s8 != null and foe_s8.has_method("receive_hit"):
-		foe_s8.call("receive_hit", 48, dir_s8 * 165.0, p.global_position, true, false)
-	EventBus.vfx_requested.emit("nova_burst", hit_s8 + dir_s8 * 28.0, dir_s8, Color("#ffd166"), 1.2)
-	EventBus.vfx_requested.emit("hit_spark", hit_s8 + Vector2.UP * 40.0, dir_s8, Color("#ffe066"), 1.15)
-	EventBus.damage_number_requested.emit(hit_s8 + Vector2(46.0, -132.0), 184, "crit", Color("#ffe066"))
-	await _wait_sec(0.065)
-	await _save_still("S08")
-
-	# --- S01: Boss Phase 1 Iconic Blazing Slash + Low-HP Vignette ---
-	_director.load_chamber_by_id("chamber_09_fury_sanctum")
-	await _wait_sec(1.85)
-	p = _director.player
-	RunManager.current_hp = 24
-	p.add_wrath(62.0)
-	p.publish_meters()
-	if is_instance_valid(_director.boss):
-		var boss_pos: Vector2 = _director.boss.global_position
-		var dir_to_boss: Vector2 = p.global_position.direction_to(boss_pos)
-		if dir_to_boss.is_zero_approx():
-			dir_to_boss = Vector2.RIGHT
-		p.global_position = _director.chamber.to_global(_director.chamber.nearest_floor(_director.chamber.to_local(boss_pos - dir_to_boss * 124.0)))
-		p.set_scripted_input(dir_to_boss * 0.3, boss_pos, {"attack": true})
-		await _wait_frames(2)
-		EventBus.vfx_requested.emit("slash_3", p.global_position + dir_to_boss * 12.0, dir_to_boss, Color("#ff8a2e"), 1.35)
-		EventBus.vfx_requested.emit("hit_spark", boss_pos + Vector2.UP * 44.0, dir_to_boss, Color("#ffe066"), 1.2)
-		EventBus.damage_number_requested.emit(boss_pos + Vector2(68.0, -124.0), 124, "crit", Color("#ffdf59"))
-	await _wait_sec(0.035)
-	await _save_still("S01")
-
-	# --- S05: Boss Phase 2 Arena + M03 Nyxara Action Motion Strip ---
-	RunManager.current_hp = 88
-	p.publish_meters()
-	if is_instance_valid(_director.boss):
-		var b_snap: Dictionary = _director.boss.get_state_snapshot()
-		var half_hp: int = int(b_snap.get("max_hp", 800)) / 2 + 40
-		_director.boss.receive_hit(half_hp, Vector2(90.0, 0.0), p.global_position, false, false)
-	await _wait_sec(0.75)
-	await _save_still("S05")
-
-	for idx: int in range(8):
-		if is_instance_valid(_director.boss):
-			var bp: Vector2 = _director.boss.global_position
-			var db: Vector2 = p.global_position.direction_to(bp)
-			var acts: Dictionary = {}
-			if idx == 2:
-				acts["dash"] = true
-			elif idx == 5:
-				acts["attack"] = true
-			p.set_scripted_input(db.orthogonal() * 0.5, bp, acts)
-			if idx == 6:
-				_director.boss.receive_hit(28, db * 110.0, p.global_position, true, false)
-		await _wait_sec(0.11)
-		await _save_strip_frame("nyxara_action", idx)
+	Engine.max_physics_steps_per_frame = 1
+	await _capture_blast(true)
+	await _capture_boss()
+	Engine.max_physics_steps_per_frame = normal_steps
 
 	# --- S10: Victory Run Summary ---
 	var summary: Dictionary = RunManager.build_run_summary(true, "")
@@ -366,6 +277,182 @@ func _run_stills_strips_and_benchmark() -> void:
 	p.clear_scripted_input()
 	print("GPU_CAPTURE_STILLS_DONE")
 	get_tree().quit(0)
+
+
+## Sample simulation events before the next rendered image, even on a slow GPU.
+## A missed beat fails the capture instead of silently publishing eight idle frames.
+func _until(ready: Callable, beat: String) -> void:
+	for tick: int in Engine.physics_ticks_per_second * 6:
+		if ready.call():
+			return
+		await get_tree().physics_frame
+	push_error("Capture timed out waiting for %s" % beat)
+	get_tree().quit(1)
+
+
+func _ticks(count: int) -> void:
+	for tick: int in count:
+		await get_tree().physics_frame
+
+
+func _stage_opponent(start: Vector2, end: Vector2) -> EnemyBase:
+	var room := _director.chamber
+	var p := _director.player
+	p.teleport_to(room.to_global(room.nearest_floor(start, true, p.body_radius)))
+	_director._spawn("stygian_brute", room.nearest_floor(end, true, 30.0))
+	var foe := p.threats.back() as EnemyBase
+	foe.facing = foe.global_position.direction_to(p.global_position)
+	foe._recover(2.4)
+	p.set_scripted_input(Vector2.ZERO, foe.global_position, {})
+	_director.camera_rig.follow(p)
+	return foe
+
+
+func _capture_combo() -> void:
+	_director.load_chamber_by_id("chamber_02_emerald_chasm")
+	var foe := _stage_opponent(Vector2(-112, 109), Vector2(-4, 90))
+	var p := _director.player
+	await _ticks(4)
+	for hit: int in range(1, 4):
+		var clip := "hit%d" % hit
+		var first := 0 if hit == 1 else (3 if hit == 2 else 5)
+		await _until(func() -> bool: return p.state == "idle", "combo recovery")
+		var before := foe.hp
+		p.set_scripted_input(Vector2.ZERO, foe.global_position, {"attack": true})
+		await _until(func() -> bool: return p.state == clip, clip)
+		p.set_scripted_input(Vector2.ZERO, foe.global_position, {})
+		if hit == 3:
+			await _ticks(3)
+		await _save_strip_frame("kaelen_combo", first)
+		await _until(func() -> bool: return not is_instance_valid(foe) or (p._touched.has(foe) and foe.hp < before), clip + " damage")
+		await _save_strip_frame("kaelen_combo", first + 1)
+		if hit == 1:
+			await _ticks(2)
+			await _save_strip_frame("kaelen_combo", 2)
+		elif hit == 3:
+			await _until(func() -> bool: return p._step_time >= p._windup + p._active, "finisher follow-through")
+			await _save_strip_frame("kaelen_combo", 7)
+
+
+func _capture_dash() -> void:
+	_director.load_chamber_by_id("chamber_03_pillar_colonnade")
+	var foe := _stage_opponent(Vector2(-180, -143), Vector2(125, -120))
+	# The ranged tell crosses the colonnade behind the dash lane.
+	_director._spawn("wraith_weaver", Vector2(369, -217))
+	var weaver := _director.player.threats.back() as EnemyBase
+	await _ticks(2)
+	weaver._telegraph("wraith_weaver", 0.65)
+	await _dash_contact(foe, true)
+
+
+func _dash_contact(foe: EnemyBase, strip: bool) -> void:
+	var p := _director.player
+	await _until(func() -> bool: return p.state == "idle" and p.dash_charges > 0, "dash ready")
+	var move := p.global_position.direction_to(foe.global_position)
+	p.set_scripted_input(move, foe.global_position, {})
+	await _ticks(4)
+	if strip:
+		await _save_strip_frame("kaelen_dash_run", 0)
+	await _ticks(5)
+	if strip:
+		await _save_strip_frame("kaelen_dash_run", 1)
+	p.set_scripted_input(move, foe.global_position, {"dash": true})
+	await _until(func() -> bool: return p.state == "dash", "dash push-off")
+	await _ticks(2)
+	if strip:
+		await _save_strip_frame("kaelen_dash_run", 2)
+	await _ticks(4)
+	if strip:
+		await _save_strip_frame("kaelen_dash_run", 3)
+	await _ticks(5)
+	if strip:
+		await _save_strip_frame("kaelen_dash_run", 4)
+	var before := foe.hp
+	p.set_scripted_input(move, foe.global_position, {"attack": true})
+	await _until(func() -> bool: return p.state == "dash_strike" and p._touched.has(foe) and foe.hp < before, "dash-strike damage")
+	p.set_scripted_input(Vector2.ZERO, foe.global_position, {})
+	if strip:
+		await _save_strip_frame("kaelen_dash_run", 5)
+		await _ticks(2)
+		await _save_strip_frame("kaelen_dash_run", 6)
+		await _until(func() -> bool: return p._step_time >= p._active, "dash-strike follow-through")
+		await _save_strip_frame("kaelen_dash_run", 7)
+
+
+func _capture_blast(nova: bool) -> void:
+	var p := _director.player
+	var start := Vector2(-110, 30) if nova else Vector2(-121, 5)
+	var end := start + Vector2(115, -18)
+	var foe := _stage_opponent(start, end)
+	await _until(func() -> bool: return p.state == "idle", "blast approach")
+	var before := foe.hp
+	p.set_scripted_input(Vector2.ZERO, foe.global_position, {"attack": true})
+	await _until(func() -> bool: return p._touched.has(foe) and foe.hp < before, "blast contact")
+	p.set_scripted_input(Vector2.ZERO, foe.global_position, {})
+	var dir := p.global_position.direction_to(foe.global_position)
+	var center := foe.global_position + dir * 79.0
+	_vfx.spawn("nova_burst" if nova else "explosion", center, dir, Color("#ffd166") if nova else Color("#ff8a28"), 1.15)
+	await _ticks(4)
+	await _save_still("S08" if nova else "S04")
+
+
+func _capture_boss() -> void:
+	_director.load_chamber_by_id("chamber_09_fury_sanctum")
+	await _until(func() -> bool: return is_instance_valid(_director.boss), "Nyxara entrance")
+	var boss := _director.boss
+	var p := _director.player
+	var room := _director.chamber
+	boss.position = room.nearest_floor(Vector2(66, -22), true, boss.body_radius)
+	p.teleport_to(boss.global_position + Vector2(-65, 53))
+	_director.camera_rig.follow(p)
+	RunManager.current_hp = 24
+	p.add_wrath(62.0)
+	p.publish_meters()
+	var aim_at := boss.global_position + Vector2(32, -60)
+	p.set_scripted_input(Vector2.ZERO, aim_at, {})
+	boss._telegraph("fan", 0.38)
+	await _until(func() -> bool: return boss.clock < 0.055, "whip release")
+	# Enter the finisher from its combo window. The actual sword sweep owns
+	# contact damage, hitstop, the recoil flash and the weapon-tip crescent.
+	p._combo = 2
+	p._combo_window = p.config.combo_reset_window
+	var before := boss.hp
+	p.set_scripted_input(Vector2.ZERO, aim_at, {"attack": true})
+	await _until(func() -> bool: return boss.hp < before and p.state == "hit3", "upward finisher contact")
+	p.set_scripted_input(Vector2.ZERO, boss.global_position, {})
+	await _save_still("S01")
+
+	RunManager.current_hp = 88
+	p.publish_meters()
+	# The transition and the following spiral both use the live phase-II sigil.
+	boss.receive_hit(boss.hp, Vector2.ZERO, p.global_position)
+	await _until(func() -> bool: return boss.mode == "transition" and boss.clock < 0.95, "phase-II sigil sweep")
+	await _save_still("S05")
+	await _until(func() -> bool: return not boss.invulnerable, "phase-II transition end")
+	boss._cancel_warning()
+	boss._recover(0.46)
+	p.teleport_to(room.to_global(room.nearest_floor(boss.position + Vector2(-234, 84), true, p.body_radius)))
+	p.set_scripted_input(Vector2.ZERO, boss.global_position, {})
+	_director.camera_rig.follow(p)
+	await _ticks(25)
+	await _save_strip_frame("nyxara_action", 0)
+	await _until(func() -> bool: return boss.mode == "pursue" and boss.velocity.length() > 5.0, "winged stalk")
+	await _save_strip_frame("nyxara_action", 1)
+	boss._telegraph("spiral", 0.68, BossNyxara.SIGIL_RADIUS)
+	await _until(func() -> bool: return boss.clock < 0.47, "whip coil")
+	await _save_strip_frame("nyxara_action", 2)
+	await _until(func() -> bool: return boss.clock < 0.08, "charged sigil")
+	await _save_strip_frame("nyxara_action", 3)
+	await _until(func() -> bool: return boss.mode == "spiral" and boss._orbs_left == 11, "whip projectile")
+	await _ticks(2)
+	await _save_strip_frame("nyxara_action", 4)
+	await _ticks(8)
+	await _save_strip_frame("nyxara_action", 5)
+	var direction := p.global_position.direction_to(boss.global_position)
+	boss.receive_hit(28, direction * 240.0, p.global_position, false, false, "light", p)
+	await _save_strip_frame("nyxara_action", 6)
+	await _ticks(8)
+	await _save_strip_frame("nyxara_action", 7)
 
 
 func _nearest_enemy(from_pos: Vector2) -> Node2D:

@@ -169,7 +169,7 @@ func _physics_process(dt: float) -> void:
 			if pattern == "ashen_bombardier":
 				_warning.follow_caster(global_position, locked_dir)
 			elif pattern != "nova":
-				_warning.follow_origin(global_position)
+				_warning.follow_origin(_warning_origin())
 			var total := duration + (CombatProjectile.MORTAR_FLIGHT if pattern == "ashen_bombardier" else 0.0)
 			_warning.charge((duration - clock) / total)
 		else:
@@ -283,14 +283,10 @@ func _telegraph(attack_id: String, seconds: float, area_radius: float = 0.0) -> 
 	# Fan projectiles cross open water. Their warning resumes on the far bank
 	# after the ground mesh clips the pit out of its surface.
 	var blocker_mask := 1 if pattern == "fan" or pattern == "wraith_weaver" else 3
-	var ray := PhysicsRayQueryParameters2D.create(global_position, global_position + locked_dir * warning_length, blocker_mask)
-	var contact := get_world_2d().direct_space_state.intersect_ray(ray)
-	if not contact.is_empty():
-		warning_length = maxf(1.0, global_position.distance_to(contact.position) - 5.0)
 	did_hit = false
 	EventBus.sfx_requested.emit("enemy_telegraph", global_position, 0.04)
 	var shape := StyxAttackWarning.Shape.CONE
-	var center := global_position
+	var center := _warning_origin()
 	var radius := warning_length
 	var arc := 52.0 * DIRECTIONAL_ATTACK_SCALE
 	match pattern:
@@ -301,12 +297,12 @@ func _telegraph(attack_id: String, seconds: float, area_radius: float = 0.0) -> 
 		"shade_stalker", "fury_dash", "triple_dash":
 			shape = StyxAttackWarning.Shape.LANE
 		"spiral", "summon", "nova":
-			shape = StyxAttackWarning.Shape.DISC
+			shape = StyxAttackWarning.Shape.PHASE_SIGIL if pattern == "spiral" else StyxAttackWarning.Shape.DISC
 			center = _floor_point(global_position)
 			radius = area_radius if area_radius > 0 else 60.0
 		"fan", "wraith_weaver":
 			arc = rad_to_deg((1.12 if pattern == "fan" else 0.52) * DIRECTIONAL_ATTACK_SCALE)
-	_warning = StyxAttackWarning.paint(self, chamber, center, locked_dir, shape, maxf(3.0, radius), _contact_reach(), arc, telegraph_color(), warning_edge)
+	_warning = StyxAttackWarning.paint(self, chamber, center, locked_dir, shape, maxf(3.0, radius), _contact_reach(), arc, telegraph_color(), warning_edge, blocker_mask)
 	if pattern == "ashen_bombardier":
 		_warning.follow_caster(global_position, locked_dir)
 
@@ -366,10 +362,18 @@ func _recover(seconds: float) -> void:
 	clock = seconds
 
 
+func _warning_origin() -> Vector2:
+	return global_position
+
+
+func _shot_floor_origin(heading: Vector2) -> Vector2:
+	return global_position + heading * 9.0
+
+
 func _shot(kind: String, heading: Vector2, rate: float) -> CombatProjectile:
 	var shot: CombatProjectile = CombatProjectile.new()
 	shot.configure(kind, self, heading, attack_damage, rate)
-	shot.position = position + heading * 9.0
+	shot.position = (get_parent() as Node2D).to_local(_shot_floor_origin(heading))
 	get_parent().add_child(shot)
 	return shot
 
