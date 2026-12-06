@@ -23,10 +23,6 @@ class PlayerRig extends StyxActorRig:
 		var previous := _seg_phase if _clip_name == _want_clip and _subphase == _want_sub else 0.0
 		super._advance_clip(maxf(0.0, target_frame - previous) / float(clip["fps"]), speed)
 
-	# World-space sprint samples and the wind ribbon are both pooled by VfxManager.
-	func _step_trail(_delta: float) -> void:
-		pass
-
 
 @export var config: CombatConfig
 @export var minor_call_damage: int = 72
@@ -731,7 +727,11 @@ func strike_enemy(enemy: EnemyBase, slot: String, base: int, impulse: Vector2, i
 	else:
 		hit = _resolve_damage(enemy, slot, base, impulse, origin)
 	var amount: int = int(hit.get("damage", base))
-	var tier := "finisher" if slot == "attack" and state == "hit3" else ("heavy" if slot in ["special", "call"] else "light")
+	var tier := "light"
+	if slot == "attack" and state in ["hit3", "dash_strike"]:
+		tier = "finisher"
+	elif (slot == "attack" and state == "hit2") or slot in ["special", "call"]:
+		tier = "heavy"
 	var landed: bool = enemy.receive_hit(amount, hit.get("knockback", impulse), origin, bool(hit.get("crit", false)), bool(hit.get("backstab", false)), tier, self if slot in ["attack", "dash"] else null)
 	if landed:
 		if slot == "attack" and _is_melee():

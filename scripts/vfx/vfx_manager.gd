@@ -64,35 +64,33 @@ const EXPLOSION_LIFE: float = 0.45
 const EXPLOSION_TEX_SIZE: float = 512.0
 ## Final billow multiplier; EXPLOSION_PEAK_DIAMETER is the true on-screen cap.
 const PAINT_PEAK_K: float = 1.12
-const EXPLOSION_PEAK_DIAMETER: float = 235.0
+const EXPLOSION_PEAK_DIAMETER: float = 188.0
 const EXPLOSION_LIFT: float = 22.0
 const EXPLOSION_FLASH_TIME: float = 0.04
 const EXPLOSION_SETTLE_TIME: float = 0.085
 const EXPLOSION_FADE_TIME: float = 0.2
 const EXPLOSION_PEAK_ALPHA: float = 0.8
-const EXPLOSION_EMBER_ALPHA: float = 0.86
+const EXPLOSION_EMBER_ALPHA: float = 0.66
 ## The white-hot sprite core cools to this once the impact frames are over, so it stops washing bodies out.
 const EXPLOSION_EMBER_COLOR: Color = Color(1.02, 0.86, 0.7, 1.0)
 ## Scorch shockwave racing across the floor under the actors (flat isometric ellipse).
 const SHOCK_DIAMETER: float = 440.0
 const SHOCK_LIFE: float = 0.24
-const SHOCK_ALPHA: float = 0.6
-const SHOCK_COLOR: Color = Color(1.0, 0.46, 0.14, 1.0)
-## Golden sunburst: entirely a floor effect. Only the glint below and thin sparks go over the actors.
+## Golden sunburst, compact white-gold core and rising fire behind the actors.
 const NOVA_PEAK_DIAMETER: float = 230.0
 const NOVA_ALPHA: float = 0.78
 const NOVA_ISO_Y: float = 0.56
 const NOVA_LIFE: float = 0.26
 const GLINT_DIAMETER: float = 38.0
-const GLINT_ALPHA: float = 0.55
-const GLINT_COLOR: Color = Color(1.0, 0.92, 0.72, 1.0)
+const GLINT_ALPHA: float = 0.96
+const GLINT_COLOR: Color = Color(1.95, 1.62, 1.13, 1.0)
 const GLINT_LIFE: float = 0.14
 const GLINT_HEIGHT: float = 34.0
 ## Warm additive bounce light thrown on the tiles around a blast (ground layer, under the actors).
 ## The diameters are the pool's bright body; its penumbra spills POOL_PENUMBRA times wider.
 const POOL_PENUMBRA: float = 1.5
 const EXPLOSION_POOL_DIAMETER: float = 340.0
-const EXPLOSION_POOL_COLOR: Color = Color(1.0, 0.549, 0.18, 0.36)
+const EXPLOSION_POOL_COLOR: Color = Color(1.0, 0.72, 0.27, 0.27)
 const NOVA_POOL_DIAMETER: float = 360.0
 const NOVA_POOL_COLOR: Color = Color(1.0, 0.76, 0.3, 0.28)
 const PORTAL_DIAMETER: float = 115.0
@@ -107,7 +105,7 @@ const EFFECT_IDS: PackedStringArray = [
 	"doom_drop", "nova_burst", "chain_lightning", "deflect_ripple", "wall_slam", "dash_ghost",
 	"dash_burst", "spawn_portal", "boon_burst", "death_defiance", "blade_rift", "tide_wave",
 ]
-const EXTRA_EFFECT_IDS: PackedStringArray = ["enemy_banish"]
+const EXTRA_EFFECT_IDS: PackedStringArray = ["enemy_banish", "skid_dust"]
 const DECAL_IDS: PackedStringArray = ["scorch", "dash_trail", "crack", "bloodstone"]
 
 const SFX_WALL_SLAM: String = "wall_slam"
@@ -199,6 +197,7 @@ var _frame_marker: int = -1
 var _frame_counts := PackedByteArray()
 const GHOST_COUNT := 3
 const GHOST_SPACING := 54.0
+const GHOST_OPACITY: PackedFloat32Array = [0.42, 0.26, 0.12]
 var _ghosts: Array[Sprite2D] = []
 var _ghost_count := 0
 var _last_ghost := Vector2.ZERO
@@ -356,7 +355,7 @@ func spawn(effect_id: String, world_pos: Vector2, direction: Vector2, tint: Colo
 			slot.root.global_position += Vector2(0, -34) + dir.normalized() * 26.0
 			_pulse_light(slot.root.global_position, tint, 0.55, 110.0)
 		"explosion", "nova_burst":
-			_pulse_light(world_pos, tint, 1.15, 235.0 * s)
+			_pulse_light(world_pos, Color("#ffd688"), 0.76, 195.0 * s)
 		"chain_lightning":
 			_pulse_light(world_pos + dir * 0.5, tint, 0.78, 150.0)
 		"death_defiance", "boon_burst", "doom_drop":
@@ -402,12 +401,18 @@ func _build_dash_ribbon() -> void:
 shader_type canvas_item;
 render_mode unshaded, blend_mix;
 varying float opacity;
+instance uniform vec2 smear = vec2(0.0);
+instance uniform vec2 atlas_u_range = vec2(0.0, 1.0);
 void vertex() { opacity = COLOR.a; }
 void fragment() {
 	vec4 cel = texture(TEXTURE, UV);
+	vec2 offset = smear * TEXTURE_PIXEL_SIZE;
+	vec2 trail = UV + offset;
+	trail.x = clamp(trail.x, atlas_u_range.x, atlas_u_range.y);
+	float blur = texture(TEXTURE, trail).a * 0.24;
 	float value = dot(cel.rgb, vec3(0.30, 0.59, 0.11));
-	vec3 pigment = mix(vec3(0.10, 0.035, 0.17), vec3(0.75, 0.50, 1.0), smoothstep(0.015, 0.19, value));
-	COLOR = vec4(pigment, smoothstep(0.12, 0.82, cel.a) * opacity);
+	vec3 pigment = mix(vec3(0.27, 0.11, 0.44), vec3(0.91, 0.72, 1.22), smoothstep(0.015, 0.29, value));
+	COLOR = vec4(pigment, max(cel.a, blur) * opacity);
 }
 """
 	for i: int in GHOST_COUNT:
@@ -427,7 +432,7 @@ func clear_dash_trail() -> void:
 		ghost.hide()
 
 
-func _stamp_dash_pose(at: Vector2) -> void:
+func _stamp_dash_pose(at: Vector2, axis: Vector2) -> void:
 	if not is_instance_valid(_director) or not is_instance_valid(_director.player):
 		return
 	var player := _director.player
@@ -441,10 +446,17 @@ func _stamp_dash_pose(at: Vector2) -> void:
 	ghost.centered = art.centered
 	ghost.offset = art.offset
 	ghost.flip_h = art.flip_h
-	ghost.global_transform = art.global_transform
-	ghost.scale *= 0.84 + 0.05 * _ghost_count
+	var frame := art.global_transform
+	frame.x += axis * axis.dot(frame.x) * 0.22
+	frame.y += axis * axis.dot(frame.y) * 0.22
+	ghost.global_transform = frame
+	var smear := frame.basis_xform_inv(axis).normalized() * 9.0
+	if art.flip_h:
+		smear.x = -smear.x
+	ghost.set_instance_shader_parameter(&"smear", smear)
+	ghost.set_instance_shader_parameter(&"atlas_u_range", art.get_instance_shader_parameter(&"atlas_u_range"))
 	ghost.global_position += at - player.global_position
-	ghost.modulate.a = 0.32 + 0.085 * _ghost_count
+	ghost.modulate.a = GHOST_OPACITY[0]
 	ghost.show()
 	_last_ghost = at
 	_ghost_count += 1
@@ -453,9 +465,9 @@ func _stamp_dash_pose(at: Vector2) -> void:
 func _extend_ribbon(at: Vector2, segment: Vector2) -> void:
 	var head := _ribbon.to_local(at + Vector2.UP * 31.0)
 	if _ghost_count == 0:
-		_stamp_dash_pose(at - segment)
+		_stamp_dash_pose(at - segment, segment.normalized())
 	if _ghost_count > 0 and _ghost_count < GHOST_COUNT and at.distance_to(_last_ghost) >= GHOST_SPACING:
-		_stamp_dash_pose(_last_ghost.move_toward(at, GHOST_SPACING))
+		_stamp_dash_pose(_last_ghost.move_toward(at, GHOST_SPACING), segment.normalized())
 	if not _ribbon.visible:
 		for i: int in RIBBON_POINTS:
 			_ribbon.set_point_position(i, head - segment)
@@ -531,12 +543,62 @@ func _build_decal_pool() -> void:
 
 func _build_fx_pool() -> void:
 	var shader_names: PackedStringArray = ["slash_smear", "telegraph_ring", "boon_light_shaft", "hit_flash", "fire_cloud", "impact_sword"]
+	var vortex := Shader.new()
+	vortex.code = """
+shader_type canvas_item;
+render_mode unshaded, blend_mix;
+uniform float progress = 0.0;
+void fragment() {
+	vec2 p = (UV - vec2(0.5, 0.72)) * vec2(2.0, 2.5);
+	vec2 floor_p = p / vec2(1.0, 0.50);
+	float r = length(floor_p);
+	float angle = atan(floor_p.y, floor_p.x + 0.0001);
+	float turn = angle - progress * 5.0 + r * 4.0;
+	float ridges = 0.5 + 0.5 * cos(turn * 3.0 - r * 22.0);
+	float arc = smoothstep(0.22, 0.88, r) * (1.0 - smoothstep(0.74, 0.98, r));
+	float veins = pow(ridges, 5.0) * arc;
+	float lip = exp(-55.0 * abs(r - 0.78)) * (0.50 + 0.50 * cos(turn * 2.0));
+	float wisps = 0.0;
+	for (int i = 0; i < 6; i++) {
+		float phase = float(i) * 2.4;
+		float t = fract(progress * 1.55 + float(i) / 6.0);
+		vec2 ember = vec2(cos(phase) * 0.62 + 0.10 * sin(7.0 * t + phase),
+				sin(phase) * 0.28 - 1.35 * t);
+		float filament = length((p - ember) / vec2(0.029, 0.12));
+		wisps += exp(-filament * filament) * sin(t * PI);
+	}
+	float light = max(veins, max(lip, wisps));
+	vec3 hue = mix(vec3(0.37, 0.16, 0.66), vec3(1.42, 0.86, 0.40), max(lip, wisps));
+	float fade = smoothstep(0.0, 0.07, progress) * (1.0 - smoothstep(0.67, 1.0, progress));
+	COLOR = vec4(hue, (light + 0.16 * arc) * fade * COLOR.a);
+}
+"""
+	var smoke_ring := Shader.new()
+	smoke_ring.code = """
+shader_type canvas_item;
+render_mode unshaded, blend_mix;
+uniform float progress = 0.0;
+uniform float seed = 0.0;
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float a = atan(p.y, p.x + 0.0001) + seed;
+	float scallop = sin(8.0 * a + 1.4 * sin(3.0 * a)) + 0.45 * sin(17.0 * a);
+	float spread = 1.0 - pow(1.0 - progress, 2.0);
+	float edge = length(p) - mix(0.20, 0.85, spread) - scallop * 0.035;
+	float width = mix(0.10, 0.045, spread);
+	float smoke = 1.0 - smoothstep(width * 0.40, width, abs(edge));
+	float roll = smoothstep(-width, 0.0, edge) * (1.0 - smoothstep(0.0, width * 0.72, edge));
+	float breaks = smoothstep(-0.94, 0.24, sin(5.0 * a + progress * 3.0) + 0.5 * scallop);
+	vec3 hue = mix(vec3(0.042, 0.023, 0.058), vec3(0.72, 0.27, 0.075), roll * (1.0 - progress));
+	COLOR = vec4(hue, 0.77 * smoke * breaks * (1.0 - smoothstep(0.40, 1.0, progress)) * COLOR.a);
+}
+"""
 	for i: int in range(MAX_FX):
 		var slot: FxSlot = FxSlot.new()
 		slot.root = Node2D.new()
 		slot.root.name = "Fx_%d" % i
 		slot.root.visible = false
-		# tree order is draw order within a z layer: smoke behind the fireball, floor light under the sunburst
+		# Smoke sits behind the fireball and floor light under the sunburst.
 		slot.smoke = _make_smoke()
 		slot.root.add_child(slot.smoke)
 		slot.pivot = Node2D.new()
@@ -547,7 +609,8 @@ func _build_fx_pool() -> void:
 		slot.quad2.material = slot.quad2_mat
 		slot.shock = _make_quad()
 		slot.pivot.add_child(slot.shock)
-		slot.shock_mat = AssetRegistry.make_shader_material("telegraph_ring")
+		slot.shock_mat = ShaderMaterial.new()
+		slot.shock_mat.shader = smoke_ring
 		slot.shock.material = slot.shock_mat
 		slot.quad = _make_quad()
 		slot.pivot.add_child(slot.quad)
@@ -564,6 +627,9 @@ func _build_fx_pool() -> void:
 			var m: ShaderMaterial = AssetRegistry.make_shader_material(sn)
 			if m != null:
 				slot.quad_mats[sn] = m
+		var portal := ShaderMaterial.new()
+		portal.shader = vortex
+		slot.quad_mats["summon_vortex"] = portal
 		# on the root, not the pivot, so a floor-squashed sunburst never squashes its glint
 		slot.glint = _make_quad()
 		slot.glint.texture = FxMaterials.impact_star_texture()
@@ -635,9 +701,9 @@ func _paint_billow() -> ImageTexture:
 			if edge > 1.0:
 				continue
 			var col := Color("#281b2b").lerp(Color("#73404a"), (1.0 - smoothstep(-4.5, -1.0, edge)))
-			col = col.lerp(Color("#ed5d21"), smoothstep(0.26, 0.33, light))
-			col = col.lerp(Color("#ffbe43"), smoothstep(0.52, 0.57, light))
-			col = col.lerp(Color("#fff6ce"), smoothstep(0.75, 0.81, light))
+			col = col.lerp(Color("#d74212"), smoothstep(0.14, 0.46, light))
+			col = col.lerp(Color("#ff9e24"), smoothstep(0.38, 0.68, light))
+			col = col.lerp(Color("#ffe8a3"), smoothstep(0.68, 0.93, light))
 			col.a = 1.0 - smoothstep(-0.5, 0.75, edge)
 			img.set_pixel(x, y, col)
 	return ImageTexture.create_from_image(img)
@@ -952,14 +1018,9 @@ func _use_ring(slot: FxSlot, size_px: float, color: Color, ring_life: float = 0.
 ## Expanding scorch ring on the tiles, under the actors. The explosion's pivot is never squashed.
 func _use_shock(slot: FxSlot, diameter_px: float) -> void:
 	slot.shock.visible = true
-	slot.shock.scale = Vector2(diameter_px / 8.0, diameter_px / 8.0 * RING_ISO_Y)
+	slot.shock.scale = Vector2(diameter_px / 8.0, diameter_px / 8.0 * RING_ISO_Y / slot.pivot.scale.y)
 	slot.shock.z_index = ground_fx_z_index
 	if slot.shock_mat != null:
-		slot.shock_mat.set_shader_parameter("shape", 3)
-		slot.shock_mat.set_shader_parameter("burst", false)
-		slot.shock_mat.set_shader_parameter("color", SHOCK_COLOR)
-		slot.shock_mat.set_shader_parameter("core_white", RING_CORE_WHITE)
-		slot.shock_mat.set_shader_parameter("fade", SHOCK_ALPHA)
 		slot.shock_mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
 		slot.shock_mat.set_shader_parameter("progress", 0.0)
 
@@ -972,13 +1033,15 @@ func _tick_shock(slot: FxSlot) -> void:
 		slot.shock_mat.set_shader_parameter("progress", slot.age / SHOCK_LIFE)
 
 
-## Tiny directional contact spark above the actors (<= 38 px, 0.55 alpha, no bloom), stretched along `ang`.
+## Keep the hot core behind bodies and inside the painted flame.
 func _use_glint(slot: FxSlot, diameter_px: float, offset: Vector2, ang: float) -> void:
 	var size_px: float = minf(diameter_px, GLINT_DIAMETER) / FLARE_TEX_SIZE
 	slot.glint.visible = true
+	slot.glint.z_index = ground_fx_z_index + 3
+	slot.glint.material = FxMaterials.additive_material()
 	slot.glint.position = offset
 	slot.glint.rotation = ang
-	slot.glint.scale = Vector2(size_px, size_px * 0.5)
+	slot.glint.scale = Vector2(size_px, size_px * 0.83)
 	slot.glint.modulate = Color(GLINT_COLOR, GLINT_ALPHA)
 
 
@@ -1078,10 +1141,9 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			_use_sprite(slot, FxMaterials.explosion_texture(), EXPLOSION_TEX_SIZE, ed, false, lift, tint, PAINT_FIRE, _rng.randf_range(-PI, PI), _random_spin(0.25, 0.5))
 			slot.quad.z_index = ground_fx_z_index + 2
 			_tick_fire(slot)
-			_use_floor_flash(slot, EXPLOSION_POOL_DIAMETER * ek, EXPLOSION_POOL_COLOR, true, EXPLOSION_LIFE)
-			_use_shock(slot, SHOCK_DIAMETER * ek)
+			_use_floor_flash(slot, EXPLOSION_POOL_DIAMETER * ek, EXPLOSION_POOL_COLOR, true, 0.15)
 			slot.life = EXPLOSION_LIFE
-			_billow(slot, lift * 1.6, ek)
+			_blast_layers(slot, lift, ek, ang)
 			_shards(slot, _impact_tint(tint.lightened(0.35), 0.5), Vector2.UP, 180.0, 420.0 * s, 860.0 * s, 0.34, Vector2(0.0, 420.0), 0.6, 1.1, lift)
 			spawn_decal("scorch", slot.root.global_position, _rng.randf_range(0.0, TAU), tint.darkened(0.2))
 			spawn_decal("crack", slot.root.global_position, _rng.randf_range(0.0, TAU), tint.darkened(0.3))
@@ -1105,10 +1167,9 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			slot.pivot.scale = Vector2(1.0, NOVA_ISO_Y)
 			slot.nova_cloud.show()
 			_tick_radiance(slot)
-			_use_floor_flash(slot, NOVA_POOL_DIAMETER * nk, NOVA_POOL_COLOR, false, NOVA_LIFE)
-			_use_glint(slot, GLINT_DIAMETER * nk, contact, ang)
+			_use_floor_flash(slot, NOVA_POOL_DIAMETER * nk, NOVA_POOL_COLOR, false, 0.15)
 			slot.life = NOVA_LIFE
-			_billow(slot, contact * 0.7, nk * 0.8)
+			_blast_layers(slot, contact, nk * 0.90, ang)
 			_shards(slot, Color(1.0, 0.86, 0.5), dir, 70.0, 380.0 * s, 760.0 * s, 0.28, Vector2(0.0, 260.0), 0.5, 0.9, contact)
 		"chain_lightning":
 			var vec: Vector2 = dir if dir.length() > 2.0 else dir.normalized() * 260.0 * s
@@ -1153,17 +1214,21 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			slot.life = 0.34
 			_burst(slot, tint, -dir, 25.0, 100.0 * s, 275.0 * s, 0.19, Vector2.ZERO, 0.45, 0.85)
 		"spawn_portal":
-			# quiet 115 px dark-amethyst / gold summoning rune on the floor; no vertical beam
 			var pd: float = PORTAL_DIAMETER * clampf(s, 0.8, 1.25)
-			mat = _use_quad(slot, "telegraph_ring", Vector2(pd, pd), true, 0.0)
-			if mat != null:
-				mat.set_shader_parameter("shape", 0)
-				mat.set_shader_parameter("burst", false)
-				mat.set_shader_parameter("color", Color(0.46, 0.24, 0.72).lerp(Color(1.0, 0.8, 0.35), 0.28))
-				mat.set_shader_parameter("fill_alpha", 0.16)
-				mat.set_shader_parameter("fade", 1.0)
+			mat = _use_quad(slot, "summon_vortex", Vector2(pd, pd * 1.25), false, 0.0)
+			mat.set_shader_parameter("progress", 0.0)
+			slot.quad.z_index = ground_fx_z_index
+			slot.quad.position.y = -pd * 0.275
 			slot.pulse_alpha = PORTAL_MAX_ALPHA
 			slot.life = 0.85
+		"skid_dust":
+			var dust := slot.smoke
+			dust.texture = FxMaterials.smoke_puff_texture()
+			dust.emission_sphere_radius = 8.0
+			dust.color = Color(tint, 0.56)
+			dust.show()
+			slot.life = 0.24
+			_emit(slot, dust, -dir, 34.0, 42.0, 134.0, 0.23, Vector2.UP * 65.0, 0.22, 0.49, Vector2.ZERO)
 		"boon_burst":
 			# clean radial shockwave ring + a soft golden aura pillar (<= 280 px, feathered to 0 alpha)
 			var bh: float = minf(PILLAR_MAX_HEIGHT, 240.0 * clampf(s, 0.8, 1.15))
@@ -1222,16 +1287,16 @@ func _floor_angle(dir: Vector2) -> float:
 	return Vector2(dir.x, dir.y / RING_ISO_Y).angle()
 
 
-func _billow(slot: FxSlot, lift: Vector2, size: float) -> void:
+func _blast_layers(slot: FxSlot, lift: Vector2, size: float, angle: float) -> void:
+	_use_shock(slot, SHOCK_DIAMETER * size)
+	_use_glint(slot, GLINT_DIAMETER * size, lift, angle)
+	_burst(slot, Color("#ffc568"), Vector2.UP, 106.0, 270.0, 620.0, 0.27, Vector2.DOWN * 350.0, 0.42, 0.86, lift)
 	var smoke := slot.smoke
-	smoke.global_position = slot.root.global_position + lift
-	smoke.emission_sphere_radius = 63.0 * size
-	smoke.scale_amount_min = 0.68 * size
-	smoke.scale_amount_max = 1.08 * size
+	smoke.texture = _billow_texture
+	smoke.color = Color.WHITE
+	smoke.emission_sphere_radius = 39.0 * size
 	smoke.show()
-	smoke.restart()
-	smoke.emitting = true
-	slot.life = maxf(slot.life, smoke.lifetime + 0.05)
+	_emit(slot, smoke, Vector2.UP, 67.0, 80.0, 175.0, 0.39, Vector2.UP * 90.0, 0.55 * size, 1.05 * size, lift)
 
 
 func _start_slash(slot: FxSlot, dir: Vector2, tint: Color, s: float, size_px: float, flip: float) -> void:
@@ -1271,7 +1336,7 @@ func _process(delta: float) -> void:
 		_ribbon_age += delta
 		_ribbon.modulate.a = 0.76 * (1.0 - smoothstep(0.025, RIBBON_FADE, _ribbon_age))
 		for i: int in _ghost_count:
-			_ghosts[i].modulate.a = (0.32 + i * 0.085) * (1.0 - smoothstep(0.015, RIBBON_FADE, _ribbon_age))
+			_ghosts[i].modulate.a = GHOST_OPACITY[_ghost_count - 1 - i] * (1.0 - smoothstep(0.015, RIBBON_FADE, _ribbon_age))
 		if _ribbon_age >= RIBBON_FADE:
 			clear_dash_trail()
 	var any_fx: bool = _ribbon.visible

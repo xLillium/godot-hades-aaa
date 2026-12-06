@@ -43,7 +43,7 @@ extends Control
 ##   and sprite, so a popup can never be clipped by scenery.
 
 const POOL_SIZE: int = 64
-const LIFETIME: float = 0.58
+const LIFETIME: float = 0.52
 const COALESCE_WINDOW: float = 0.09
 const COALESCE_RADIUS: float = 70.0
 const MIN_TOP_Y: float = 185.0
@@ -55,7 +55,7 @@ const LANE_PAD: float = 6.0
 const LANE_STEP_Y: float = 60.0
 const RISE_PX: float = 66.0
 const RISE_SEC: float = 0.42
-const REPEL_MIN_Y: float = 34.0
+const REPEL_MIN_Y: float = 44.0
 const REPEL_MIN_X: float = 84.0
 const REPEL_SPEED: float = 1100.0 # px/sec the younger popup slides while fanning out
 const BIG_LIFT: float = 44.0
@@ -67,7 +67,8 @@ const SHADOW_ALPHA: float = 0.55
 const BIG_KINDS: Array[String] = ["crit", "doom", "wall_slam", "backstab"]
 const OUTLINE_PX: int = 16 # ~8px crisp black ink each side of the number glyphs
 const TAG_OUTLINE_PX: int = 14 # ~7px each side of the CRIT! / BACKSTAB! tag glyphs
-const TAG_FS: int = 24
+const TAG_FS: int = 29
+const PEAK_SCALE := 1.28
 const INK_BLACK: Color = Color(0.031, 0.024, 0.047, 1.0) # #08060c
 ## Head anchor: popups sit this far above the struck target's sprite top.
 const HEAD_CLEAR: float = 18.0
@@ -97,8 +98,8 @@ const FAST_FADE: float = 2.0
 
 const KIND_STYLE: Dictionary = {
 	"normal": {"color": NORMAL_IVORY, "size": NORMAL_FS, "tag": ""},
-	"crit": {"color": Color(1.0, 0.82, 0.2, 1.0), "size": 56, "tag": "CRIT!"},
-	"backstab": {"color": Color(1.0, 0.902, 0.58, 1.0), "size": 50, "tag": "BACKSTAB!"}, # #ffe694 warm gold-ivory
+	"crit": {"color": Color("#ffd24a"), "size": 60, "tag": "CRIT!"},
+	"backstab": {"color": Color("#71efaf"), "size": 54, "tag": "BACKSTAB!"},
 	"wall_slam": {"color": Color(1.0, 0.58, 0.2, 1.0), "size": 52, "tag": "WALL SLAM!"},
 	"doom": {"color": Color(1.0, 0.32, 0.42, 1.0), "size": 54, "tag": "DOOM!"},
 	"deflect": {"color": Color(0.5, 0.92, 1.0, 1.0), "size": 40, "tag": "DEFLECTED!"},
@@ -307,6 +308,11 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 			return
 		if _max_live_amount() > amount:
 			return
+	# Fade the previous plain number when a fresh strike lands on the same head.
+	if k in DAMAGE_KINDS:
+		for old: int in range(POOL_SIZE):
+			if _age[old] < LIFETIME and _kind[old] == "normal" and _anchor[old].distance_to(screen_pos) < REPEL_MIN_Y:
+				_age[old] = maxf(_age[old], LIFETIME - 0.12)
 	# 3) Cap: never more than MAX_VISIBLE live popups — merge into the nearest of the same family.
 	if _live_count() >= MAX_VISIBLE:
 		_fast_fade_all()
@@ -569,11 +575,12 @@ func _measure(i: int) -> void:
 		w = _font.get_string_size(_text[i], HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
 	if not _tag[i].is_empty():
 		w = maxf(w, _tag_font.get_string_size(_tag[i], HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS).x)
-	_half_w[i] = w * 0.5 + float(OUTLINE_PX) * 0.5
-	var up: float = float(fs) * 0.76 if not _text[i].is_empty() else 0.0
+	# Reserve the widest overshoot, including the outline, before choosing a lane.
+	_half_w[i] = (w * 0.5 + float(OUTLINE_PX) * 0.5 + SHADOW_OFFSET.x) * PEAK_SCALE
+	var up: float = _font.get_ascent(fs) if not _text[i].is_empty() else 0.0
 	if not _tag[i].is_empty():
-		up = (float(fs) * 0.85 + 22.0) if not _text[i].is_empty() else 22.0
-	_up[i] = up + 3.0
+		up = _tag_font.get_ascent(TAG_FS) + (float(fs) * 0.85 if not _text[i].is_empty() else 0.0)
+	_up[i] = (up + TAG_OUTLINE_PX * 0.5) * PEAK_SCALE
 
 
 func _lane_conflicts(b: Vector2, me: int) -> int:
@@ -619,9 +626,9 @@ func _process(delta: float) -> void:
 			_bump[i] = move_toward(_bump[i], 0.0, delta * 9.0)
 			any += 1
 	_alive = any
+	_keep_off_hero(delta)
 	if any > 1:
 		_repel(delta)
-	_keep_off_hero(delta)
 	queue_redraw()
 
 
@@ -739,8 +746,8 @@ func _draw_popup(i: int, age: float, outline_pass: bool) -> void:
 	# Punchy pop: overshoot scale then settle (re-pops on coalesce), finish the fade in 120 ms.
 	var pop: float = 1.0
 	if age < 0.1:
-		pop = lerpf(1.7, 1.0, age / 0.1)
-	pop = maxf(pop, 1.0 + 0.35 * _bump[i])
+		pop = lerpf(PEAK_SCALE, 1.0, age / 0.1)
+	pop = maxf(pop, 1.0 + (PEAK_SCALE - 1.0) * _bump[i])
 	var fade: float = smoothstep(0.0, 0.12, LIFETIME - age)
 	var p: Vector2 = _base[i] + _push[i] - Vector2(0.0, _rise(age))
 	var origin: Vector2 = p

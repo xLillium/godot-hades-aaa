@@ -61,6 +61,8 @@ var chamber: ChamberBuilder
 var impact_tier: String = "light"
 var _hold := CombatConfig.ImpactHold.new()
 var _multi_frame_rig: bool
+var _tiered_hit_flash: bool
+var _skid_pending := false
 var _warning: StyxAttackWarning
 var navigation: Callable # (origin, destination) -> Vector2 direction
 
@@ -93,6 +95,7 @@ func _ready() -> void:
 	rig.identity = archetype
 	add_child(rig)
 	_multi_frame_rig = rig.has_method("get_animation_telemetry")
+	_tiered_hit_flash = rig.get_method_argument_count(&"hit_flash") >= 2
 	rig.head_socket.draw.connect(_draw_health)
 	if chamber != null:
 		rig.set_biome(chamber.biome_id)
@@ -144,6 +147,9 @@ func _physics_process(dt: float) -> void:
 		_brain(dt)
 	velocity += impulse
 	var initial_push: Vector2 = impulse
+	if _skid_pending:
+		_skid_pending = false
+		EventBus.vfx_requested.emit("skid_dust", global_position, impulse.normalized(), Color("#d2ab89"), 1.0)
 	move_and_slide()
 	if is_instance_valid(chamber):
 		var inside := chamber.clamp_to_interior(chamber.to_local(global_position), body_radius)
@@ -397,7 +403,9 @@ func receive_hit(amount: int, knockback: Vector2, origin: Vector2, crit: bool = 
 	var recoil := knockback if not knockback.is_zero_approx() else origin.direction_to(global_position)
 	_apply_damage(amount, crit, backstab, false, recoil, tier, attacker)
 	if not dead and not invulnerable and armor == 0:
-		impulse = knockback
+		var finisher := crit or tier == "finisher"
+		impulse = knockback * (1.45 if finisher else 1.0)
+		_skid_pending = finisher and not impulse.is_zero_approx()
 		if archetype != "nyxara":
 			stagger = 0.28 if had_armor else 0.12
 			if mode in ["windup", "lunge"]:
@@ -415,7 +423,12 @@ func _apply_damage(amount: int, crit: bool, backstab: bool, wall: bool, recoil: 
 	hp -= actual
 	if actual > 0:
 		_trail_hold = 0.14
-	rig.hit_flash(recoil)
+	var recoil_tier := 3 if crit or tier == "finisher" else (2 if wall or tier == "heavy" else 1)
+	rig.set_meta(&"hit_tier", recoil_tier)
+	if _tiered_hit_flash:
+		rig.call(&"hit_flash", recoil, recoil_tier)
+	else:
+		rig.hit_flash(recoil)
 	if not _multi_frame_rig and rig.sprite != null:
 		rig.sprite.z_as_relative = false
 		rig.sprite.z_index = 46

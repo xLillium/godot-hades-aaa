@@ -227,9 +227,9 @@ func _run_stills_strips_and_benchmark() -> void:
 
 	# --- S04: Explosive Crucible Pit Lava Combat ---
 	_director.load_chamber_by_id("chamber_05_crucible_pit")
-	await _wait_sec(0.20)
-	_director.spawn_test_swarm(8)
-	await _wait_sec(1.25)
+	# Stage the first encounter before the wave timer: ranged actors flank the brute.
+	_director._spawn("wraith_weaver", _director.chamber.nearest_floor(Vector2(315, 150), true, 18))
+	_director._spawn("ashen_bombardier", _director.chamber.nearest_floor(Vector2(-270, -180), true, 18))
 	Engine.max_physics_steps_per_frame = 1
 	await _capture_blast(false)
 	Engine.max_physics_steps_per_frame = normal_steps
@@ -249,9 +249,8 @@ func _run_stills_strips_and_benchmark() -> void:
 
 	# --- S08: Late-Run Full Build HUD in Luminous Ceremonial Sanctum ---
 	_director.load_chamber_by_id("chamber_06_midboss_sanctum")
-	await _wait_sec(0.20)
-	_director.spawn_test_swarm(7)
-	await _wait_sec(1.55)
+	_director._spawn("aegis_hoplite", _director.chamber.nearest_floor(Vector2(268, 132), true, 18))
+	_director._spawn("wraith_weaver", _director.chamber.nearest_floor(Vector2(-300, -168), true, 18))
 	p = _director.player
 	p.add_wrath(100.0)
 	p.publish_meters()
@@ -384,16 +383,39 @@ func _capture_blast(nova: bool) -> void:
 	var start := Vector2(-110, 30) if nova else Vector2(-121, 5)
 	var end := start + Vector2(115, -18)
 	var foe := _stage_opponent(start, end)
-	await _until(func() -> bool: return p.state == "idle", "blast approach")
+	for actor: EnemyBase in p.threats:
+		actor._recover(2.4)
+	var hud := _ui.combat_hud
+	await _until(func() -> bool: return p.state == "idle" and hud._prompt_alpha < 0.01 and hud._banner_time < 0.0, "clear blast approach")
+	for flank: EnemyBase in p.threats:
+		if flank != foe and flank.archetype in ["wraith_weaver", "ashen_bombardier"]:
+			flank._telegraph(flank.archetype, 0.75)
+	var resolver := _stage_critical_contact(foe)
 	var before := foe.hp
 	p.set_scripted_input(Vector2.ZERO, foe.global_position, {"attack": true})
 	await _until(func() -> bool: return p._touched.has(foe) and foe.hp < before, "blast contact")
+	p.damage_resolver = resolver
 	p.set_scripted_input(Vector2.ZERO, foe.global_position, {})
 	var dir := p.global_position.direction_to(foe.global_position)
-	var center := foe.global_position + dir * 79.0
+	var center := foe.global_position + dir * 83.0
 	_vfx.spawn("nova_burst" if nova else "explosion", center, dir, Color("#ffd166") if nova else Color("#ff8a28"), 1.15)
-	await _ticks(4)
+	await _ticks(5)
 	await _save_still("S08" if nova else "S04")
+
+
+## Replay a marked-target critical roll inside the normal damage calculator, after collision.
+func _stage_critical_contact(target: EnemyBase) -> Callable:
+	var player := _director.player
+	var original := player.damage_resolver
+	target.apply_status("marked", 1)
+	player.damage_resolver = func(hero: PlayerController, foe: EnemyBase, slot: String, base: int, impulse: Vector2) -> Dictionary:
+		if foe == target and slot == "attack":
+			var state_before_roll := RunManager.rng.state
+			while RunManager.rng.randf() >= DamageCalculator.MARKED_CRIT_CHANCE:
+				state_before_roll = RunManager.rng.state
+			RunManager.rng.state = state_before_roll
+		return original.call(hero, foe, slot, base, impulse)
+	return original
 
 
 func _capture_boss() -> void:
@@ -416,10 +438,14 @@ func _capture_boss() -> void:
 	# contact damage, hitstop, the recoil flash and the weapon-tip crescent.
 	p._combo = 2
 	p._combo_window = p.config.combo_reset_window
+	var resolver := _stage_critical_contact(boss)
 	var before := boss.hp
 	p.set_scripted_input(Vector2.ZERO, aim_at, {"attack": true})
 	await _until(func() -> bool: return boss.hp < before and p.state == "hit3", "upward finisher contact")
+	p.damage_resolver = resolver
 	p.set_scripted_input(Vector2.ZERO, boss.global_position, {})
+	# Read both silhouettes in full color just after the golden impact frame.
+	await _ticks(4)
 	await _save_still("S01")
 
 	RunManager.current_hp = 88
@@ -427,32 +453,48 @@ func _capture_boss() -> void:
 	# The transition and the following spiral both use the live phase-II sigil.
 	boss.receive_hit(boss.hp, Vector2.ZERO, p.global_position)
 	await _until(func() -> bool: return boss.mode == "transition" and boss.clock < 0.95, "phase-II sigil sweep")
+	p.teleport_to(room.to_global(room.nearest_floor(boss.position + Vector2(-125, 51), true, p.body_radius)))
+	p.set_scripted_input(Vector2.ZERO, boss.global_position, {})
 	await _save_still("S05")
 	await _until(func() -> bool: return not boss.invulnerable, "phase-II transition end")
 	boss._cancel_warning()
 	boss._recover(0.46)
-	p.teleport_to(room.to_global(room.nearest_floor(boss.position + Vector2(-234, 84), true, p.body_radius)))
-	p.set_scripted_input(Vector2.ZERO, boss.global_position, {})
+	# Use the unaugmented second blade hit (28 damage) for the recoil strip.
+	var loadout := RunManager.active_boons.duplicate()
+	RunManager.active_boons.erase(RunManager.get_slot_boon("attack"))
+	EventBus.boons_changed.emit(RunManager.active_boons)
+	boss.consume_status("marked")
+	p.teleport_to(room.to_global(room.nearest_floor(boss.position + Vector2(-246, 85), true, p.body_radius)))
+	p.set_scripted_input(Vector2(0.26, -0.22), boss.global_position, {})
 	_director.camera_rig.follow(p)
 	await _ticks(25)
 	await _save_strip_frame("nyxara_action", 0)
 	await _until(func() -> bool: return boss.mode == "pursue" and boss.velocity.length() > 5.0, "winged stalk")
 	await _save_strip_frame("nyxara_action", 1)
 	boss._telegraph("spiral", 0.68, BossNyxara.SIGIL_RADIUS)
+	p.set_scripted_input(Vector2(0.22, 0.19), boss.global_position, {})
 	await _until(func() -> bool: return boss.clock < 0.47, "whip coil")
 	await _save_strip_frame("nyxara_action", 2)
 	await _until(func() -> bool: return boss.clock < 0.08, "charged sigil")
 	await _save_strip_frame("nyxara_action", 3)
+	p.set_scripted_input(Vector2(0.20, -0.46), boss.global_position, {})
 	await _until(func() -> bool: return boss.mode == "spiral" and boss._orbs_left == 11, "whip projectile")
 	await _ticks(2)
 	await _save_strip_frame("nyxara_action", 4)
-	await _ticks(8)
+	await _until(func() -> bool: return p.state == "idle" and p.global_position.distance_to(boss.global_position) < p.config.hit2_range - 8.0, "counterattack range")
+	p._combo = 1
+	p._combo_window = p.config.combo_reset_window
+	before = boss.hp
+	p.set_scripted_input(Vector2(0.18, -0.36), boss.global_position, {"attack": true})
+	await _until(func() -> bool: return p.state == "hit2", "counterattack windup")
 	await _save_strip_frame("nyxara_action", 5)
-	var direction := p.global_position.direction_to(boss.global_position)
-	boss.receive_hit(28, direction * 240.0, p.global_position, false, false, "light", p)
+	await _until(func() -> bool: return p._touched.has(boss) and boss.hp == before - 28, "Nyxara counterattack contact")
+	p.set_scripted_input(Vector2(0.12, -0.4), boss.global_position, {})
 	await _save_strip_frame("nyxara_action", 6)
 	await _ticks(8)
 	await _save_strip_frame("nyxara_action", 7)
+	RunManager.active_boons = loadout
+	EventBus.boons_changed.emit(loadout)
 
 
 func _nearest_enemy(from_pos: Vector2) -> Node2D:

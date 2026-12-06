@@ -14,6 +14,8 @@ var _warning: StyxAttackWarning
 
 
 func _ready() -> void:
+	z_as_relative = false
+	z_index = 6
 	collision_layer = 128
 	collision_mask = 12
 	disable_mode = CollisionObject2D.DISABLE_MODE_KEEP_ACTIVE
