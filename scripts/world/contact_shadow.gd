@@ -6,10 +6,13 @@ extends Sprite2D
 ## that leans toward the weight-bearing foot, and (for actors that report a
 ## caster height) an angled isometric cast shadow thrown away from the key
 ## light. Actor rigs drive all three through track(), which eases every
-## channel so stance swaps never pop the contact.
+## channel so stance swaps never pop the contact. Actors may also add a faint
+## additive floor halo ring (ambient ground bounce) around the penumbra edge.
 static var _disc: GradientTexture2D
 static var _core_disc: GradientTexture2D
 static var _cast_disc: GradientTexture2D
+static var _halo_disc: GradientTexture2D
+static var _halo_material: CanvasItemMaterial
 const FOOTPRINT_SCALE := Vector2(1.0, 0.44)
 const GROUND_TOLERANCE := 12.0
 ## Key light hangs up-left of the room, so bodies throw shadow down-right.
@@ -17,10 +20,13 @@ const CAST_DIRECTION := Vector2(0.88, 0.47)
 const CAST_LENGTH := 0.46
 const CAST_ALPHA := 0.38
 const CORE_SCALE := Vector2(0.52, 0.56)
+## The halo ring sits just outside the penumbra edge.
+const HALO_SCALE := 1.2
 
 var grounded: bool = true
 var _core: Sprite2D
 var _cast: Sprite2D
+var _halo: Sprite2D
 var _tracked: bool = false
 var _base_alpha: float = 1.0
 var _caster_height: float = 0.0
@@ -33,6 +39,10 @@ func _init(radius: float = 20.0) -> void:
 		_disc = _make_disc(PackedFloat32Array([0.0, 0.46, 0.78, 1.0]), PackedColorArray([Color(1, 1, 1, 0.68), Color(1, 1, 1, 0.60), Color(1, 1, 1, 0.20), Color(1, 1, 1, 0.0)]))
 		_core_disc = _make_disc(PackedFloat32Array([0.0, 0.48, 0.70, 1.0]), PackedColorArray([Color(1, 1, 1, 0.84), Color(1, 1, 1, 0.72), Color(1, 1, 1, 0.16), Color(1, 1, 1, 0.0)]))
 		_cast_disc = _make_disc(PackedFloat32Array([0.0, 0.30, 0.68, 1.0]), PackedColorArray([Color(1, 1, 1, 0.62), Color(1, 1, 1, 0.48), Color(1, 1, 1, 0.14), Color(1, 1, 1, 0.0)]))
+		# Soft ring: empty under the umbra, a gentle crest at the penumbra rim, feathered out.
+		_halo_disc = _make_disc(PackedFloat32Array([0.0, 0.58, 0.80, 0.91, 1.0]), PackedColorArray([Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0), Color(1, 1, 1, 1.0), Color(1, 1, 1, 0.34), Color(1, 1, 1, 0.0)]))
+		_halo_material = CanvasItemMaterial.new()
+		_halo_material.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	texture = _disc
 	scale = FOOTPRINT_SCALE * (radius / 32.0)
 	rotation = -0.07
@@ -47,6 +57,13 @@ func _init(radius: float = 20.0) -> void:
 	_cast.show_behind_parent = true
 	_cast.visible = false
 	add_child(_cast)
+	_halo = Sprite2D.new()
+	_halo.name = "GroundHalo"
+	_halo.texture = _halo_disc
+	_halo.material = _halo_material
+	_halo.scale = Vector2.ONE * HALO_SCALE
+	_halo.visible = false
+	add_child(_halo)
 	_core = Sprite2D.new()
 	_core.name = "ContactCore"
 	_core.texture = _core_disc
@@ -75,6 +92,14 @@ func set_caster_height(height: float) -> void:
 	_cast.visible = _caster_height > 1.0
 
 
+## Restrained additive floor-halo ring (alpha = strength, 0 hides it): ambient
+## ground bounce around the figure, never a glowing disc.
+func set_halo(tint: Color) -> void:
+	var strength := clampf(tint.a, 0.0, 0.35)
+	_halo.self_modulate = Color(tint.r, tint.g, tint.b, strength)
+	_halo.visible = strength > 0.001
+
+
 ## Ease the contact toward a stance. `lift` (0..1) is how far the body has left
 ## the floor: the umbra tightens and fades first, the penumbra spreads, and the
 ## cast shadow slides further from the feet and softens.
@@ -94,6 +119,9 @@ func track(target_position: Vector2, target_rotation: float, target_scale: Vecto
 	_core.position = _core.position.lerp(Vector2(clampf(weight, -1.0, 1.0) * 13.0, 0.0), rate)
 	_core.scale = _core.scale.lerp(CORE_SCALE * (1.0 - 0.38 * lifted), rate)
 	_core.modulate.a = lerpf(_core.modulate.a, 1.0 - 0.75 * lifted, rate)
+	if _halo.visible:
+		# Bounce light fades as the body leaves the floor.
+		_halo.modulate.a = lerpf(_halo.modulate.a, 1.0 - 0.7 * lifted, rate)
 	if _cast.visible:
 		_place_cast(lifted, rate)
 	grounded = absf(position.y) <= GROUND_TOLERANCE and modulate.a > 0.05

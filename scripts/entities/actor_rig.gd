@@ -69,7 +69,8 @@ const ENEMY_FLASH_TIME := 0.075
 const ENEMY_FLASH_PEAK := 0.58
 const RECOIL_TIME := 0.13
 ## Tiered enemy recoil: (lean degrees, squash/shear gain, settle seconds) per tier.
-const RECOIL_TIERS: Array[Vector3] = [Vector3(8.0, 1.0, 0.11), Vector3(-11.0, 0.85, 0.14), Vector3(18.0, 1.6, 0.22)]
+## Hit 1 and Hit 2 stagger crisply too, so a foe never stands frozen between swings.
+const RECOIL_TIERS: Array[Vector3] = [Vector3(13.0, 1.35, 0.16), Vector3(-16.0, 1.15, 0.19), Vector3(18.0, 1.6, 0.22)]
 ## Struck foes render above combat VFX (air_fx = 40) while the flash reads.
 const HIT_FLASH_Z := 46
 const FLASH_Z_THRESHOLD := 0.04
@@ -135,6 +136,23 @@ const KAELEN_CELL_NORM := {
 ## windup coil (two anim frames), then eases the crouch cell in.
 const NYX_BRIDGE_TIME := 0.11
 const NYX_SETTLE_RATE := 27.0
+## Body lean/hips glide between Nyxara's stances (slower than the cell settle so
+## hover -> mantle crouch -> whip flourish reads as weighted in-betweens).
+const NYX_GLIDE_RATE := 15.0
+## Kaelen's run cadence is locked to real ground travel: one strip cell per
+## RUN_CELL_PX of world distance (6 cells = one two-footfall cycle per 114px).
+const RUN_CELL_PX := 19.0
+const RUN_MIN_CADENCE := 9.0
+## Shadow Dash progress bands: launch push-off, airborne lunge, brake/exit.
+const DASH_LAUNCH_END := 0.28
+const DASH_BRAKE_START := 0.72
+const DASH_SPAN_DEFAULT := 0.165
+## Dash body targets (squash, lean, reach x, lift px) per band; skew rides in w of DASH_SKEW.
+const DASH_LAUNCH := Vector4(0.10, 0.22, -3.0, 0.0)
+const DASH_MID := Vector4(0.17, 0.12, 8.0, 6.0)
+const DASH_BRAKE_IN := Vector4(-0.02, -0.12, -4.0, 0.0)
+const DASH_BRAKE_OUT := Vector4(0.04, 0.06, 2.0, 0.0)
+const DASH_SKEW := Vector4(0.12, 0.07, -0.11, 0.05)
 ## Follow-through: the first part of every melee recovery holds the last active
 ## cell (lunge extended, cape still travelling) before easing to guard.
 const FOLLOW_THROUGH_HOLD := 0.42
@@ -200,6 +218,21 @@ var _nyx_settle: float = 0.0
 var _nyx_settle_sign: float = 0.0
 var _settle_clip: String = ""
 var _follow_whipped: bool = false
+# Distance-locked stride, articulated dash and combo shear layers (value types only).
+var _travel: float = 0.0
+var _stride_w: float = 0.0
+var _dash_w: float = 0.0
+var _dash_span: float = DASH_SPAN_DEFAULT
+var _dash_stage: int = -1
+var _dash_pose: Vector4 = Vector4.ZERO
+var _dash_skew: float = 0.0
+var _banner: float = 0.0
+var _combo_skew_goal: float = 0.0
+var _skew: float = 0.0
+var _nyx_lean_lag: float = 0.0
+var _nyx_skew: float = 0.0
+var _stride_now: Vector4 = Vector4.ZERO
+var _run_cells: float = 6.0
 var _rng := RandomNumberGenerator.new()
 # Secondary motion
 var _cloth_pts: PackedVector2Array = PackedVector2Array()
@@ -319,6 +352,7 @@ func _ready() -> void:
 		_front.name = "FrontFx"
 		_front.draw.connect(_draw_front)
 		add_child(_front)
+		_update_rim()
 		_ground_shadow(1.0, 0.0, 0.0, 0.0)
 		_reset_cloth(1.0)
 	if identity != "kaelen":
@@ -355,6 +389,8 @@ func _build_clips() -> void:
 	else:
 		_build_foe_clips()
 	_apply_sheet_manifest()
+	if _clips.has("run"):
+		_run_cells = float(((_clips["run"] as Dictionary)["frames"] as Array).size())
 
 
 func _build_kaelen_clips() -> void:
@@ -615,6 +651,38 @@ func _update_rim() -> void:
 		sprite.set_instance_shader_parameter(&"halo_color", Color(1.0, 0.9, 0.62, 0.55 * _rim_boost))
 	sprite.set_instance_shader_parameter(&"rim_color", color)
 	sprite.set_instance_shader_parameter(&"rim_strength", 0.14 if _hub_lighting else rim_strength)
+	sprite.set_instance_shader_parameter(&"key_rim", _key_rim())
+	if _shadow != null:
+		_shadow.set_halo(_floor_halo())
+
+
+## Hades figure-ground key: a crisp world-fixed top-left ink-edge rim (alpha =
+## strength) that peels dark armour off dark basalt and off overlapping bodies.
+func _key_rim() -> Color:
+	match identity:
+		"kaelen":
+			return Color(1.0, 0.93, 0.78, 0.22 if _hub_lighting else 0.62 + 0.18 * _rim_boost)
+		"nyxara":
+			# Lilac-white: reads against Tartarus stone and her own magenta sigil.
+			return Color(0.93, 0.86, 1.0, 0.95)
+	var lift := 0.62 if anticipation else 0.48
+	if _biome == "asphodel":
+		return Color(1.0, 0.85, 0.64, lift)
+	return Color(0.84, 0.89, 1.0, lift)
+
+
+## Restrained ambient ground bounce around the contact shadow (alpha = strength):
+## warm amber-ivory under Kaelen, a faint cool / ember ring under combatants.
+func _floor_halo() -> Color:
+	match identity:
+		"kaelen":
+			return Color(1.0, 0.80, 0.54, 0.09 if _hub_lighting else 0.17)
+		"nyxara":
+			return Color(0.80, 0.58, 1.0, 0.13)
+	var energy := 1.6 if anticipation else 1.0
+	if _biome == "asphodel":
+		return Color(1.0, 0.48, 0.24, 0.09 * energy)
+	return Color(0.52, 0.68, 1.0, 0.09 * energy)
 
 
 ## Counts nearby foes at 4 Hz (not per tick) and eases Kaelen's rim boost.
@@ -748,6 +816,12 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 	if sprite != null and changed_pose:
 		_update_rim()
 	var side: float = -1.0 if facing.x < 0.0 else 1.0
+	# Real ground travel since the last pose (drives Kaelen's stride cadence).
+	_travel = 0.0
+	if _gp_valid:
+		var moved := global_position.distance_to(_last_gp)
+		if moved < TELEPORT_JUMP:
+			_travel = moved
 	_resolve_clip(motion, winding, stance, reach)
 	_advance_clip(delta, speed)
 	if sprite == null:
@@ -772,7 +846,12 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 	if _clip_name == "windup" and _frame >= 2:
 		# Held coil trembles with stored energy.
 		t_off.x += sin(_time * 57.0) * 0.9
-	if _clip_name == "dash":
+	if identity == "kaelen" and _clip_name == "dash":
+		# The articulated three-band dash layer owns the body; keep a trace of the cell keys.
+		t_sq *= 0.25
+		t_rot *= 0.25
+		t_off *= 0.25
+	elif _clip_name == "dash":
 		t_sq -= 0.05 * clampf(speed / 1400.0, 0.0, 1.0)
 	# Kaelen's combo body layer: elevation, reach, torso lean per subphase.
 	var combo := _combo_layer() if identity == "kaelen" else Vector4.ZERO
@@ -788,12 +867,13 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 	_rot = lerpf(_rot, t_rot, blend)
 	_off = _off.lerp(t_off, blend)
 	_air_now = lerpf(_air_now, combo.w, blend)
+	_skew = lerpf(_skew, _combo_skew_goal, blend)
 	# Continuous layers: breathing, hover bob, impact squash and hit recoil.
 	var rhythm: Vector3 = RHYTHM.get(identity, Vector3(0.5, 0.014, 0.0))
 	var calm := 1.0 - 0.7 * pace
 	var breath := sin(_time * TAU * rhythm.x + _phase0)
 	# Foes breathe at full depth so idle crowds always read as alive.
-	var breath_gain := 0.45 if identity == "kaelen" else 1.0
+	var breath_gain := 0.45 if identity == "kaelen" else 1.4
 	var squash := _sq - breath * rhythm.y * breath_gain * calm
 	var bob := 0.0
 	if _hovers:
@@ -807,21 +887,42 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 	var wing := 0.0
 	var rotation_now := side * _rot
 	var extra_x := 0.0
+	var body_skew := 0.0
+	var reach_x := 0.0
+	var layer_air := 0.0
 	_float_y = 0.0
-	if identity == "nyxara":
+	if identity == "kaelen":
+		# Continuous layers sampled after smoothing, so every 60 Hz step reads distinct.
+		var run_layer := _stride_layer(delta)
+		var dash_layer := _dash_layer(delta)
+		squash += run_layer.x + dash_layer.x
+		rotation_now += side * (run_layer.y + dash_layer.y)
+		reach_x = dash_layer.z
+		layer_air = run_layer.z + dash_layer.w
+		body_skew = side * (_skew + run_layer.w + _dash_skew * _dash_w)
+	elif identity == "nyxara":
 		var nyx := _nyxara_layer(delta)
 		squash += nyx.x
 		rotation_now += side * nyx.y
 		extra_x = nyx.z
 		_float_y = nyx.w
 		wing = _nyx_wing
-	elif identity != "kaelen":
+		body_skew = side * _nyx_skew
+	else:
 		# Shoulder sway at rest, a weight-shifting rock in the pursuit stride.
-		rotation_now += side * 0.016 * sin(_time * TAU * rhythm.x * 0.5 + _phase0 * 1.7) * calm
+		rotation_now += side * 0.024 * sin(_time * TAU * rhythm.x * 0.5 + _phase0 * 1.7) * calm
 		if not _hovers:
 			var stride := sin(gait)
 			rotation_now += side * 0.035 * stride * pace
 			squash += 0.028 * absf(stride) * pace
+		if _clip_name == "windup":
+			# Weapon heave: the coil pumps rhythmically, gaining weight as it holds,
+			# with a fine tremble of stored energy (foot-registered, so it tips not slides).
+			var coil := 1.0 - exp(-_clip_time * 5.0)
+			var heave := sin(_clip_time * TAU * 2.6 + _phase0)
+			squash += 0.04 * coil * heave
+			rotation_now += side * (-0.045 * coil * (0.5 + 0.5 * heave) + 0.006 * coil * sin(_time * 57.0))
+			body_skew = side * -0.05 * coil * (0.6 + 0.4 * heave)
 	var recoil_sq := 0.0
 	var shear := 0.0
 	if hit_recoil > 0.0:
@@ -843,9 +944,9 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 		deform *= Vector2(1.0 - 0.03 * settle, 1.0 + 0.08 * settle)
 		_nyx_settle *= exp(-NYX_SETTLE_RATE * maxf(delta, 0.0))
 	sprite.scale = deform * _rest_scale
-	sprite.skew = shear
+	sprite.skew = clampf(shear + body_skew, -0.5, 0.5)
 	sprite.rotation = rotation_now
-	sprite.position = Vector2(side * _off.x, _off.y + bob)
+	sprite.position = Vector2(side * (_off.x + reach_x), _off.y + bob)
 	_float_x = side * extra_x
 	if identity == "kaelen" and _reg == "strike":
 		# The lean is painted. Extend, then settle around the same planted toe.
@@ -854,7 +955,7 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 	var air := 0.0
 	if not _hovers and _clip_name in LOCO_CLIPS:
 		air = clampf(-_off.y, 0.0, 8.0) * 0.6
-	air += maxf(_air_now, 0.0)
+	air += maxf(_air_now, 0.0) + maxf(layer_air, 0.0)
 	var lift := 0.0
 	if _hovers:
 		lift = clampf(-(bob + minf(_off.y, 0.0)) / 24.0, 0.0, 1.0)
@@ -867,33 +968,147 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 	_step_secondary(side, motion, delta)
 
 
-## Kaelen's per-subphase body layer (sq, rot, reach x, air): anticipation sinks
-## and coils back, the active smear stretches and lunges, the landing overshoots
-## into a squash, and the follow-through settles. hit3 leaves the floor.
+## Kaelen's per-subphase body layer (sq, rot, reach x, air); also sets the
+## torso shear goal. Each swing owns a distinct silhouette so the combo reads
+## without damage numbers: Hit 1 a low diagonal lunge, Hit 2 an elevated
+## reverse overhead with shoulder torque, Hit 3 a deep coil into a full
+## horizontal thrust that leaves the floor.
 func _combo_layer() -> Vector4:
+	_combo_skew_goal = 0.0
 	if not (_clip_name in ATTACK_CLIPS) or _subphase.is_empty():
 		return Vector4.ZERO
-	var heavy := 1.6 if _clip_name == "hit3" else (1.25 if _clip_name == "dash_strike" else 1.0)
 	var p := clampf(_sub_progress, 0.0, 1.0)
 	var e := p * p * (3.0 - 2.0 * p)
+	var out := 1.0 - (1.0 - p) * (1.0 - p)
+	var land := sin(PI * minf(p * 2.5, 1.0)) * (1.0 - p)
+	# Damped follow-through: reach and lean carry on, overshoot past guard, settle.
+	var follow := exp(-3.2 * p) * cos(5.2 * p)
+	match _clip_name:
+		"hit2":
+			match _subphase:
+				"windup":
+					# Rise onto the toes and cock the blade high behind the shoulder.
+					_combo_skew_goal = -0.13 * e
+					return Vector4(-0.08 * e, -0.17 * e, -4.0 * e, 4.0 * e)
+				"strike":
+					# Overhead reverse whip: shoulders torque through from back to front.
+					_combo_skew_goal = lerpf(-0.13, 0.11, out)
+					return Vector4(lerpf(-0.08, 0.06, out), lerpf(-0.17, 0.13, out), 10.0 * out, 4.0 * (1.0 - out) + 3.0 * sin(PI * p))
+				"recover":
+					_combo_skew_goal = 0.06 * follow
+					return Vector4(0.04 * land, 0.07 * follow, 8.0 * follow, 0.0)
+		"hit3":
+			match _subphase:
+				"windup":
+					# Deep coiled crouch (width + lean back), tipping toward the target before release.
+					var tell := smoothstep(0.62, 1.0, p)
+					_combo_skew_goal = -0.15 * e * (1.0 - tell) + 0.06 * tell
+					return Vector4(0.17 * e, -0.13 * e * (1.0 - tell) + 0.08 * tell, -9.0 * e + 4.0 * tell, 0.0)
+				"strike":
+					# Full extended horizontal thrust: long, low, airborne.
+					_combo_skew_goal = 0.14 * (1.0 - 0.5 * out)
+					return Vector4(0.21 * (1.0 - 0.3 * out), 0.09, 26.0 * out, 7.0 * sin(PI * p))
+				"recover":
+					_combo_skew_goal = 0.07 * follow
+					return Vector4(0.09 * land, 0.08 * follow, 14.0 * follow, 0.0)
+	# Hit 1 and the dash strike: a low diagonal lunge, chest driven over the lead knee.
+	var heavy := 1.25 if _clip_name == "dash_strike" else 1.0
 	match _subphase:
 		"windup":
-			var coil := Vector4(0.07 * e, -0.08 * e, -6.0 * e, 0.0) * heavy
-			if _clip_name == "hit3":
-				# Finisher tell: rock back and coil, then tip toward the target just before release.
-				var tell := smoothstep(0.62, 1.0, p)
-				coil += Vector4(0.03 * e, -0.07 * sin(PI * minf(p * 1.3, 1.0)) + 0.06 * tell, -5.0 * e + 3.0 * tell, 0.0)
-			return coil
+			_combo_skew_goal = -0.05 * e * heavy
+			return Vector4(0.06 * e, -0.07 * e, -5.0 * e, 0.0) * heavy
 		"strike":
-			var out := 1.0 - (1.0 - p) * (1.0 - p)
-			var hop := 7.0 * sin(PI * p) if _clip_name == "hit3" else 0.0
-			return Vector4(-0.11 * (1.0 - 0.5 * out) * heavy, 0.09 * heavy, 9.0 * out * heavy, hop)
+			_combo_skew_goal = 0.09 * out * heavy
+			return Vector4(0.10 * (1.0 - 0.4 * out), 0.15, 12.0 * out, 0.0) * heavy
 		"recover":
-			var land := sin(PI * minf(p * 2.5, 1.0)) * (1.0 - p)
-			# Damped follow-through: reach and lean carry on, overshoot past guard, settle.
-			var follow := exp(-3.2 * p) * cos(5.2 * p)
-			return Vector4(0.06 * land, 0.05 * follow, 9.0 * follow, 0.0) * heavy
+			_combo_skew_goal = 0.05 * follow * heavy
+			return Vector4(0.05 * land, 0.06 * follow, 10.0 * follow, 0.0) * heavy
 	return Vector4.ZERO
+
+
+## Kaelen's footfall layer (squash, lean, lift px, shear), phase-locked to the
+## distance-driven run cells: a sharp plant spike on each contact, a lifted
+## passing pose, rhythmic torso pitch and an alternating left/right weight.
+func _stride_layer(delta: float) -> Vector4:
+	var running := _clip_name == "run"
+	_stride_w = move_toward(_stride_w, 1.0 if running else 0.0, maxf(delta, 0.0) * 9.0)
+	if running:
+		var steps := _clip_phase / maxf(_run_cells, 1.0) * 2.0
+		var u := steps - floorf(steps)
+		var alt := 1.0 if fmod(floorf(steps), 2.0) < 0.5 else -1.0
+		var plant := pow(1.0 - u, 6.0)
+		var flight := sin(PI * u)
+		var drive := clampf(pace * 1.25, 0.35, 1.0)
+		_stride_now = Vector4(
+			(0.075 * plant * (1.0 + 0.2 * alt) - 0.035 * flight) * drive,
+			(0.035 + 0.045 * sin(TAU * u + 0.7) + 0.012 * alt) * drive,
+			5.0 * pow(flight, 1.4) * drive,
+			(0.05 * plant - 0.025 * flight + 0.02 * alt * flight) * drive)
+	return _stride_now * _stride_w
+
+
+## Shadow Dash in three bands of real dash progress (sq, lean, reach x, lift px):
+## crouched push-off -> elongated airborne lunge -> planted brake with forward
+## weight transfer. Each band entry kicks the Verlet cape (taut, banner, whip).
+func _dash_layer(delta: float) -> Vector4:
+	var dashing := _clip_name == "dash"
+	_dash_w = move_toward(_dash_w, 1.0 if dashing else 0.0, maxf(delta, 0.0) * (30.0 if dashing else 12.0))
+	if not dashing:
+		_dash_stage = -1
+		_banner = move_toward(_banner, 0.0, maxf(delta, 0.0) * 8.0)
+		return _dash_pose * _dash_w
+	var p := _dash_progress()
+	var stage := 0 if p < DASH_LAUNCH_END else (1 if p < DASH_BRAKE_START else 2)
+	if stage != _dash_stage:
+		_dash_stage = stage
+		match stage:
+			0:
+				_whip_cloth(1.35)
+			1:
+				_whip_cloth(0.55)
+			2:
+				# Brake: the hem whips past the body and Verlet settles it over ~2 frames.
+				_whip_cloth(-0.95)
+	var a := smoothstep(0.14, 0.34, p)
+	var b := smoothstep(0.66, 0.80, p)
+	var c := smoothstep(0.80, 1.0, p)
+	_dash_pose = DASH_LAUNCH.lerp(DASH_MID, a).lerp(DASH_BRAKE_IN.lerp(DASH_BRAKE_OUT, c), b)
+	_dash_skew = lerpf(lerpf(DASH_SKEW.x, DASH_SKEW.y, a), lerpf(DASH_SKEW.z, DASH_SKEW.w, c), b)
+	_banner = (0.45 + 0.55 * a) * (1.0 - b)
+	return _dash_pose * _dash_w
+
+
+## Real dash progress 0..1, read from the host's dash clock when it has one.
+func _dash_progress() -> float:
+	var host := get_parent()
+	if host != null:
+		var left: Variant = host.get(&"_dash_time")
+		if left is float and float(left) > 0.0:
+			return clampf(1.0 - float(left) / maxf(_dash_span, 0.001), 0.0, 1.0)
+	return clampf(_clip_time / maxf(_dash_span, 0.001), 0.0, 1.0)
+
+
+func _host_dash_span() -> float:
+	var host := get_parent()
+	if host != null:
+		var cfg: Variant = host.get(&"config")
+		if cfg is Resource:
+			var span: Variant = (cfg as Resource).get(&"dash_duration")
+			if span is float and float(span) > 0.0:
+				return float(span)
+	return DASH_SPAN_DEFAULT
+
+
+## Dash cell position: launch cell, the airborne cells across the middle band,
+## and the brake cell over the exit band.
+func _dash_cell_pos(p: float, count: int) -> float:
+	if count < 3:
+		return minf(p * float(count), float(count) - 0.001)
+	if p < DASH_LAUNCH_END:
+		return p / DASH_LAUNCH_END * 0.999
+	if p < DASH_BRAKE_START:
+		return 1.0 + (p - DASH_LAUNCH_END) / (DASH_BRAKE_START - DASH_LAUNCH_END) * float(count - 2) * 0.999
+	return float(count - 1) + minf((p - DASH_BRAKE_START) / (1.0 - DASH_BRAKE_START), 0.999)
 
 
 ## Nyxara's live articulation, eased so stance swaps never pop.
@@ -908,30 +1123,36 @@ func _nyxara_layer(delta: float) -> Vector4:
 	var wing := 0.06 * stroke
 	# The body rises just after each downstroke and drifts on a slow swell.
 	var float_y := -9.0 - 5.0 * sin(_wing_phase + _phase0 - 0.9) - 2.0 * sin(_time * 0.83 + _phase0) - 3.0 * pace
-	var sq := -0.012 * stroke
+	# Every beat squashes on the downstroke and tips the body into it, so even a
+	# held hover cell breathes with weight frame to frame.
+	var sq := -0.022 * stroke
 	# Lean into the target she is facing, harder while she closes distance.
-	var rot := 0.05 + 0.07 * pace
+	var rot := 0.05 + 0.07 * pace + 0.03 * stroke
 	var fwd := 4.0 * pace
 	var t := _clip_time
 	match _clip_name:
 		"windup":
-			# Crouch compression and a whip-coil tilt back that deepen as the windup holds.
+			# Wing-mantled crouch: the wings sweep wide and wrap as the hips sink, with
+			# slow heavy beats that keep pumping (anticipation) while the coil deepens.
 			var coil := 1.0 - exp(-t * 2.6)
-			sq += 0.11 * coil
+			sq += 0.11 * coil + 0.025 * coil * stroke
 			rot -= 0.21 * coil
 			fwd -= 12.0 * coil
 			float_y *= 1.0 - 0.45 * coil
-			wing *= 1.0 - 0.4 * coil
+			wing = wing * (1.0 - 0.25 * coil) + 0.05 * coil
 			if coil > 0.7:
 				fwd += sin(_time * 61.0) * 1.1 * coil
 		"strike":
-			# Explosive lunge: spring past the mark, then settle.
+			# Rising whip flourish: a hard downstroke heaves her up and through, the
+			# lunge springs past the mark, then the wings recover and she settles.
 			var spring := 1.0 - exp(-t * 9.0) * cos(t * 16.0)
 			var launch := exp(-t * 7.0)
+			var rise := sin(PI * minf(t / 0.45, 1.0))
 			sq -= 0.12 * launch
 			rot += 0.20 * spring
 			fwd += 22.0 * spring
-			wing += 0.05 * launch
+			float_y -= 12.0 * rise
+			wing += 0.09 * launch - 0.03 * rise
 		"recoil":
 			# Sharp knockback arc: thrown back and up, tipping away from the blow.
 			var k := clampf(t / 0.38, 0.0, 1.0)
@@ -939,14 +1160,19 @@ func _nyxara_layer(delta: float) -> Vector4:
 			float_y -= 16.0 * sin(PI * k)
 			rot -= 0.24 * exp(-t * 6.0)
 			sq += 0.07 * exp(-t * 9.0)
-	# Hips/lean blend in over ~0.11s; the wing tips trail the body (lag).
-	var glide := 1.0 - exp(-NYX_SETTLE_RATE * dt)
+	# Hips/lean glide between stances (weighted in-betweens); the wing tips and
+	# the upper body trail the hips (lag), read as a trailing shear.
+	var glide := 1.0 - exp(-NYX_GLIDE_RATE * dt)
 	var wing_follow := 1.0 - exp(-12.0 * dt)
+	var trail := 1.0 - exp(-7.0 * dt)
 	if not _pose_ready or _nyx_layer == Vector4.ZERO:
 		glide = 1.0
 		wing_follow = 1.0
+		trail = 1.0
 	_nyx_layer = _nyx_layer.lerp(Vector4(sq, rot, fwd, float_y), glide)
 	_nyx_wing = lerpf(_nyx_wing, wing, wing_follow)
+	_nyx_lean_lag = lerpf(_nyx_lean_lag, _nyx_layer.y, trail)
+	_nyx_skew = clampf((_nyx_layer.y - _nyx_lean_lag) * 0.9 + 0.025 * stroke, -0.16, 0.16)
 	return _nyx_layer
 
 
@@ -1038,6 +1264,9 @@ func _advance_clip(delta: float, speed: float) -> void:
 			_bridge_tex = sprite.texture
 			_bridge_reg = _reg
 			_bridge_span = NYX_BRIDGE_TIME
+		if identity == "kaelen" and _want_clip == "dash":
+			_dash_span = _host_dash_span()
+			_dash_stage = -1
 		_clip_name = _want_clip
 		_subphase = _want_sub
 		_clip_phase = 0.0
@@ -1066,11 +1295,19 @@ func _advance_clip(delta: float, speed: float) -> void:
 	if count == 0:
 		return
 	var fps: float = clip["fps"]
-	if _clip_name in STRIDE_CLIPS:
+	var step := maxf(delta, 0.0) * fps
+	if identity == "kaelen" and _clip_name == "run":
+		# One cell per RUN_CELL_PX of real ground travel: planted boots never skate and
+		# each 60 Hz step advances the stride (a floor keeps wall-pressed legs moving).
+		step = maxf(_travel / RUN_CELL_PX, maxf(delta, 0.0) * RUN_MIN_CADENCE)
+	elif _clip_name in STRIDE_CLIPS:
 		# Stride tracks ground speed so planted feet never skate.
-		fps *= clampf(0.55 + speed / 420.0, 0.7, 1.6)
-	_clip_phase += maxf(delta, 0.0) * fps
-	_seg_phase += maxf(delta, 0.0) * fps
+		step *= clampf(0.55 + speed / 420.0, 0.7, 1.6)
+	if identity == "kaelen" and _clip_name == "dash":
+		_clip_phase = _dash_cell_pos(_dash_progress(), count)
+	else:
+		_clip_phase += step
+	_seg_phase += step
 	var segs: Vector2i = clip["segs"]
 	var pos := 0.0
 	var last := count - 1
@@ -1140,7 +1377,10 @@ func _advance_clip(delta: float, speed: float) -> void:
 		if bool(a["glint"]):
 			_glint = 1.0
 		if bool(a["contact"]) and speed > 60.0 and (identity == "kaelen" or identity == "stygian_brute"):
-			_emit_foot_dust(int(_clip_phase / 4.0) % 2 == 0)
+			_emit_foot_dust(index * 2 < count)
+			if identity == "kaelen":
+				# Each footfall kicks the trailing cape hem.
+				_whip_cloth(0.28)
 
 
 func _sample_key() -> Dictionary:
@@ -1278,13 +1518,20 @@ func _step_cloth(side: float, motion: Vector2, delta: float) -> void:
 	if delta > 0.0:
 		var dt := minf(delta, 1.0 / 30.0)
 		var gust := 0.6 + 0.4 * sin(_time * 1.7)
-		var breeze := Vector2(-side * (45.0 + 150.0 * pace) * gust, -40.0 * pace)
-		var gravity := Vector2(0.0, 520.0 if identity == "kaelen" else 380.0)
+		# Mid-dash the cape streams flat behind as a full banner.
+		var breeze := Vector2(-side * ((45.0 + 150.0 * pace) * gust + 900.0 * _banner), -40.0 * pace)
+		var gravity := Vector2(0.0, (520.0 if identity == "kaelen" else 380.0) * (1.0 - 0.8 * _banner))
+		# Running, the hem wave is locked to the footfalls and swells with pace.
+		var wave := _time * 9.0
+		var wave_amp := 22.0 + 90.0 * pace
+		if identity == "kaelen" and _clip_name == "run":
+			wave = _clip_phase / maxf(_run_cells, 1.0) * TAU * 2.0
+			wave_amp *= 1.0 + 0.8 * _stride_w
 		for i: int in range(1, CLOTH_NODES):
 			var p := _cloth_pts[i]
 			var velocity := (p - _cloth_prev[i]) * 0.93
 			_cloth_prev[i] = p
-			var flutter := Vector2(0.0, sin(_time * 9.0 + i * 0.9) * (22.0 + 90.0 * pace) * float(i) / CLOTH_NODES)
+			var flutter := Vector2(0.0, sin(wave - i * 0.9) * wave_amp * float(i) / CLOTH_NODES)
 			_cloth_pts[i] = p + velocity + (gravity + breeze + flutter - motion * 0.25) * dt * dt
 	_cloth_pts[0] = anchor
 	_cloth_prev[0] = anchor
@@ -1489,9 +1736,10 @@ func _recoil_layer(side: float) -> Vector3:
 	var fade := 1.0 - t
 	match _recoil_tier:
 		1:
-			# Sharp snappy flinch: peaks on contact, quad ease-out, crisp squash.
+			# Sharp snappy stagger: peaks on contact, quad ease-out, crisp squash and
+			# a torso shear away from the blow so Hit 1 visibly rocks the foe.
 			var snap := fade * fade
-			return Vector3((axis + 0.05) * spec.y * snap, tip * lean * snap, 0.0)
+			return Vector3((axis + 0.05) * spec.y * snap, tip * lean * snap, tip * 0.10 * snap)
 		2:
 			# Reverse sweep: counter-axis twist with a lateral shear.
 			var twist := minf(t * 5.0, 1.0) * fade * fade * 1.6
