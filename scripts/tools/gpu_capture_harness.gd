@@ -154,7 +154,7 @@ func _run_stills_strips_and_benchmark() -> void:
 	var aim_s2: Vector2 = foe_s2.global_position if foe_s2 != null else p.global_position + Vector2(140.0, -30.0)
 	var dir_s2: Vector2 = p.global_position.direction_to(aim_s2)
 	p.set_scripted_input(dir_s2, aim_s2, {"attack": true})
-	await _wait_frames(6)
+	await _until(func() -> bool: return p.state == "hit1" and not p._slash_pending, "Emerald Chasm blade release")
 	await _save_still("S02")
 
 	# One simulation step per render during readback keeps short contact poses observable.
@@ -203,33 +203,20 @@ func _run_stills_strips_and_benchmark() -> void:
 		await get_tree().process_frame
 	_measuring = false
 
-	# --- M04: Frame-by-frame Multi-Enemy Action, Windup, Hit-Recoil & Banish Strip ---
-	for idx: int in range(8):
-		var foe_m4: Node2D = _nearest_enemy(p.global_position)
-		var tp: Vector2 = foe_m4.global_position if foe_m4 != null else p.global_position + Vector2(140.0, 0.0)
-		var d4: Vector2 = p.global_position.direction_to(tp)
-		var acts: Dictionary = {}
-		if idx in [1, 4, 6]:
-			acts["attack"] = true
-		elif idx == 3:
-			acts["special"] = true
-		p.set_scripted_input(d4 * 0.4, tp, acts)
-		await _wait_sec(0.07)
-		await _save_strip_frame("enemies_action", idx)
-
 	# Keep the surviving swarm in frame for the live dash-strike contact.
 	Engine.max_physics_steps_per_frame = 1
 	p.set_scripted_input(Vector2.ZERO, p.global_position + Vector2.RIGHT, {})
 	var dash_foe := _stage_opponent(Vector2(-180, -143), Vector2(125, -120))
 	await _dash_contact(dash_foe, false)
 	await _save_still("S03")
+	await _capture_enemy_action()
 	Engine.max_physics_steps_per_frame = normal_steps
 
 	# --- S04: Explosive Crucible Pit Lava Combat ---
 	_director.load_chamber_by_id("chamber_05_crucible_pit")
 	# Stage the first encounter before the wave timer: ranged actors flank the brute.
 	_director._spawn("wraith_weaver", _director.chamber.nearest_floor(Vector2(315, 150), true, 18))
-	_director._spawn("ashen_bombardier", _director.chamber.nearest_floor(Vector2(-270, -180), true, 18))
+	_director._spawn("ashen_bombardier", _director.chamber.nearest_floor(Vector2(-426, 65), true, 18))
 	Engine.max_physics_steps_per_frame = 1
 	await _capture_blast(false)
 	Engine.max_physics_steps_per_frame = normal_steps
@@ -380,8 +367,9 @@ func _dash_contact(foe: EnemyBase, strip: bool) -> void:
 
 func _capture_blast(nova: bool) -> void:
 	var p := _director.player
-	var start := Vector2(-110, 30) if nova else Vector2(-121, 5)
-	var end := start + Vector2(115, -18)
+	# The southwest basalt apron has room for the fireball and its floor bounce.
+	var start := Vector2(-110, 30) if nova else Vector2(-151, 221)
+	var end := start + (Vector2(115, -18) if nova else Vector2(-112, -15))
 	var foe := _stage_opponent(start, end)
 	for actor: EnemyBase in p.threats:
 		actor._recover(2.4)
@@ -398,9 +386,42 @@ func _capture_blast(nova: bool) -> void:
 	p.set_scripted_input(Vector2.ZERO, foe.global_position, {})
 	var dir := p.global_position.direction_to(foe.global_position)
 	var center := foe.global_position + dir * 83.0
+	if not nova:
+		var room := _director.chamber
+		center = room.to_global(room.nearest_floor(Vector2(-360, 190), true, 64.0))
 	_vfx.spawn("nova_burst" if nova else "explosion", center, dir, Color("#ffd166") if nova else Color("#ff8a28"), 1.15)
 	await _ticks(5)
 	await _save_still("S08" if nova else "S04")
+
+
+func _capture_enemy_action() -> void:
+	_director.load_chamber_by_id("chamber_03_pillar_colonnade")
+	var room := _director.chamber
+	var p := _director.player
+	var brute := _stage_opponent(Vector2(172, 95), Vector2(19, -10))
+	_director._spawn("wraith_weaver", room.nearest_floor(Vector2(262, -174), true, 18))
+	var weaver := p.threats.back() as EnemyBase
+	_director._spawn("ashen_bombardier", room.nearest_floor(Vector2(-298, -135), true, 18))
+	var mortar := p.threats.back() as EnemyBase
+	weaver._recover(2.4)
+	mortar._telegraph("ashen_bombardier", 0.18)
+	# Let the mortar lock the old flagstone, then cross to the brute's open flank.
+	p.teleport_to(room.to_global(room.nearest_floor(Vector2(-114, 20), true, p.body_radius)))
+	brute.facing = brute.global_position.direction_to(p.global_position)
+	_director.camera_rig.follow(p)
+	await _until(func() -> bool: return mortar.mode == "recover", "mortar release")
+	var shell_id: int = p._projectiles.back().get_instance_id()
+	await _until(func() -> bool: return not is_instance_id_valid(shell_id), "mortar landing")
+	weaver._telegraph("wraith_weaver", 0.9)
+	for idx: int in 8:
+		if idx == 5 and not weaver.dead:
+			weaver._telegraph("wraith_weaver", 0.64)
+		var target := brute.global_position if is_instance_valid(brute) and not brute.dead else weaver.global_position
+		var move := p.global_position.direction_to(target)
+		var actions := {"attack": idx in [1, 4, 6], "special": idx == 3}
+		p.set_scripted_input(move * 0.47, target, actions)
+		await _ticks(2 if idx == 0 else 8)
+		await _save_strip_frame("enemies_action", idx)
 
 
 ## Replay a marked-target critical roll inside the normal damage calculator, after collision.

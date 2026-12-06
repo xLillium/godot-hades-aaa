@@ -44,6 +44,7 @@ extends Control
 
 const POOL_SIZE: int = 64
 const LIFETIME: float = 0.52
+const NORMAL_LIFETIME: float = 0.36
 const COALESCE_WINDOW: float = 0.09
 const COALESCE_RADIUS: float = 70.0
 const MIN_TOP_Y: float = 185.0
@@ -91,13 +92,14 @@ const FOLD_KINDS: Array[String] = ["crit", "backstab"]
 ## Minor ticks (the stray "4" / "8") fold into any nearby live damage popup or are dropped.
 const MINOR_TICK_MAX: int = 20
 const MINOR_FOLD_RADIUS: float = 240.0
-const DAMAGE_KINDS: Array[String] = ["normal", "crit", "backstab", "wall_slam", "doom"]
+const DAMAGE_KINDS: Array[String] = ["normal", "finisher", "crit", "backstab", "wall_slam", "doom"]
 ## Hard cap on simultaneously visible popups; older ones fade FAST_FADE x faster once it is hit.
 const MAX_VISIBLE: int = 4
 const FAST_FADE: float = 2.0
 
 const KIND_STYLE: Dictionary = {
 	"normal": {"color": NORMAL_IVORY, "size": NORMAL_FS, "tag": ""},
+	"finisher": {"color": Color("#ffc058"), "size": roundi(NORMAL_FS * 1.22), "tag": ""},
 	"crit": {"color": Color("#ffd24a"), "size": 60, "tag": "CRIT!"},
 	"backstab": {"color": Color("#71efaf"), "size": 54, "tag": "BACKSTAB!"},
 	"wall_slam": {"color": Color(1.0, 0.58, 0.2, 1.0), "size": 52, "tag": "WALL SLAM!"},
@@ -118,6 +120,9 @@ const COALESCE_KINDS: Array[String] = ["normal", "player_hit", "heal"]
 var _base: PackedVector2Array = PackedVector2Array() # lane-resolved spawn position (screen)
 var _anchor: PackedVector2Array = PackedVector2Array() # raw hit position (for coalescing)
 var _age: PackedFloat32Array = PackedFloat32Array()
+var _life := PackedFloat32Array()
+var _text_width := PackedFloat32Array()
+var _tag_width := PackedFloat32Array()
 var _bump: PackedFloat32Array = PackedFloat32Array()
 var _size: PackedInt32Array = PackedInt32Array()
 var _amount: PackedInt32Array = PackedInt32Array()
@@ -148,6 +153,10 @@ func _ready() -> void:
 	_base.resize(POOL_SIZE)
 	_anchor.resize(POOL_SIZE)
 	_age.resize(POOL_SIZE)
+	_life.resize(POOL_SIZE)
+	_life.fill(LIFETIME)
+	_text_width.resize(POOL_SIZE)
+	_tag_width.resize(POOL_SIZE)
 	_bump.resize(POOL_SIZE)
 	_size.resize(POOL_SIZE)
 	_amount.resize(POOL_SIZE)
@@ -295,7 +304,7 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 		if j >= 0:
 			_amount[j] += amount
 			_text[j] = ("+%d" if k == "heal" else "%d") % _amount[j]
-			_size[j] = mini(_size[j] + 4, int(style["size"]) + 16)
+			_size[j] = mini(_size[j] + 4, int(style["size"]) + (6 if k == "normal" else 16))
 			_bump[j] = 1.0
 			_measure(j)
 			_queue()
@@ -311,8 +320,8 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 	# Fade the previous plain number when a fresh strike lands on the same head.
 	if k in DAMAGE_KINDS:
 		for old: int in range(POOL_SIZE):
-			if _age[old] < LIFETIME and _kind[old] == "normal" and _anchor[old].distance_to(screen_pos) < REPEL_MIN_Y:
-				_age[old] = maxf(_age[old], LIFETIME - 0.12)
+			if _age[old] < _life[old] and _kind[old] == "normal" and _anchor[old].distance_to(screen_pos) < REPEL_MIN_Y:
+				_age[old] = maxf(_age[old], _life[old] - 0.085)
 	# 3) Cap: never more than MAX_VISIBLE live popups — merge into the nearest of the same family.
 	if _live_count() >= MAX_VISIBLE:
 		_fast_fade_all()
@@ -325,6 +334,7 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 	var i: int = _cursor
 	_cursor = (_cursor + 1) % POOL_SIZE
 	_age[i] = LIFETIME + 1.0 # free this slot before the lane scan
+	_life[i] = NORMAL_LIFETIME if k == "normal" else LIFETIME
 	_kind[i] = k
 	_amount[i] = amount
 	_text[i] = ""
@@ -376,7 +386,7 @@ func _find_fold_target(p: Vector2) -> int:
 	var best: int = -1
 	var best_d: float = FOLD_RADIUS * FOLD_RADIUS
 	for j: int in range(POOL_SIZE):
-		if _age[j] > LIFETIME * 0.8 or not (_kind[j] in FOLD_KINDS):
+		if _age[j] > _life[j] * 0.8 or not (_kind[j] in FOLD_KINDS):
 			continue
 		var d: float = minf(_anchor[j].distance_squared_to(p), (_base[j] + _push[j]).distance_squared_to(p))
 		if d <= best_d:
@@ -390,7 +400,7 @@ func _find_nearest_live(p: Vector2, radius: float, kinds: Array[String]) -> int:
 	var best: int = -1
 	var best_d: float = radius * radius if radius < INF else INF
 	for j: int in range(POOL_SIZE):
-		if _age[j] > LIFETIME * 0.85 or not (_kind[j] in kinds):
+		if _age[j] > _life[j] * 0.85 or not (_kind[j] in kinds):
 			continue
 		var d: float = minf(_anchor[j].distance_squared_to(p), _pos(j).distance_squared_to(p))
 		if d <= best_d:
@@ -402,7 +412,7 @@ func _find_nearest_live(p: Vector2, radius: float, kinds: Array[String]) -> int:
 func _max_live_amount() -> int:
 	var best: int = 0
 	for j: int in range(POOL_SIZE):
-		if _age[j] <= LIFETIME and _kind[j] in DAMAGE_KINDS:
+		if _age[j] <= _life[j] and _kind[j] in DAMAGE_KINDS:
 			best = maxi(best, _amount[j])
 	return best
 
@@ -410,7 +420,7 @@ func _max_live_amount() -> int:
 func _live_count() -> int:
 	var n: int = 0
 	for j: int in range(POOL_SIZE):
-		if _age[j] <= LIFETIME:
+		if _age[j] <= _life[j]:
 			n += 1
 	return n
 
@@ -424,7 +434,7 @@ func _family(k: String) -> Array[String]:
 
 func _fast_fade_all() -> void:
 	for j: int in range(POOL_SIZE):
-		if _age[j] <= LIFETIME:
+		if _age[j] <= _life[j]:
 			_speed[j] = FAST_FADE
 
 
@@ -433,16 +443,17 @@ func _retire_oldest() -> void:
 	## popup jumps to its final fade frames.
 	var oldest: int = -1
 	for j: int in range(POOL_SIZE):
-		if _age[j] <= LIFETIME and (oldest < 0 or _age[j] > _age[oldest]):
+		if _age[j] <= _life[j] and (oldest < 0 or _age[j] > _age[oldest]):
 			oldest = j
 	if oldest >= 0:
-		_age[oldest] = maxf(_age[oldest], LIFETIME - 0.06)
+		_age[oldest] = maxf(_age[oldest], _life[oldest] - 0.06)
 
 
 func _merge_into(j: int, amount: int, k: String) -> void:
 	## Folds a hit into live popup `j` as one running total; a big hit (CRIT!/BACKSTAB!/...) landing
 	## on a plain popup upgrades it so the tag still reads.
-	if k in BIG_KINDS and not (_kind[j] in BIG_KINDS):
+	if (k in BIG_KINDS and not (_kind[j] in BIG_KINDS)) or (k == "finisher" and _kind[j] == "normal"):
+		_life[j] = LIFETIME
 		var style: Dictionary = KIND_STYLE[k] as Dictionary
 		_kind[j] = k
 		_tag[j] = String(style["tag"])
@@ -570,11 +581,9 @@ func _find_coalesce(p: Vector2, k: String) -> int:
 
 func _measure(i: int) -> void:
 	var fs: int = _size[i]
-	var w: float = 0.0
-	if not _text[i].is_empty():
-		w = _font.get_string_size(_text[i], HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
-	if not _tag[i].is_empty():
-		w = maxf(w, _tag_font.get_string_size(_tag[i], HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS).x)
+	_text_width[i] = _font.get_string_size(_text[i], HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
+	_tag_width[i] = _tag_font.get_string_size(_tag[i], HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS).x
+	var w := maxf(_text_width[i], _tag_width[i])
 	# Reserve the widest overshoot, including the outline, before choosing a lane.
 	_half_w[i] = (w * 0.5 + float(OUTLINE_PX) * 0.5 + SHADOW_OFFSET.x) * PEAK_SCALE
 	var up: float = _font.get_ascent(fs) if not _text[i].is_empty() else 0.0
@@ -592,7 +601,7 @@ func _lane_conflicts(b: Vector2, me: int) -> int:
 	var hits: int = 0
 	var down: float = 6.0
 	for j: int in range(POOL_SIZE):
-		if j == me or _age[j] > LIFETIME:
+		if j == me or _age[j] > _life[j]:
 			continue
 		var bj: Vector2 = _base[j] + _push[j]
 		if absf(b.x - bj.x) >= maxf(REPEL_MIN_X, _half_w[me] + _half_w[j] + LANE_PAD):
@@ -621,7 +630,7 @@ func _process(delta: float) -> void:
 		return
 	var any: int = 0
 	for i: int in range(POOL_SIZE):
-		if _age[i] <= LIFETIME:
+		if _age[i] <= _life[i]:
 			_age[i] += delta * _speed[i]
 			_bump[i] = move_toward(_bump[i], 0.0, delta * 9.0)
 			any += 1
@@ -640,7 +649,7 @@ func _keep_off_hero(delta: float) -> void:
 	var max_step: float = HERO_PUSH_SPEED * delta
 	var h: Vector2 = _hero_screen + HERO_HEAD
 	for i: int in range(POOL_SIZE):
-		if _age[i] > LIFETIME:
+		if _age[i] > _life[i]:
 			continue
 		var c: Vector2 = _glyph_centre(i, _pos(i))
 		var sweep: float = RISE_PX - _rise(_age[i])
@@ -667,7 +676,7 @@ func _repel(delta: float) -> void:
 	## Active 2D collision repulsion between live popups (see header). O(n^2) over live ones only.
 	_live.clear()
 	for i: int in range(POOL_SIZE):
-		if _age[i] <= LIFETIME:
+		if _age[i] <= _life[i]:
 			_live.append(i)
 	var n: int = _live.size()
 	var max_step: float = REPEL_SPEED * delta
@@ -736,7 +745,7 @@ func _draw() -> void:
 	for pass_i: int in range(2):
 		for i: int in range(POOL_SIZE):
 			var age: float = _age[i]
-			if age > LIFETIME:
+			if age > _life[i]:
 				continue
 			_draw_popup(i, age, pass_i == 0)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -748,7 +757,7 @@ func _draw_popup(i: int, age: float, outline_pass: bool) -> void:
 	if age < 0.1:
 		pop = lerpf(PEAK_SCALE, 1.0, age / 0.1)
 	pop = maxf(pop, 1.0 + (PEAK_SCALE - 1.0) * _bump[i])
-	var fade: float = smoothstep(0.0, 0.12, LIFETIME - age)
+	var fade: float = smoothstep(0.0, 0.10, _life[i] - age)
 	var p: Vector2 = _base[i] + _push[i] - Vector2(0.0, _rise(age))
 	var origin: Vector2 = p
 	if pop > 1.001:
@@ -762,7 +771,7 @@ func _draw_popup(i: int, age: float, outline_pass: bool) -> void:
 	var col: Color = _color[i]
 	col.a = fade
 	if not text.is_empty():
-		var w: float = _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
+		var w := _text_width[i]
 		var base: Vector2 = origin + Vector2(-w * 0.5, 0.0)
 		if outline_pass:
 			# Soft offset drop shadow under the heavy ink outline lifts the number off the floor.
@@ -772,7 +781,7 @@ func _draw_popup(i: int, age: float, outline_pass: bool) -> void:
 			draw_string(_font, base, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, col)
 	var tag: String = _tag[i]
 	if not tag.is_empty():
-		var tw: float = _tag_font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS).x
+		var tw := _tag_width[i]
 		var ty: float = -float(fs) * 0.85 if not text.is_empty() else 0.0
 		var tpos: Vector2 = origin + Vector2(-tw * 0.5, ty)
 		if outline_pass:
