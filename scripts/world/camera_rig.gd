@@ -6,6 +6,9 @@ extends Camera2D
 @export var trauma_pixels: float = 17.0
 @export var zoom_factor: float = 1.32
 var target: PlayerController
+var boss_subject: BossNyxara
+const BOSS_HUD_BOTTOM := 153.0
+const BOSS_HEADROOM := 140.0
 var room_bias := Vector2.ZERO
 var trauma: float = 0.0
 var _direction: Vector2 = Vector2.RIGHT
@@ -38,10 +41,20 @@ func _process(dt: float) -> void:
 		return
 	_age += dt
 	var focus: Vector2 = _focus()
-	global_position = global_position.lerp(focus, 1.0-exp(-follow_response*dt))
 	trauma = maxf(0.0, trauma-dt*3.0)
 	var amount: float = float((SaveManager.data.get("settings", {}) as Dictionary).get("screen_shake", 1.0))
 	offset = (_direction*sin(_age*91) + _direction.orthogonal()*cos(_age*63)*0.35)*trauma*trauma*trauma_pixels*amount
+	var camera_ceiling := INF
+	if is_instance_valid(boss_subject) and not boss_subject.dead:
+		var crown := boss_subject.global_position.y - boss_subject.rig.height
+		var art := boss_subject.rig.sprite
+		if is_instance_valid(art):
+			var silhouette := art.global_transform * art.get_rect()
+			crown = silhouette.position.y
+		camera_ceiling = crown + (get_viewport_rect().size.y * 0.5 - BOSS_HUD_BOTTOM - BOSS_HEADROOM) / zoom.y
+		focus.y = minf(focus.y, camera_ceiling - 16.0)
+	global_position = global_position.lerp(focus, 1.0-exp(-follow_response*dt))
+	global_position.y = minf(global_position.y, camera_ceiling - offset.y)
 
 
 func _focus() -> Vector2:

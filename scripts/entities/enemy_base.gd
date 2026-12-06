@@ -21,6 +21,7 @@ const LUNGES := {
 }
 const STATUS_COLORS: Dictionary = {"doom": Color("#fd5e82"), "jolted": Color("#ffd55a"), "exposed": Color("#b0e8ff"), "marked": Color("#99f67d"), "rupture": Color("#77dddc")}
 const SEPARATION_RADIUS := 66.0
+const DIRECTIONAL_ATTACK_SCALE := 0.82
 var _separation_target := Vector2.ZERO
 var _separation_velocity := Vector2.ZERO
 var warning_edge := StyxAttackWarning.DEFAULT_EDGE
@@ -200,7 +201,7 @@ func _brain(dt: float) -> void:
 					_warning = null
 		"lunge":
 			velocity = locked_dir * dash_speed
-			if not did_hit and global_position.distance_to(hero.global_position) <= body_radius + 33.0:
+			if not did_hit and global_position.distance_to(hero.global_position) <= _contact_reach():
 				did_hit = true
 				hero.take_damage(attack_damage, locked_dir * 350.0, archetype.capitalize())
 			if clock <= 0.0:
@@ -242,10 +243,10 @@ func _telegraph(attack_id: String, seconds: float, area_radius: float = 0.0) -> 
 	if locked_dir.is_zero_approx():
 		locked_dir = facing
 	facing = locked_dir
-	var warning_length := reach + 20.0
+	var warning_length := (reach + 20.0) * DIRECTIONAL_ATTACK_SCALE
 	if LUNGES.has(pattern):
 		var travel: Vector2 = LUNGES[pattern]
-		warning_length = travel.x * travel.y + body_radius + 33.0
+		warning_length = travel.x * DIRECTIONAL_ATTACK_SCALE * travel.y + _contact_reach()
 	# Fan projectiles cross open water. Their warning resumes on the far bank
 	# after the ground mesh clips the pit out of its surface.
 	var blocker_mask := 1 if pattern == "fan" or pattern == "wraith_weaver" else 3
@@ -258,7 +259,7 @@ func _telegraph(attack_id: String, seconds: float, area_radius: float = 0.0) -> 
 	var shape := StyxAttackWarning.Shape.CONE
 	var center := global_position
 	var radius := warning_length
-	var arc := 52.0
+	var arc := 52.0 * DIRECTIONAL_ATTACK_SCALE
 	match pattern:
 		"ashen_bombardier":
 			shape = StyxAttackWarning.Shape.DISC
@@ -271,8 +272,8 @@ func _telegraph(attack_id: String, seconds: float, area_radius: float = 0.0) -> 
 			center = _floor_point(global_position)
 			radius = area_radius if area_radius > 0 else 60.0
 		"fan", "wraith_weaver":
-			arc = rad_to_deg(1.12 if pattern == "fan" else 0.52)
-	_warning = StyxAttackWarning.paint(self, chamber, center, locked_dir, shape, maxf(3.0, radius), body_radius + 28.0, arc, telegraph_color(), warning_edge)
+			arc = rad_to_deg((1.12 if pattern == "fan" else 0.52) * DIRECTIONAL_ATTACK_SCALE)
+	_warning = StyxAttackWarning.paint(self, chamber, center, locked_dir, shape, maxf(3.0, radius), _contact_reach(), arc, telegraph_color(), warning_edge)
 	if pattern == "ashen_bombardier":
 		_warning.follow_caster(global_position, locked_dir)
 
@@ -315,8 +316,12 @@ func _lunge() -> void:
 	var travel: Vector2 = LUNGES[pattern]
 	mode = "lunge"
 	dash_speed = travel.x
-	clock = travel.y
+	clock = travel.y * DIRECTIONAL_ATTACK_SCALE
 	did_hit = false
+
+
+func _contact_reach() -> float:
+	return (body_radius + 33.0) * DIRECTIONAL_ATTACK_SCALE
 
 
 func _end_lunge() -> void:
@@ -337,6 +342,7 @@ func _shot(kind: String, heading: Vector2, rate: float) -> CombatProjectile:
 
 
 func _fan(count: int, spread: float, rate: float) -> void:
+	spread *= DIRECTIONAL_ATTACK_SCALE
 	for i: int in count:
 		var angle: float = lerpf(-spread * 0.5, spread * 0.5, float(i) / maxf(1, count - 1))
 		_shot("enemy_orb", locked_dir.rotated(angle), rate)

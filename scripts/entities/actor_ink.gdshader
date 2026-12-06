@@ -37,7 +37,8 @@ void fragment() {
 	}
 	ink += (rim_color.rgb * warm * (0.42 + rim_floor) + vec3(0.11, 0.20, 0.34) * cool) * paint;
 	if (enemy_flash) {
-		ink = mix(ink, vec3(1.0, 0.89, 0.69), flash_amount);
+		float flash = clamp(flash_amount, 0.0, 0.58) * smoothstep(0.008, 0.15, luma);
+		ink = mix(ink, vec3(1.0, 0.89, 0.69), flash);
 	} else if (flash_amount > 0.0) {
 		float flash = min(0.65, 1.0 - pow(1.0 - flash_amount, 2.2));
 		ink = mix(ink, vec3(1.0, 0.83, 0.65) * (0.1 + 0.9 * luma), flash * smoothstep(0.08, 0.22, luma));

@@ -113,7 +113,7 @@ func _physics_process(dt: float) -> void:
 				if is_instance_valid(warning):
 					warning.impact()
 					warning = null
-				if is_instance_valid(_hero) and global_position.distance_to(_hero.global_position) <= MORTAR_RADIUS:
+				if is_instance_valid(_hero) and StyxAttackWarning.floor_distance(global_position, _hero.global_position) <= MORTAR_RADIUS:
 					_hero.take_damage(damage, global_position.direction_to(_hero.global_position) * 320.0, "Ashen mortar")
 				EventBus.vfx_requested.emit("explosion", global_position, Vector2.UP, Color("#ff8353"), 1.1)
 				_retire()
@@ -257,7 +257,7 @@ static func show_ring(host: Node, center: Vector2, radius: float, tint: Color) -
 	ring.z_index = 2
 	for i: int in 48:
 		var p: Vector2 = Vector2.from_angle(TAU * i / 48.0) * radius
-		ring.add_point(Vector2(p.x, p.y * 0.56))
+		ring.add_point(p * StyxAttackWarning.FLOOR_SCALE)
 	host.add_child(ring)
 	ring.global_position = center
 	ring.scale = Vector2.ONE * 0.22
