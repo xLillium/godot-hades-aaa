@@ -25,6 +25,7 @@ func build(room_index: int) -> void:
 	grid.update()
 	actors = Node2D.new()
 	actors.name = "Actors"
+	actors.z_index = 10
 	actors.y_sort_enabled = true
 	add_child(actors)
 	chasm_material = AssetRegistry.make_shader_material("styx_chasm")

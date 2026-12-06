@@ -75,14 +75,15 @@ func play_sfx(sfx_id: String, pitch_jitter: float = 0.08, volume_db: float = 0.0
 
 
 func set_music_state(state_id: String) -> void:
-	if state_id == _active_music_state:
+	var mapped: String = "hub" if state_id == "title" else state_id
+	if mapped == _active_music_state:
 		return
-	_active_music_state = state_id
+	_active_music_state = mapped
 	if DisplayServer.get_name() == "headless":
 		return
-	if not _music_streams.has(state_id):
+	if not _music_streams.has(mapped):
 		return
-	var target_stream: AudioStream = _music_streams[state_id] as AudioStream
+	var target_stream: AudioStream = _music_streams[mapped] as AudioStream
 	if _music_a.playing:
 		_music_b.stream = target_stream
 		_music_b.volume_db = -30.0

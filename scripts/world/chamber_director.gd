@@ -224,17 +224,36 @@ func force_clear_room() -> void:
 func _award_clear() -> void:
 	room_clear = true
 	RunManager.rooms_cleared += 1
-	for door: ChamberInteractable in chamber.doors:
+	var rolled_doors: Array[Dictionary] = ChamberPool.roll_exit_doors(chamber_number, RunManager.rng, RunManager.seen_gods_this_run)
+	for i: int in range(chamber.doors.size()):
+		var door: ChamberInteractable = chamber.doors[i]
 		door.unlocked = true
+		if chamber_number > 0 and chamber_number < 9 and i < rolled_doors.size():
+			var offer: Dictionary = rolled_doors[i]
+			var rtype: String = String(offer.get("reward_type", "boon"))
+			door.reward = "boon" if rtype.begins_with("boon") else rtype
+			var gid: String = String(offer.get("god_id", ""))
+			if not gid.is_empty():
+				door.god_id = gid
+				door.crest = AssetRegistry.get_texture("icons/crest_%s.png" % gid)
 	EventBus.chamber_cleared.emit(chamber_id, reward_type)
 	EventBus.sfx_requested.emit("door_unlock", player.global_position, 0.0)
 	match reward_type:
 		"obols":
-			RunManager.add_obols(45)
+			RunManager.add_obols(55)
 		"darkness":
-			RunManager.add_run_darkness(18)
-		"boon":
-			spawn_boon_orb(StyxChamberData.GODS[(chamber_number-1)%StyxChamberData.GODS.size()])
+			RunManager.add_run_darkness(25)
+		"centaur_heart":
+			RunManager.add_max_hp(25)
+			EventBus.vfx_requested.emit("boon_burst", player.global_position, Vector2.UP, Color("#ff4769"), 1.0)
+		"pom":
+			if not RunManager.active_boons.is_empty():
+				EventBus.pom_modal_requested.emit(RunManager.active_boons)
+			else:
+				RunManager.add_obols(45)
+		"boon", "midboss":
+			var god_pick: String = StyxChamberData.GODS[(chamber_number - 1) % StyxChamberData.GODS.size()]
+			spawn_boon_orb(god_pick)
 
 
 func spawn_boon_orb(god_id: String) -> ChamberInteractable:
@@ -268,7 +287,34 @@ func _interact(item: ChamberInteractable, _actor: PlayerController) -> void:
 		"mirror":
 			EventBus.mirror_modal_requested.emit()
 		"shop":
-			EventBus.shop_modal_requested.emit([{"id":"heal","name":"Stygian Nectar","cost":35,"amount":30}, {"id":"max_hp","name":"Centaur Heart","cost":65,"amount":25}])
+			var shop_god: String = StyxChamberData.GODS[RunManager.rng.randi_range(0, StyxChamberData.GODS.size() - 1)]
+			EventBus.shop_modal_requested.emit([
+				{
+					"item_id": "shop_boon_%s" % shop_god,
+					"display_name": "%s Boon" % shop_god.capitalize(),
+					"description": "Receive an immediate Olympian blessing from %s." % shop_god.capitalize(),
+					"cost": 120,
+					"kind": "boon",
+					"value": 1,
+					"god_id": shop_god
+				},
+				{
+					"item_id": "shop_heart",
+					"display_name": "Centaur Heart",
+					"description": "Permanently increases Max Life by +25 for this escape attempt.",
+					"cost": 85,
+					"kind": "max_hp",
+					"value": 25
+				},
+				{
+					"item_id": "shop_gyro",
+					"display_name": "Stygian Ambrosia",
+					"description": "Restores 40 Life immediately with warm Tartarus nectar.",
+					"cost": 45,
+					"kind": "heal",
+					"value": 40
+				}
+			])
 		"boon":
 			var choices: Array = []
 			if boon_offer_resolver.is_valid():

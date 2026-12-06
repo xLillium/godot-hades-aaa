@@ -169,9 +169,27 @@ func clear_all() -> void:
 	set_process(false)
 
 
+func _normalize_effect_id(effect_id: String) -> String:
+	match effect_id:
+		"slash_arc":
+			return "slash_1"
+		"nova":
+			return "nova_burst"
+		"deflect":
+			return "deflect_ripple"
+		"spawn_telegraph", "telegraph":
+			return "spawn_portal"
+		"urn_shards":
+			return "hit_spark"
+		_:
+			return effect_id
+
+
 func spawn(effect_id: String, world_pos: Vector2, direction: Vector2, tint: Color, scale_factor: float) -> void:
-	if not supports_effect(effect_id):
+	var canonical: String = _normalize_effect_id(effect_id)
+	if not supports_effect(canonical):
 		return
+	effect_id = canonical
 	var frame: int = Engine.get_process_frames()
 	if frame != _frame_marker:
 		_frame_marker = frame
@@ -196,7 +214,8 @@ func spawn(effect_id: String, world_pos: Vector2, direction: Vector2, tint: Colo
 
 
 func spawn_decal(decal_id: String, world_pos: Vector2, rotation_rad: float, tint: Color) -> void:
-	var kind: int = _decal_kind(decal_id)
+	var mapped_id: String = "bloodstone" if decal_id == "blood" else decal_id
+	var kind: int = _decal_kind(mapped_id)
 	if kind < 0:
 		return
 	var i: int = _decal_cursor

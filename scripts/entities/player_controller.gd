@@ -278,7 +278,10 @@ func _consume(action: String) -> bool:
 		_dash_time = config.dash_duration
 		_iframes = maxf(_iframes, config.dash_iframe_duration)
 		_ghost_time = 0.0
+		var dash_tint: Color = _slot_tint("dash", Color("#9a6bff"))
 		EventBus.sfx_requested.emit("dash_whoosh", global_position, 0.04)
+		EventBus.vfx_requested.emit("dash_burst", global_position, _dash_dir, dash_tint, 1.0)
+		EventBus.decal_requested.emit("dash_trail", global_position, _dash_dir.angle(), dash_tint)
 		return true
 	if action == "attack" and (state == "idle" or state == "dash"):
 		_start_swing(state == "dash")
@@ -379,8 +382,17 @@ func _start_swing(dash_strike: bool) -> void:
 	_swing_dir = aim
 	_step_time = 0.0
 	_touched.clear()
+	var slash_id: String = "dash_strike" if dash_strike else "slash_%d" % _combo
+	var slash_tint: Color = _slot_tint("attack", Color("#ff8a34"))
 	EventBus.sfx_requested.emit("blade_swing_%d" % (1 if dash_strike else _combo), global_position, 0.06)
-	EventBus.vfx_requested.emit("slash_arc", global_position, _swing_dir, Color("#ffba62"), _reach / 145.0)
+	EventBus.vfx_requested.emit(slash_id, global_position + _swing_dir * 38.0, _swing_dir, slash_tint, (_reach / 138.0) * (1.22 if _combo == 3 and not dash_strike else 1.05))
+
+
+func _slot_tint(slot: String, fallback: Color) -> Color:
+	var boon: BoonData = RunManager.get_slot_boon(slot).get("boon") as BoonData
+	if boon != null:
+		return boon.accent_color
+	return fallback
 
 
 func _is_melee() -> bool:
