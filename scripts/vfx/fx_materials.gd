@@ -1,0 +1,151 @@
+class_name FxMaterials
+extends RefCounted
+
+## Shared VFX texture generators, material factories and one-call helpers for the STYXBORN
+## custom CanvasItem shaders (hit flash, death banish, enemy telegraphs, silhouettes).
+
+static var _white_tex: ImageTexture = null
+static var _dot_tex: ImageTexture = null
+static var _streak_tex: ImageTexture = null
+static var _ghost_tex: ImageTexture = null
+static var _additive: CanvasItemMaterial = null
+static var _spark_ramp: Gradient = null
+static var _spark_curve: Curve = null
+
+
+static func white_texture() -> ImageTexture:
+	if _white_tex == null:
+		var img: Image = Image.create(8, 8, false, Image.FORMAT_RGBA8)
+		img.fill(Color.WHITE)
+		_white_tex = ImageTexture.create_from_image(img)
+	return _white_tex
+
+
+## Soft radial dot used by embers, ash and mist.
+static func soft_dot_texture() -> ImageTexture:
+	if _dot_tex == null:
+		var size: int = 48
+		var img: Image = Image.create(size, size, false, Image.FORMAT_RGBA8)
+		var c: float = float(size) * 0.5
+		for y: int in range(size):
+			for x: int in range(size):
+				var d: float = Vector2(float(x) + 0.5 - c, float(y) + 0.5 - c).length() / c
+				var a: float = clampf(1.0 - d, 0.0, 1.0)
+				a = a * a * (3.0 - 2.0 * a)
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
+		_dot_tex = ImageTexture.create_from_image(img)
+	return _dot_tex
+
+
+## Thin tapered streak used by sparks; its Y axis is the length (aligned to velocity by the emitter).
+static func streak_texture() -> ImageTexture:
+	if _streak_tex == null:
+		var w: int = 6
+		var h: int = 28
+		var img: Image = Image.create(w, h, false, Image.FORMAT_RGBA8)
+		for y: int in range(h):
+			for x: int in range(w):
+				var fy: float = float(y) / float(h - 1)
+				var fx: float = absf((float(x) + 0.5) / float(w) - 0.5) * 2.0
+				var taper: float = clampf(1.0 - fy, 0.0, 1.0)
+				var a: float = clampf(1.0 - fx / maxf(0.12 + taper * 0.88, 0.01), 0.0, 1.0)
+				a *= clampf((1.0 - fy) * 3.0 + 0.2, 0.0, 1.0)
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
+		_streak_tex = ImageTexture.create_from_image(img)
+	return _streak_tex
+
+
+## Flat capsule silhouette used as the dash-ghost afterimage (tinted by the hit_flash shader).
+static func ghost_texture() -> ImageTexture:
+	if _ghost_tex == null:
+		var w: int = 64
+		var h: int = 112
+		var img: Image = Image.create(w, h, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0.0, 0.0, 0.0, 0.0))
+		for y: int in range(h):
+			for x: int in range(w):
+				var px: float = float(x) + 0.5 - 32.0
+				var py: float = float(y) + 0.5
+				var body: float = (px * px) / (20.0 * 20.0) + ((py - 66.0) * (py - 66.0)) / (40.0 * 40.0)
+				var head: float = (px * px) / (13.0 * 13.0) + ((py - 22.0) * (py - 22.0)) / (15.0 * 15.0)
+				if body < 1.0 or head < 1.0:
+					img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0))
+		_ghost_tex = ImageTexture.create_from_image(img)
+	return _ghost_tex
+
+
+static func additive_material() -> CanvasItemMaterial:
+	if _additive == null:
+		_additive = CanvasItemMaterial.new()
+		_additive.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	return _additive
+
+
+static func spark_ramp() -> Gradient:
+	if _spark_ramp == null:
+		_spark_ramp = Gradient.new()
+		_spark_ramp.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+		_spark_ramp.colors = PackedColorArray([Color(1.0, 1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0, 0.85), Color(1.0, 1.0, 1.0, 0.0)])
+	return _spark_ramp
+
+
+static func spark_curve() -> Curve:
+	if _spark_curve == null:
+		_spark_curve = Curve.new()
+		_spark_curve.add_point(Vector2(0.0, 1.0))
+		_spark_curve.add_point(Vector2(1.0, 0.15))
+	return _spark_curve
+
+
+static func make_hit_flash_material() -> ShaderMaterial:
+	return AssetRegistry.make_shader_material("hit_flash")
+
+
+## White-flash any CanvasItem (Sprite2D, AnimatedSprite2D, ...) for `duration` seconds.
+## Creates a per-sprite hit_flash material on demand and leaves it installed.
+static func flash(item: CanvasItem, duration: float = 0.09, color: Color = Color.WHITE, hdr: float = 1.35) -> void:
+	if item == null or not is_instance_valid(item):
+		return
+	var mat: ShaderMaterial = item.material as ShaderMaterial
+	if mat == null or mat.shader == null or mat.shader.resource_path != "res://shaders/hit_flash.gdshader":
+		mat = make_hit_flash_material()
+		if mat == null:
+			return
+		item.material = mat
+	mat.set_shader_parameter("flash_color", color)
+	mat.set_shader_parameter("hdr_boost", hdr)
+	mat.set_shader_parameter("flash_amount", 1.0)
+	var tw: Tween = item.create_tween()
+	tw.tween_property(mat, "shader_parameter/flash_amount", 0.0, maxf(duration, 0.02)).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+## Death banish: burns the sprite away from the feet up. Frees `item` when finished if requested.
+static func banish(item: CanvasItem, duration: float = 0.55, edge: Color = Color(0.35, 1.0, 0.7), free_when_done: bool = true) -> void:
+	if item == null or not is_instance_valid(item):
+		return
+	var mat: ShaderMaterial = AssetRegistry.make_shader_material("banish_dissolve")
+	if mat == null:
+		return
+	mat.set_shader_parameter("edge_color", edge)
+	mat.set_shader_parameter("progress", 0.0)
+	mat.set_shader_parameter("seed", float(item.get_instance_id() % 61))
+	item.material = mat
+	var tw: Tween = item.create_tween()
+	tw.tween_property(mat, "shader_parameter/progress", 1.0, maxf(duration, 0.05)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	if free_when_done:
+		tw.tween_callback(item.queue_free)
+
+
+## Convenience: build a ready-to-add enemy telegraph quad (shape 0 circle, 1 cone, 2 lane).
+## Drive it by tweening shader parameter "progress" 0 -> 1 over the wind-up.
+static func make_telegraph(shape: int, size_px: Vector2, color: Color = Color(1.0, 0.16, 0.06)) -> Sprite2D:
+	var sp: Sprite2D = Sprite2D.new()
+	sp.texture = white_texture()
+	sp.scale = Vector2(size_px.x / 8.0, size_px.y / 8.0)
+	var mat: ShaderMaterial = AssetRegistry.make_shader_material("telegraph_ring")
+	if mat != null:
+		mat.set_shader_parameter("shape", shape)
+		mat.set_shader_parameter("color", color)
+		mat.set_shader_parameter("progress", 0.0)
+		sp.material = mat
+	return sp
