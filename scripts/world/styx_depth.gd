@@ -31,12 +31,14 @@ func _ready() -> void:
 			fog = Vector3(0.12, 0.11, 0.22)
 			fog_amount = 0.42
 		"sanctum":
-			fog = Vector3(0.47, 0.70, 0.66)
-			fog_amount = 0.36
+			fog = Vector3(0.13, 0.33, 0.35)
+			fog_amount = 0.34
+			glaze.set_shader_parameter("deep_water", Vector3(0.035, 0.17, 0.22))
+			glaze.set_shader_parameter("shoal_water", Vector3(0.08, 0.35, 0.35))
 		"fury":
 			fog = Vector3(0.20, 0.10, 0.30)
 		"asphodel":
-			fog_amount = 0.30
+			fog_amount = 0.26
 	glaze.set_shader_parameter("abyss_mist", fog)
 	glaze.set_shader_parameter("mist_amount", fog_amount)
 	material = glaze

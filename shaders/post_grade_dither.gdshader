@@ -2,10 +2,11 @@ shader_type canvas_item;
 render_mode unshaded, blend_disabled;
 
 // STYXBORN camera finish, applied to the tonemapped world beneath the HUD:
-// warm halation, biome grade, vignette, anti-banding dither, plus two combat accents that are
-// exactly zero in normal play (crit chromatic aberration and an inked impact frame).
+// biome grade, vignette, anti-banding dither, plus two combat accents that are exactly zero in
+// normal play (crit chromatic aberration and an inked impact frame). Bloom belongs to the
+// WorldEnvironment: the screen texture is sampled without mipmaps, so no mip chain is built.
 
-uniform sampler2D screen_texture : hint_screen_texture, filter_linear_mipmap, repeat_disable;
+uniform sampler2D screen_texture : hint_screen_texture, filter_linear, repeat_disable;
 // True when the viewport renders HDR 2D, which hands the shader linear colour.
 uniform bool linear_canvas = true;
 uniform vec3 shadow_lift = vec3(0.0);
@@ -13,7 +14,6 @@ uniform vec3 highlight_gain = vec3(1.0);
 uniform float saturation : hint_range(0.0, 2.0) = 1.0;
 uniform float contrast : hint_range(-1.0, 1.0) = 0.06;
 uniform float vignette : hint_range(0.0, 1.0) = 0.22;
-uniform float halation : hint_range(0.0, 1.0) = 0.16;
 // Peak amplitude in 8-bit steps.
 uniform float dither_lsb : hint_range(0.0, 2.0) = 0.9;
 uniform float ca_pixels : hint_range(0.0, 12.0) = 0.0;
@@ -37,15 +37,6 @@ void fragment() {
 		col.r = textureLod(screen_texture, SCREEN_UV + split, 0.0).r;
 		col.b = textureLod(screen_texture, SCREEN_UV - split, 0.0).b;
 	}
-	if (halation > 0.0) {
-		// Film-like red-orange bleed around fires and boons. Screen-blended, so it cannot clip.
-		vec3 near_blur = textureLod(screen_texture, SCREEN_UV, 3.0).rgb;
-		vec3 wide_blur = textureLod(screen_texture, SCREEN_UV, 5.0).rgb;
-		vec3 blur = near_blur * 0.55 + wide_blur * 0.45;
-		float heat = max(blur.r - 0.20, 0.0) * clamp((blur.r - blur.b) * 2.4, 0.0, 1.0);
-		col += vec3(1.0, 0.34, 0.09) * heat * halation * max(vec3(0.0), 1.0 - col);
-	}
-
 	vec3 tone = clamp(linear_canvas ? encode(col) : col, 0.0, 1.0);
 	float luma = dot(tone, vec3(0.2126, 0.7152, 0.0722));
 	tone = mix(vec3(luma), tone, saturation);

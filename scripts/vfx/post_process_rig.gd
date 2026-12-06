@@ -14,11 +14,11 @@ const IMPACT_MAX_DURATION: float = 0.08
 
 ## biome -> shadow lift, highlight gain, saturation, contrast, vignette
 const GRADES: Dictionary = {
-	"tartarus": [Vector3(0.004, 0.018, 0.022), Vector3(1.03, 1.00, 0.95), 1.04, 0.07, 0.24],
-	"asphodel": [Vector3(0.020, 0.004, 0.016), Vector3(1.03, 0.97, 0.90), 1.03, 0.08, 0.26],
-	"sanctum": [Vector3(0.000, 0.012, 0.022), Vector3(0.97, 0.99, 0.95), 1.02, 0.10, 0.22],
+	"tartarus": [Vector3(0.012, 0.014, 0.032), Vector3(1.03, 1.00, 0.96), 1.05, 0.07, 0.27],
+	"asphodel": [Vector3(0.022, 0.012, 0.024), Vector3(1.03, 0.97, 0.91), 0.99, 0.06, 0.26],
+	"sanctum": [Vector3(0.002, 0.014, 0.030), Vector3(1.05, 1.00, 0.94), 1.04, 0.10, 0.25],
 	"hub": [Vector3(0.020, 0.006, 0.014), Vector3(1.05, 0.99, 0.90), 1.04, 0.06, 0.28],
-	"fury": [Vector3(0.016, 0.004, 0.028), Vector3(1.02, 0.97, 1.01), 1.05, 0.08, 0.28],
+	"fury": [Vector3(0.022, 0.010, 0.032), Vector3(1.03, 0.97, 1.00), 0.98, 0.05, 0.28],
 }
 
 var _biome: String = "tartarus"

@@ -32,7 +32,7 @@ void fragment() {
 			+ sin(UV.y * 8.0 + t * 3.0 + seed) * 0.035;
 	vec2 p = vec2((UV.x + curl) * tongues + seed, UV.y * 1.7 + t);
 	float n = vnoise(p) * 0.68 + vnoise(p * 2.3 + vec2(0.0, t * 0.9) + 11.0) * 0.32;
-	float shape = smoothstep(0.42 + rise * 0.18, 0.55 + rise * 0.18, n);
+	float shape = smoothstep(0.38 + rise * 0.18, 0.62 + rise * 0.18, n);
 	float sides = smoothstep(0.0, 0.30, UV.x) * smoothstep(0.0, 0.30, 1.0 - UV.x);
 	float ends = smoothstep(0.0, 0.52, UV.y) * smoothstep(0.0, 0.20, 1.0 - UV.y);
 	float core = smoothstep(0.60, 0.76, n);
