@@ -1,6 +1,8 @@
 class_name StyxPillar
 extends StaticBody2D
 
+const BRAZIER_FOOT := Vector2(43, 16)
+
 var brazier: bool = true
 var burning: bool = false
 var clock: float
@@ -10,7 +12,6 @@ var stone: Sprite2D
 var bronze: Sprite2D
 var stone_tint: Color
 static var _pool_texture: GradientTexture2D
-static var _weathered_stone: Texture2D
 var cover_alpha := 1.0
 var beam_dir: Vector2
 var beam_clock: float = 0.0
@@ -28,14 +29,6 @@ func _ready() -> void:
 		_:
 			stone_art = AssetRegistry.get_texture("sprites/prop_pillar_tartarus.png")
 	var variation := fposmod(position.x * 0.013 + position.y * 0.007, 1.0)
-	if biome_id in ["tartarus", "fury"] and variation < 0.68 and stone_art != null and DisplayServer.get_name() != "headless":
-		if _weathered_stone == null:
-			var pigment := stone_art.get_image()
-			if pigment != null and (not pigment.is_compressed() or pigment.decompress() == OK):
-				pigment.adjust_bcs(1.0, 1.0, 0.65)
-				_weathered_stone = ImageTexture.create_from_image(pigment)
-		if _weathered_stone != null:
-			stone_art = _weathered_stone
 	bronze_art = AssetRegistry.get_texture("sprites/prop_brazier.png")
 	collision_layer = 1
 	collision_mask = 0
@@ -44,7 +37,9 @@ func _ready() -> void:
 	collider.polygon = PackedVector2Array([Vector2(-45, 0), Vector2(0, -24), Vector2(45, 0), Vector2(0, 24)])
 	add_child(collider)
 	clock = position.x * 0.01
-	stone_tint = Color("#d5e0dc") if biome_id in ["tartarus", "fury"] else Color("#fff1df")
+	stone_tint = Color(1.18, 1.10, 1.00)
+	if biome_id in ["tartarus", "fury"]:
+		stone_tint = Color(1.17, 1.26, 1.14).lerp(Color(1.39, 1.33, 1.30), variation)
 	if stone_art != null:
 		var extent := Vector2(150, 214)
 		if biome_id == "asphodel":
@@ -55,14 +50,18 @@ func _ready() -> void:
 		stone.scale *= lerpf(0.94, 1.06, variation)
 		stone.flip_h = sin(position.x + position.y) < 0
 		stone.self_modulate = stone_tint
-	if brazier and biome_id in ["tartarus", "fury"] and bronze_art != null:
-		bronze = _art_sprite(bronze_art, Vector2(40, 55), Vector2(43, 16))
+	if brazier and biome_id in ["tartarus", "fury", "hub"] and bronze_art != null:
+		var extent := Vector2(60, 83) if biome_id == "hub" else Vector2(40, 55)
+		bronze = _art_sprite(bronze_art, extent, BRAZIER_FOOT)
 	set_physics_process(false)
 
 
 func _art_sprite(texture: Texture2D, extent: Vector2, base: Vector2) -> Sprite2D:
 	var art := Sprite2D.new()
 	art.texture = texture
+	# All pillar and brazier canvases have at least 30 transparent side texels.
+	art.region_enabled = true
+	art.region_rect = Rect2(28, 6, texture.get_width() - 56, texture.get_height() - 12)
 	art.offset.y = -texture.get_height() * 0.5
 	art.scale = extent / texture.get_size()
 	art.position = base
@@ -110,15 +109,20 @@ func _process(dt: float) -> void:
 	var obscured := _covers(get_tree().get_first_node_in_group("player") as Node2D)
 	if not obscured:
 		obscured = _covers(get_tree().get_first_node_in_group("boss") as Node2D)
-	cover_alpha = lerpf(cover_alpha, 0.36 if obscured else 1.0, 1.0 - exp(-14.0 * dt))
+	if burning:
+		queue_redraw()
+	var target := 0.36 if obscured else 1.0
+	if cover_alpha == target:
+		return
+	cover_alpha = lerpf(cover_alpha, target, 1.0 - exp(-14.0 * dt))
+	if absf(cover_alpha - target) < 0.002:
+		cover_alpha = target
 	if stone != null:
 		stone.modulate.a = cover_alpha
 	else:
 		self_modulate.a = cover_alpha
 	if bronze != null:
 		bronze.modulate.a = cover_alpha
-	if burning:
-		queue_redraw()
 
 
 func _covers(actor: Node2D) -> bool:

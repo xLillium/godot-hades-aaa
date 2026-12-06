@@ -1,6 +1,7 @@
 class_name ChamberBuilder
 extends Node2D
 
+const OPAQUE_FLOOR := preload("res://scripts/world/opaque_floor.gdshader")
 const PAINT_SIZE := Vector2i(2048, 1280)
 # Include the backdrop beyond the camera's maximum follow offset and shake.
 const BAKE_WORLD_SCALE := 1.24
@@ -31,7 +32,6 @@ func build(room_index: int) -> void:
 	actors.z_index = 10
 	actors.y_sort_enabled = true
 	add_child(actors)
-	var chasm_cells: Array[Vector2i] = []
 	for y: int in 11:
 		for x: int in 11:
 			var symbol: String = StyxChamberData.glyph(rows, x, y)
@@ -43,7 +43,6 @@ func build(room_index: int) -> void:
 					_solid(hole, 2)
 					_chasms.append(hole)
 					_chasm_bounds.append(Rect2(point - StyxChamberData.HALF, StyxChamberData.HALF * 2))
-					chasm_cells.append(Vector2i(x, y))
 				"#":
 					grid.set_point_solid(Vector2i(x, y))
 					var pillar: StyxPillar = StyxPillar.new()
@@ -53,9 +52,15 @@ func build(room_index: int) -> void:
 					actors.add_child(pillar)
 					pillars.append(pillar)
 				"u":
-					for j: int in (2 if (x+y)%3==0 else 1):
+					var count := 2 if (x + y) % 3 == 0 else 1
+					if biome_id == "hub":
+						count += 1
+					for j: int in count:
 						var urn: DestructibleUrn = DestructibleUrn.new()
-						urn.position = point + Vector2(j*27, j*7)
+						var offset := Vector2(j * 27, j * 7)
+						if biome_id == "hub":
+							offset = point.direction_to(Vector2.ZERO).rotated(0.31 * j) * (j * 26)
+						urn.position = point + offset
 						urn.scale = Vector2.ONE*(1.0-j*0.23)
 						actors.add_child(urn)
 				"^", ">":
@@ -100,10 +105,6 @@ func build(room_index: int) -> void:
 		_solid(PackedVector2Array([a, b, b+outward, a+outward]), 1)
 	if DisplayServer.get_name() != "headless":
 		_bake_chamber()
-		if not chasm_cells.is_empty():
-			var water := StyxDepth.new()
-			water.build(chasm_cells, rows, StyxChamberData.is_volcanic(index))
-			add_child(water)
 
 
 func _bake_chamber() -> void:
@@ -123,7 +124,6 @@ func _bake_chamber() -> void:
 	painting.biome_id = biome_id
 	painting.rows = rows
 	painting.traps = traps
-	painting.paving = AssetRegistry.get_texture("tiles/tile_tartarus_stone.png")
 	painting.position = Vector2(PAINT_SIZE) * 0.5
 	painting.scale = Vector2.ONE / BAKE_WORLD_SCALE
 	bake.add_child(painting)
@@ -131,6 +131,10 @@ func _bake_chamber() -> void:
 	var floor_sprite := Sprite2D.new()
 	floor_sprite.name = "PaintedChamber"
 	floor_sprite.texture = bake.get_texture()
+	# The bake fills the frame. Copy it without blending against the HDR back buffer.
+	var opaque := ShaderMaterial.new()
+	opaque.shader = OPAQUE_FLOOR
+	floor_sprite.material = opaque
 	floor_sprite.scale = Vector2.ONE * BAKE_WORLD_SCALE
 	floor_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(floor_sprite)

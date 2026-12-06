@@ -1,41 +1,31 @@
 class_name StyxDepth
-extends MeshInstance2D
+extends Node2D
 
-## Disconnected water diamonds share one indexed surface, UV field and material.
-## The walls and reflected light beneath them are baked into the chamber.
-func build(cells: Array[Vector2i], rows: Array, volcanic: bool) -> void:
-	var vertices := PackedVector2Array()
-	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
-	for cell: Vector2i in cells:
-		var x := cell.x
-		var y := cell.y
-		# Inset only the banks. Neighbouring water tiles meet at their shared edge.
-		var left := x - (0.50 if StyxChamberData.glyph(rows, x-1, y) == "~" else 0.21)
-		var rear := y - (0.50 if StyxChamberData.glyph(rows, x, y-1) == "~" else 0.21)
-		var right := x + (0.50 if StyxChamberData.glyph(rows, x+1, y) == "~" else 0.41)
-		var front := y + (0.50 if StyxChamberData.glyph(rows, x, y+1) == "~" else 0.41)
-		var first := vertices.size()
-		var corners := PackedVector2Array([
-			StyxChamberData.project(left, rear), StyxChamberData.project(right, rear),
-			StyxChamberData.project(right, front), StyxChamberData.project(left, front)
-		])
-		for vertex: Vector2 in corners:
-			vertices.append(vertex)
-			uvs.append(vertex / Vector2(310, 160))
-		indices.append_array(PackedInt32Array([first, first+1, first+2, first, first+2, first+3]))
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var surface := ArrayMesh.new()
-	surface.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh = surface
-	var chasm_material := AssetRegistry.make_shader_material("styx_chasm")
-	if chasm_material != null:
-		chasm_material.set_shader_parameter("molten", float(volcanic))
-		chasm_material.set_shader_parameter("edge_soft", 0.0)
-		material = chasm_material
-	z_index = 1
-	modulate.a = 0.62
+const PIGMENT := preload("res://scripts/world/depth_pigment.gdshader")
+var volcanic: bool
+var biome: String
+
+
+func _ready() -> void:
+	show_behind_parent = true
+	texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	var glaze := ShaderMaterial.new()
+	glaze.shader = PIGMENT
+	glaze.set_shader_parameter("molten", volcanic)
+	material = glaze
+
+
+## One continuous painted surface is visible through every opening in the floor.
+func _draw() -> void:
+	var tile := AssetRegistry.get_texture("tiles/tile_asphodel_lava.png" if volcanic else "tiles/tile_styx_abyss.png")
+	var size_px := Vector2(ChamberBuilder.PAINT_SIZE) * ChamberBuilder.BAKE_WORLD_SCALE
+	var sea := Rect2(-size_px * 0.5, size_px)
+	var corners := PackedVector2Array([sea.position, Vector2(sea.end.x, sea.position.y), sea.end, Vector2(sea.position.x, sea.end.y)])
+	var uv := PackedVector2Array()
+	var repeat_size := Vector2(706, 412) if volcanic else Vector2(932, 554)
+	for p: Vector2 in corners:
+		uv.append(Vector2(p.x + 0.23 * p.y, p.y) / repeat_size)
+	var tint := Color(0.88, 0.80, 0.78) if volcanic else Color("#cddafa")
+	if biome == "sanctum":
+		tint = Color(0.81, 1.06, 1.23)
+	draw_polygon(corners, PackedColorArray([tint]), uv, tile)

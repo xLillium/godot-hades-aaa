@@ -94,6 +94,8 @@ func enter_room(where: Vector2, new_life: bool) -> void:
 	velocity = Vector2.ZERO
 	_push = Vector2.ZERO
 	_last_floor = where
+	# A new chamber accepts a fresh button press while held movement continues.
+	_script_actions.clear()
 	rig.position = Vector2.ZERO
 	state = "idle"
 	_dash_time = 0.0
@@ -101,6 +103,7 @@ func enter_room(where: Vector2, new_life: bool) -> void:
 	_combo_window = 0.0
 	_buffer.clear()
 	_ghosts.clear()
+	queue_redraw()
 	_touched.clear()
 	_dash_contacts.clear()
 	_special_lock = 0.0
@@ -179,6 +182,7 @@ func _process(delta: float) -> void:
 	if state == "dead":
 		return
 	_read_aim()
+	var had_stroke := _is_melee() or not _ghosts.is_empty()
 	var remaining: float = minf(delta, 0.1)
 	while remaining > 0.00001:
 		var step: float = minf(remaining, 1.0 / 120.0)
@@ -188,8 +192,15 @@ func _process(delta: float) -> void:
 			break
 	var stance := "strike" if _is_melee() else state
 	var look := _swing_dir if _is_melee() else (_dash_dir if state == "dash" else aim)
-	rig.pose(velocity, look, 0.9 if _is_melee() and _step_time >= _windup else 0.0, false, delta, stance)
-	queue_redraw()
+	var extension := 0.0
+	if _is_melee():
+		# Anticipate, plant through the damage window, then unwind in recovery.
+		var plant := smoothstep(_windup * 0.67, _windup + _active * 0.24, _step_time)
+		var recoil := smoothstep(_windup + _active, _windup + _active + _recovery, _step_time)
+		extension = plant * (1.0 - recoil * 0.80)
+	rig.pose(velocity, look, extension, false, delta, stance)
+	if had_stroke or _is_melee() or not _ghosts.is_empty():
+		queue_redraw()
 
 
 func _tick(dt: float) -> void:
@@ -197,11 +208,15 @@ func _tick(dt: float) -> void:
 	_combo_window = maxf(0.0, _combo_window - dt)
 	_special_lock = maxf(0.0, _special_lock - dt)
 	if dash_charges < max_charges:
+		# The recharge pip is sixteen pixels tall. A half-pixel change is visible.
+		var old_step := ceili(32.0 * _recharge / config.dash_cooldown)
 		_recharge -= dt
-		if _recharge <= 0.0:
+		var replenished := _recharge <= 0.0
+		if replenished:
 			dash_charges += 1
 			_recharge = config.dash_cooldown if dash_charges < max_charges else 0.0
-		EventBus.player_dash_changed.emit(dash_charges, max_charges, 1.0 - _recharge / config.dash_cooldown)
+		if replenished or old_step != ceili(32.0 * _recharge / config.dash_cooldown):
+			EventBus.player_dash_changed.emit(dash_charges, max_charges, 1.0 - _recharge / config.dash_cooldown)
 	for action: String in ACTIONS:
 		if _buffer.has(action):
 			if _consume(action):
@@ -278,6 +293,7 @@ func _consume(action: String) -> bool:
 		dash_charges -= 1
 		if _recharge <= 0.0:
 			_recharge = config.dash_cooldown
+		EventBus.player_dash_changed.emit(dash_charges, max_charges, 1.0 - _recharge / config.dash_cooldown)
 		collision_mask = 1
 		_dash_time = config.dash_duration
 		_iframes = maxf(_iframes, config.dash_iframe_duration)
@@ -386,6 +402,7 @@ func _start_swing(dash_strike: bool) -> void:
 	_swing_dir = aim
 	_step_time = 0.0
 	_touched.clear()
+	rig.pose(velocity, _swing_dir, 0.0, false, 0.0, "strike")
 	var slash_id: String = "dash_strike" if dash_strike else "slash_%d" % _combo
 	var slash_tint: Color = _slot_tint("attack", Color("#ff8a34"))
 	EventBus.sfx_requested.emit("blade_swing_%d" % (1 if dash_strike else _combo), global_position, 0.06)
@@ -543,6 +560,8 @@ func take_damage(amount: int, knockback: Vector2, source_name: String) -> void:
 			burst(global_position, 240.0, 65, "call")
 		else:
 			state = "dead"
+			_ghosts.clear()
+			queue_redraw()
 			EventBus.player_died.emit(source_name)
 			if RunManager.in_run:
 				RunManager.finish_run(false, source_name)
