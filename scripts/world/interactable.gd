@@ -1,0 +1,139 @@
+class_name ChamberInteractable
+extends Area2D
+
+signal activated(item: ChamberInteractable, player: PlayerController)
+
+var kind: String = "door"
+var reward: String = "boon"
+var god_id: String = "athena"
+var unlocked: bool = false
+var mirrored: bool = false
+var clock: float = 0.0
+var door_art: Texture2D
+var crest: Texture2D
+
+
+func _ready() -> void:
+	add_to_group("interactables")
+	collision_layer = 64
+	collision_mask = 0
+	monitoring = false
+	var disc: CircleShape2D = CircleShape2D.new()
+	disc.radius = 42
+	var shape: CollisionShape2D = CollisionShape2D.new()
+	shape.shape = disc
+	add_child(shape)
+	if kind == "door":
+		door_art = AssetRegistry.get_texture("sprites/prop_exit_door.png")
+	if reward == "boon" or kind == "boon":
+		crest = AssetRegistry.get_texture("icons/crest_%s.png" % god_id)
+
+
+func prompt() -> String:
+	match kind:
+		"mirror":
+			return "Gaze into the Mirror"
+		"shop":
+			return "Trade with Charon"
+		"boon":
+			return "Accept %s's blessing" % god_id.capitalize()
+		_:
+			if reward == "victory":
+				return "Leave Tartarus"
+			return "Begin escape" if reward == "escape" else "Enter  ·  %s" % reward.capitalize()
+
+
+func activate(player: PlayerController) -> void:
+	if unlocked:
+		activated.emit(self, player)
+
+
+func _process(dt: float) -> void:
+	clock += dt
+	queue_redraw()
+
+
+func _p(points: PackedVector2Array, tint: Color) -> void:
+	draw_colored_polygon(points, tint)
+	var loop: PackedVector2Array = points.duplicate()
+	loop.append(loop[0])
+	draw_polyline(loop, Color("#120f1c"), 2.4, true)
+
+
+func _draw() -> void:
+	match kind:
+		"door":
+			if door_art != null:
+				draw_set_transform(Vector2.ZERO, 0, Vector2(-1 if mirrored else 1, 1))
+				draw_texture_rect(door_art, Rect2(-94, -206, 188, 216), false, Color.WHITE if unlocked else Color("#a9a4ac"))
+			else:
+				_gate()
+			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+			_sigil(Vector2(0, -104+sin(clock*2)*4), reward, unlocked)
+		"mirror":
+			_gate(0.7)
+			draw_set_transform(Vector2(0, -65), 0, Vector2(0.63, 1))
+			draw_circle(Vector2.ZERO, 40, Color("#99775c"), true, -1, true)
+			draw_circle(Vector2.ZERO, 36, Color("#312541"), true, -1, true)
+			draw_arc(Vector2.ZERO, 31, 2, 4.6, 25, Color("#c597cf"), 3, true)
+		"shop":
+			_p(ChamberBuilder.diamond(Vector2.ZERO, 0.68), Color("#6b4c42"))
+			for j: int in 4:
+				draw_set_transform(Vector2(-21+j*13, -12-j%2*4), 0, Vector2(1, 0.5))
+				draw_circle(Vector2.ZERO, 10, Color("#e5b563"), true, -1, true)
+				draw_arc(Vector2.ZERO, 8, 0, TAU, 18, Color("#805133"), 2, true)
+		"boon":
+			var tint: Color = _god_color()
+			draw_colored_polygon(PackedVector2Array([Vector2(-24, 0), Vector2(-9, -199), Vector2(9, -199), Vector2(24, 0)]), Color(tint, 0.10))
+			draw_set_transform(Vector2.ZERO, 0, Vector2(1, 0.43))
+			draw_arc(Vector2.ZERO, 38, 0, TAU, 38, tint, 2, true)
+			draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+			_sigil(Vector2(0, -49+sin(clock*2.7)*6),"boon", true)
+
+
+func _gate(factor: float = 1.0) -> void:
+	draw_set_transform(Vector2.ZERO, 0, Vector2((-1 if mirrored else 1)*factor, factor))
+	var arch: PackedVector2Array = PackedVector2Array([Vector2(-60, 10), Vector2(-60, -110), Vector2(-52, -143), Vector2(-24, -168), Vector2(0, -181), Vector2(26, -161), Vector2(53, -131), Vector2(59, -98), Vector2(59, 10)])
+	_p(arch, Color("#6a645c"))
+	for i: int in arch.size():
+		arch[i] = arch[i]*Vector2(0.77, 0.89)
+	_p(arch, Color("#1c1c2a"))
+	for side: int in [-1, 1]:
+		var x: float = side*57.0
+		draw_line(Vector2(x, 5), Vector2(x, -126), Color("#302d34"), 16, true)
+		draw_line(Vector2(x-3, 1), Vector2(x-3, -122), Color("#a69a7a"), 3, true)
+		for j: int in 3:
+			draw_line(Vector2(x-10, -9-j*53), Vector2(x+10, -9-j*53), Color("#c3a778"), 4, true)
+	for j: int in 7:
+		var x: float = -36.0+j*12
+		draw_line(Vector2(x, -10), Vector2(x, -126+absf(x)*0.45), Color("#44434b"), 3, true)
+	draw_line(Vector2(-43, -14), Vector2(43, -14), Color("#b09976"), 4, true)
+
+
+func _god_color() -> Color:
+	return {"zeus":Color("#ffce64"),"athena":Color("#c2ceff"),"ares":Color("#ff777e"),"artemis":Color("#90e89d"),"poseidon":Color("#7be3d3")}.get(god_id, Color("#b5e8c1"))
+
+
+func _sigil(p: Vector2, symbol: String, lit: bool) -> void:
+	var tint: Color = _god_color() if symbol == "boon" else Color("#edc27a") if symbol in ["obols","escape"] else Color("#c397ef")
+	if not lit:
+		tint = tint.darkened(0.48)
+	draw_circle(p, 30, Color(tint, 0.12 if lit else 0.05), true, -1, true)
+	var plate: PackedVector2Array = PackedVector2Array([p+Vector2(0, -25), p+Vector2(20, 0), p+Vector2(0, 25), p+Vector2(-20, 0)])
+	_p(plate, Color("#25232c"))
+	plate.append(plate[0])
+	draw_polyline(plate, tint, 2.4, true)
+	if symbol=="boon" and crest != null:
+		draw_texture_rect(crest, Rect2(p-Vector2(19, 19), Vector2(38, 38)), false)
+	elif symbol=="obols":
+		draw_arc(p, 10, 0, TAU, 26, tint, 3, true)
+		draw_line(p+Vector2(-2, 6), p+Vector2(3, -7), tint, 2, true)
+	elif symbol in ["escape","victory"]:
+		draw_polyline(PackedVector2Array([p+Vector2(-9, 6), p+Vector2(0, -9), p+Vector2(9, 6)]), tint, 3, true)
+	elif symbol=="darkness":
+		draw_colored_polygon(PackedVector2Array([p+Vector2(-7, 1), p+Vector2(1, -13), p+Vector2(8, -1), p+Vector2(1, 11)]), tint)
+		draw_line(p+Vector2(1, -12), p+Vector2(2, 7), Color("#f4caff"), 1.8, true)
+	else:
+		for i: int in 6:
+			var dir: Vector2 = Vector2.from_angle(TAU*i/6.0)
+			draw_line(p+dir*4, p+dir*12, tint, 2.2, true)

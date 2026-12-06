@@ -1,0 +1,297 @@
+class_name ChamberDirector
+extends Node2D
+
+signal player_ready(player: PlayerController)
+signal reward_door_chosen(reward_type: String, destination: String)
+
+@export var initial_chamber: String = "hub_obsidian_hall"
+@export var spawn_warning_sec: float = 0.78
+var player: PlayerController
+var camera_rig: CameraRig
+var chamber: ChamberBuilder
+var chamber_id: String
+var chamber_number: int
+var wave_index: int = 0
+var room_clear: bool = false
+var boon_offer_resolver: Callable # (god_id) -> Array of choice dictionaries
+var reward_type: String = "boon"
+var boss: BossNyxara
+var _pending: Array[Dictionary] = []
+var _wave_wait: float = 0.0
+var _freeze: float = 0.0
+var _prompt: ChamberInteractable
+var _load_queued: bool = false
+var _reward_next: String = ""
+const HERO_SCENE: PackedScene = preload("res://scenes/entities/player.tscn")
+const ENEMY_SCENE: PackedScene = preload("res://scenes/entities/enemy.tscn")
+const BOSS_SCENE: PackedScene = preload("res://scenes/entities/boss_nyxara.tscn")
+
+
+func _ready() -> void:
+	add_to_group("chamber_director")
+	camera_rig = CameraRig.new()
+	camera_rig.name = "CameraRig"
+	add_child(camera_rig)
+	EventBus.hitstop_requested.connect(_hitstop)
+	EventBus.boss_phase_changed.connect(_phase_changed)
+	EventBus.start_new_run_requested.connect(_start_requested)
+	EventBus.run_started.connect(_run_started)
+	EventBus.return_to_hub_requested.connect(_hub_requested)
+	load_chamber_by_id(initial_chamber)
+
+
+func _start_requested() -> void:
+	if not RunManager.in_run:
+		RunManager.start_new_run()
+
+
+func _run_started() -> void:
+	_reward_next = "boon"
+	var first: String = RunManager.chamber_sequence[0] if not RunManager.chamber_sequence.is_empty() else StyxChamberData.IDS[1]
+	_request_load(first)
+
+
+func _hub_requested() -> void:
+	_request_load(StyxChamberData.IDS[0])
+
+
+func _request_load(id: String) -> void:
+	if not _load_queued:
+		_load_queued = true
+		load_chamber_by_id.call_deferred(id)
+
+
+func load_chamber_by_id(id: String) -> void:
+	_load_queued = false
+	var index: int = StyxChamberData.IDS.find(id)
+	if index < 0:
+		push_warning("Unknown chamber '%s'" % id)
+		return
+	var new_life: bool = index == 0 or chamber_id == StyxChamberData.IDS[0]
+	if is_instance_valid(chamber):
+		if is_instance_valid(player):
+			player.reparent(self)
+		remove_child(chamber)
+		chamber.queue_free()
+	_pending.clear()
+	_freeze = 0
+	chamber_number = index
+	chamber_id = id
+	_prompt = null
+	EventBus.interact_prompt_changed.emit(false,"", Vector2.ZERO)
+	boss = null
+	wave_index = 0
+	_wave_wait = 0.4
+	room_clear = index == 0
+	reward_type = _reward_next if not _reward_next.is_empty() else "boon"
+	_reward_next = ""
+	chamber = ChamberBuilder.new()
+	chamber.name = "Chamber"
+	add_child(chamber)
+	chamber.build(index)
+	if not is_instance_valid(player):
+		player = HERO_SCENE.instantiate() as PlayerController
+		player.name = "Kaelen"
+		player.position = chamber.arrival
+		chamber.actors.add_child(player)
+	else:
+		player.reparent(chamber.actors)
+		player.enter_room(chamber.to_global(chamber.arrival), new_life)
+	camera_rig.follow(player)
+	for n: Node in chamber.actors.get_children():
+		if n is ChamberInteractable:
+			(n as ChamberInteractable).activated.connect(_interact)
+	if RunManager.in_run and index > 0:
+		var seq_idx: int = RunManager.chamber_sequence.find(id)
+		RunManager.chamber_index = seq_idx if seq_idx >= 0 else index-1
+	player_ready.emit(player)
+	EventBus.chamber_entered.emit(id, index, StyxChamberData.NAMES[index])
+	EventBus.music_state_requested.emit("hub" if index == 0 else ("boss_p1" if index == 9 else "combat"))
+
+
+func _input(event: InputEvent) -> void:
+	if _freeze > 0.0 and is_instance_valid(player):
+		player.capture_input(event)
+
+
+func _process(dt: float) -> void:
+	if _freeze > 0.0:
+		_freeze -= dt
+		if _freeze <= 0.0 and is_instance_valid(chamber):
+			chamber.process_mode = Node.PROCESS_MODE_INHERIT
+		return
+	if is_instance_valid(player):
+		var nearest: ChamberInteractable = player.nearby_interactable()
+		if nearest != _prompt:
+			_prompt = nearest
+			EventBus.interact_prompt_changed.emit(nearest != null, nearest.prompt() if nearest != null else "", nearest.global_position if nearest != null else Vector2.ZERO)
+
+
+func _physics_process(dt: float) -> void:
+	if not is_instance_valid(chamber) or _freeze > 0.0 or player.state == "dead" or _load_queued:
+		return
+	for i: int in range(_pending.size()-1, -1, -1):
+		var request: Dictionary = _pending[i]
+		request.time = float(request.time)-dt
+		var seal: Line2D = request.seal as Line2D
+		seal.scale = Vector2(1, 0.54)*(0.72+0.28*clampf(float(request.time)/spawn_warning_sec, 0, 1))
+		if float(request.time)<=0.0:
+			seal.queue_free()
+			_spawn(String(request.kind), request.point)
+			_pending.remove_at(i)
+	if chamber_number == 0 or room_clear or not _pending.is_empty() or not get_tree().get_nodes_in_group("enemies").is_empty():
+		return
+	_wave_wait -= dt
+	if _wave_wait > 0.0:
+		return
+	var waves: Array = StyxChamberData.WAVES[chamber_number]
+	if wave_index >= waves.size():
+		_award_clear()
+		return
+	var wave: Array = waves[wave_index]
+	wave_index += 1
+	_wave_wait = 0.78
+	EventBus.wave_started.emit(chamber_id, wave_index, waves.size())
+	for i: int in wave.size():
+		var p: Vector2 = chamber.portals[(i+wave_index-1)%chamber.portals.size()]
+		_queue_spawn(String(wave[i]), p + Vector2.from_angle(i*2.39)*14, i*0.12)
+
+
+func _queue_spawn(kind: String, at: Vector2, delay: float = 0.0) -> void:
+	var p: Vector2 = chamber.nearest_floor(at)
+	# Keep authored portals legible when several enemies share one.
+	var neighbors: int = 0
+	for request: Dictionary in _pending:
+		if p.distance_to(request.point)<50.0:
+			neighbors += 1
+	if neighbors > 0:
+		p += Vector2.from_angle(neighbors*2.39)*22.0
+	var seal: Line2D = Line2D.new()
+	seal.name = "SpawnSeal"
+	seal.closed = true
+	seal.antialiased = true
+	seal.width = 3.8
+	seal.default_color = Color("#d8a1ff") if kind.begins_with("*") or kind == "nyxara" else Color("#ff946c")
+	for i: int in 60:
+		seal.add_point(Vector2.from_angle(TAU*i/60.0)*(41.0 if i%5 != 0 else 34.0))
+	seal.position = p
+	seal.scale.y = 0.54
+	chamber.actors.add_child(seal)
+	_pending.append({"kind":kind,"point":p,"time":spawn_warning_sec+delay,"seal":seal})
+	EventBus.vfx_requested.emit("spawn_telegraph", seal.global_position, Vector2.UP, seal.default_color, 1.0)
+	EventBus.sfx_requested.emit("enemy_telegraph", seal.global_position, 0.05)
+
+
+func _summon_at_world(kind: String, where: Vector2) -> void:
+	_queue_spawn(kind, chamber.to_local(where))
+
+
+func _spawn(kind: String, at: Vector2) -> void:
+	var foe: EnemyBase
+	if kind == "nyxara":
+		boss = BOSS_SCENE.instantiate() as BossNyxara
+		boss.summoned.connect(_summon_at_world)
+		foe = boss
+	else:
+		foe = ENEMY_SCENE.instantiate() as EnemyBase
+		foe.is_elite = kind.begins_with("*")
+		foe.archetype = kind.trim_prefix("*")
+	foe.navigation = chamber.steering
+	foe.config = player.config
+	foe.position = at
+	chamber.actors.add_child(foe)
+
+
+func spawn_test_swarm(count: int) -> void:
+	var types: Array[String] = ["cinder_skull","stygian_brute","wraith_weaver","aegis_hoplite","ashen_bombardier","shade_stalker"]
+	for i: int in maxi(0, count):
+		var p: Vector2 = player.position + Vector2.from_angle(i*2.39996)*(180.0+fmod(i*43.0, 225.0))
+		_queue_spawn(("*" if i%7==6 else "")+types[i%types.size()], p, fmod(i*0.02, 0.24))
+
+
+func force_clear_room() -> void:
+	for request: Dictionary in _pending:
+		(request.seal as Line2D).queue_free()
+	_pending.clear()
+	for node: Node in get_tree().get_nodes_in_group("enemies"):
+		var foe: EnemyBase = node as EnemyBase
+		foe.die()
+	wave_index = (StyxChamberData.WAVES[chamber_number] as Array).size()
+	if chamber_number > 0 and not room_clear:
+		_award_clear()
+
+
+func _award_clear() -> void:
+	room_clear = true
+	RunManager.rooms_cleared += 1
+	for door: ChamberInteractable in chamber.doors:
+		door.unlocked = true
+	EventBus.chamber_cleared.emit(chamber_id, reward_type)
+	EventBus.sfx_requested.emit("door_unlock", player.global_position, 0.0)
+	match reward_type:
+		"obols":
+			RunManager.add_obols(45)
+		"darkness":
+			RunManager.add_run_darkness(18)
+		"boon":
+			spawn_boon_orb(StyxChamberData.GODS[(chamber_number-1)%StyxChamberData.GODS.size()])
+
+
+func spawn_boon_orb(god_id: String) -> ChamberInteractable:
+	var orb: ChamberInteractable = ChamberInteractable.new()
+	orb.kind = "boon"
+	orb.god_id = god_id
+	orb.unlocked = true
+	orb.position = chamber.nearest_floor(player.position+Vector2(45, -25))
+	chamber.actors.add_child(orb)
+	orb.activated.connect(_interact)
+	return orb
+
+
+func _interact(item: ChamberInteractable, _actor: PlayerController) -> void:
+	match item.kind:
+		"door":
+			if chamber_number == 0:
+				if not _load_queued:
+					RunManager.start_new_run()
+			elif chamber_number == 9:
+				if RunManager.in_run:
+					RunManager.finish_run(true)
+				else:
+					_hub_requested()
+			else:
+				_reward_next = item.reward
+				var next_index: int = RunManager.chamber_index+1
+				var next: String = RunManager.chamber_sequence[next_index] if RunManager.in_run and next_index < RunManager.chamber_sequence.size() else StyxChamberData.IDS[chamber_number+1]
+				reward_door_chosen.emit(item.reward, next)
+				_request_load(next)
+		"mirror":
+			EventBus.mirror_modal_requested.emit()
+		"shop":
+			EventBus.shop_modal_requested.emit([{"id":"heal","name":"Stygian Nectar","cost":35,"amount":30}, {"id":"max_hp","name":"Centaur Heart","cost":65,"amount":25}])
+		"boon":
+			var choices: Array = []
+			if boon_offer_resolver.is_valid():
+				choices = boon_offer_resolver.call(item.god_id)
+			else:
+				for resource: Resource in RunManager.boon_catalog:
+					var boon: BoonData = resource as BoonData
+					if boon != null and boon.god_id == item.god_id and not RunManager.has_boon_id(boon.boon_id):
+						choices.append({"boon":boon,"rarity":"Common"})
+						if choices.size() >= 3:
+							break
+			if not choices.is_empty():
+				item.unlocked = false
+				item.queue_free()
+				EventBus.boon_modal_requested.emit(item.god_id, choices)
+
+
+func _hitstop(duration_sec: float, _intensity: float) -> void:
+	if is_instance_valid(chamber) and duration_sec > 0.0:
+		_freeze = maxf(_freeze, clampf(duration_sec, 0.035, 0.090))
+		chamber.process_mode = Node.PROCESS_MODE_DISABLED
+
+
+func _phase_changed(phase: int, _name: String) -> void:
+	if phase == 2 and is_instance_valid(chamber) and chamber_number == 9:
+		chamber.hazard_shift()
