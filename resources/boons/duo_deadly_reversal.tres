@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "duo_deadly_reversal"
+display_name = "Deadly Reversal"
+god_id = "duo"
+slot = "duo"
+description = "After a successful Deflect, your direct hits gain critical chance while Reversal lasts."
+icon_path = "res://assets/icons/crest_duo.png"
+accent_color = Color(0.360784, 0.949020, 0.839216, 1)
+base_crit_chance = 0.20
+is_duo = true
+duo_god_a = "artemis"
+duo_god_b = "athena"
+duo_mechanic_tag = "deadly_reversal"

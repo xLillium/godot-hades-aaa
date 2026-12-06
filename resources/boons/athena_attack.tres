@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "athena_attack"
+display_name = "Bronze Parry"
+god_id = "athena"
+slot = "attack"
+description = "Your Attack Deflects incoming fire and Exposes the enemy's back."
+icon_path = "res://assets/icons/crest_athena.png"
+accent_color = Color(0.937255, 0.862745, 0.619608, 1)
+base_damage_bonus_pct = 0.40
+status_effect_id = "exposed"
+grants_deflect = true

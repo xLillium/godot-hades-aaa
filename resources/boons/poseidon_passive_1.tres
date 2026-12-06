@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "poseidon_passive_1"
+display_name = "Crashing Surf"
+god_id = "poseidon"
+slot = "passive"
+description = "All knockback and wall impacts are stronger."
+icon_path = "res://assets/icons/crest_poseidon.png"
+accent_color = Color(0.329412, 0.862745, 0.792157, 1)
+base_knockback_mult = 1.25

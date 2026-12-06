@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "duo_tempest_surge"
+display_name = "Tempest Surge"
+god_id = "duo"
+slot = "duo"
+description = "Wall slams discharge a second burst of lightning around the point of impact."
+icon_path = "res://assets/icons/crest_duo.png"
+accent_color = Color(0.360784, 0.949020, 0.839216, 1)
+base_flat_effect_value = 24.00
+is_duo = true
+duo_god_a = "zeus"
+duo_god_b = "poseidon"
+duo_mechanic_tag = "tempest_surge"

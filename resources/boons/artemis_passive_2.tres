@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "artemis_passive_2"
+display_name = "Deep Quiver"
+god_id = "artemis"
+slot = "passive"
+description = "Each seeking arrow from an Artemis boon deals additional damage."
+icon_path = "res://assets/icons/crest_artemis.png"
+accent_color = Color(0.580392, 0.905882, 0.513725, 1)
+base_flat_effect_value = 9.00

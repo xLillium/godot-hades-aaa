@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="BoonData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/roguelike/boon_data.gd" id="1_boon"]
+
+[resource]
+script = ExtResource("1_boon")
+boon_id = "duo_hunting_blades"
+display_name = "Hunting Blades"
+god_id = "duo"
+slot = "duo"
+description = "Your Cast releases a blood-red seeking blade that pursues its prey for bonus damage."
+icon_path = "res://assets/icons/crest_duo.png"
+accent_color = Color(0.360784, 0.949020, 0.839216, 1)
+base_flat_effect_value = 20.00
+is_duo = true
+duo_god_a = "ares"
+duo_god_b = "artemis"
+duo_mechanic_tag = "hunting_blades"
