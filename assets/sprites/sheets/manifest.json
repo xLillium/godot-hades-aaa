@@ -1,0 +1,323 @@
+{
+  "version": 1,
+  "actors": {
+    "kaelen": {
+      "cell_w": 256,
+      "cell_h": 256,
+      "clips": {
+        "idle": {
+          "sheet": "assets/sprites/sheets/kaelen_idle.png",
+          "frames": 4,
+          "fps": 6.5,
+          "loop": true
+        },
+        "run": {
+          "sheet": "assets/sprites/sheets/kaelen_run.png",
+          "frames": 6,
+          "fps": 13.5,
+          "loop": true
+        },
+        "hit1": {
+          "sheet": "assets/sprites/sheets/kaelen_hit1.png",
+          "frames": 4,
+          "fps": 16.0,
+          "loop": false
+        },
+        "hit2": {
+          "sheet": "assets/sprites/sheets/kaelen_hit2.png",
+          "frames": 4,
+          "fps": 16.0,
+          "loop": false
+        },
+        "hit3": {
+          "sheet": "assets/sprites/sheets/kaelen_hit3.png",
+          "frames": 4,
+          "fps": 14.0,
+          "loop": false
+        },
+        "dash_strike": {
+          "sheet": "assets/sprites/sheets/kaelen_dash_strike.png",
+          "frames": 4,
+          "fps": 18.0,
+          "loop": false
+        },
+        "dash": {
+          "sheet": "assets/sprites/sheets/kaelen_dash.png",
+          "frames": 4,
+          "fps": 18.0,
+          "loop": false
+        },
+        "cast": {
+          "sheet": "assets/sprites/sheets/kaelen_cast.png",
+          "frames": 4,
+          "fps": 15.0,
+          "loop": false
+        },
+        "special": {
+          "sheet": "assets/sprites/sheets/kaelen_special.png",
+          "frames": 4,
+          "fps": 15.0,
+          "loop": false
+        },
+        "hitstun": {
+          "sheet": "assets/sprites/sheets/kaelen_hitstun.png",
+          "frames": 3,
+          "fps": 14.0,
+          "loop": false
+        }
+      }
+    },
+    "nyxara": {
+      "cell_w": 384,
+      "cell_h": 384,
+      "clips": {
+        "idle": {
+          "sheet": "assets/sprites/sheets/nyxara_idle.png",
+          "frames": 4,
+          "fps": 6.5,
+          "loop": true
+        },
+        "move": {
+          "sheet": "assets/sprites/sheets/nyxara_move.png",
+          "frames": 4,
+          "fps": 9.5,
+          "loop": true
+        },
+        "windup": {
+          "sheet": "assets/sprites/sheets/nyxara_windup.png",
+          "frames": 4,
+          "fps": 10.0,
+          "loop": false
+        },
+        "strike": {
+          "sheet": "assets/sprites/sheets/nyxara_strike.png",
+          "frames": 4,
+          "fps": 13.5,
+          "loop": false
+        },
+        "recoil": {
+          "sheet": "assets/sprites/sheets/nyxara_recoil.png",
+          "frames": 3,
+          "fps": 12.0,
+          "loop": false
+        }
+      }
+    },
+    "aegis_hoplite": {
+      "cell_w": 256,
+      "cell_h": 256,
+      "clips": {
+        "idle": {
+          "sheet": "assets/sprites/sheets/aegis_hoplite_idle.png",
+          "frames": 4,
+          "fps": 6.0,
+          "loop": true
+        },
+        "move": {
+          "sheet": "assets/sprites/sheets/aegis_hoplite_move.png",
+          "frames": 4,
+          "fps": 9.5,
+          "loop": true
+        },
+        "windup": {
+          "sheet": "assets/sprites/sheets/aegis_hoplite_windup.png",
+          "frames": 4,
+          "fps": 10.5,
+          "loop": false
+        },
+        "strike": {
+          "sheet": "assets/sprites/sheets/aegis_hoplite_strike.png",
+          "frames": 4,
+          "fps": 13.5,
+          "loop": false
+        },
+        "recoil": {
+          "sheet": "assets/sprites/sheets/aegis_hoplite_recoil.png",
+          "frames": 3,
+          "fps": 12.0,
+          "loop": false
+        }
+      }
+    },
+    "shade_stalker": {
+      "cell_w": 256,
+      "cell_h": 256,
+      "clips": {
+        "idle": {
+          "sheet": "assets/sprites/sheets/shade_stalker_idle.png",
+          "frames": 4,
+          "fps": 6.0,
+          "loop": true
+        },
+        "move": {
+          "sheet": "assets/sprites/sheets/shade_stalker_move.png",
+          "frames": 4,
+          "fps": 9.5,
+          "loop": true
+        },
+        "windup": {
+          "sheet": "assets/sprites/sheets/shade_stalker_windup.png",
+          "frames": 4,
+          "fps": 10.5,
+          "loop": false
+        },
+        "strike": {
+          "sheet": "assets/sprites/sheets/shade_stalker_strike.png",
+          "frames": 4,
+          "fps": 13.5,
+          "loop": false
+        },
+        "recoil": {
+          "sheet": "assets/sprites/sheets/shade_stalker_recoil.png",
+          "frames": 3,
+          "fps": 12.0,
+          "loop": false
+        }
+      }
+    },
+    "stygian_brute": {
+      "cell_w": 256,
+      "cell_h": 256,
+      "clips": {
+        "idle": {
+          "sheet": "assets/sprites/sheets/stygian_brute_idle.png",
+          "frames": 4,
+          "fps": 6.0,
+          "loop": true
+        },
+        "move": {
+          "sheet": "assets/sprites/sheets/stygian_brute_move.png",
+          "frames": 4,
+          "fps": 9.5,
+          "loop": true
+        },
+        "windup": {
+          "sheet": "assets/sprites/sheets/stygian_brute_windup.png",
+          "frames": 4,
+          "fps": 10.5,
+          "loop": false
+        },
+        "strike": {
+          "sheet": "assets/sprites/sheets/stygian_brute_strike.png",
+          "frames": 4,
+          "fps": 13.5,
+          "loop": false
+        },
+        "recoil": {
+          "sheet": "assets/sprites/sheets/stygian_brute_recoil.png",
+          "frames": 3,
+          "fps": 12.0,
+          "loop": false
+        }
+      }
+    },
+    "wraith_weaver": {
+      "cell_w": 256,
+      "cell_h": 256,
+      "clips": {
+        "idle": {
+          "sheet": "assets/sprites/sheets/wraith_weaver_idle.png",
+          "frames": 4,
+          "fps": 6.0,
+          "loop": true
+        },
+        "move": {
+          "sheet": "assets/sprites/sheets/wraith_weaver_move.png",
+          "frames": 4,
+          "fps": 9.5,
+          "loop": true
+        },
+        "windup": {
+          "sheet": "assets/sprites/sheets/wraith_weaver_windup.png",
+          "frames": 4,
+          "fps": 10.5,
+          "loop": false
+        },
+        "strike": {
+          "sheet": "assets/sprites/sheets/wraith_weaver_strike.png",
+          "frames": 4,
+          "fps": 13.5,
+          "loop": false
+        },
+        "recoil": {
+          "sheet": "assets/sprites/sheets/wraith_weaver_recoil.png",
+          "frames": 3,
+          "fps": 12.0,
+          "loop": false
+        }
+      }
+    },
+    "ashen_bombardier": {
+      "cell_w": 256,
+      "cell_h": 256,
+      "clips": {
+        "idle": {
+          "sheet": "assets/sprites/sheets/ashen_bombardier_idle.png",
+          "frames": 4,
+          "fps": 6.0,
+          "loop": true
+        },
+        "move": {
+          "sheet": "assets/sprites/sheets/ashen_bombardier_move.png",
+          "frames": 4,
+          "fps": 9.5,
+          "loop": true
+        },
+        "windup": {
+          "sheet": "assets/sprites/sheets/ashen_bombardier_windup.png",
+          "frames": 4,
+          "fps": 10.5,
+          "loop": false
+        },
+        "strike": {
+          "sheet": "assets/sprites/sheets/ashen_bombardier_strike.png",
+          "frames": 4,
+          "fps": 13.5,
+          "loop": false
+        },
+        "recoil": {
+          "sheet": "assets/sprites/sheets/ashen_bombardier_recoil.png",
+          "frames": 3,
+          "fps": 12.0,
+          "loop": false
+        }
+      }
+    },
+    "cinder_skull": {
+      "cell_w": 256,
+      "cell_h": 256,
+      "clips": {
+        "idle": {
+          "sheet": "assets/sprites/sheets/cinder_skull_idle.png",
+          "frames": 4,
+          "fps": 6.0,
+          "loop": true
+        },
+        "move": {
+          "sheet": "assets/sprites/sheets/cinder_skull_move.png",
+          "frames": 4,
+          "fps": 9.5,
+          "loop": true
+        },
+        "windup": {
+          "sheet": "assets/sprites/sheets/cinder_skull_windup.png",
+          "frames": 4,
+          "fps": 10.5,
+          "loop": false
+        },
+        "strike": {
+          "sheet": "assets/sprites/sheets/cinder_skull_strike.png",
+          "frames": 4,
+          "fps": 13.5,
+          "loop": false
+        },
+        "recoil": {
+          "sheet": "assets/sprites/sheets/cinder_skull_recoil.png",
+          "frames": 3,
+          "fps": 12.0,
+          "loop": false
+        }
+      }
+    }
+  }
+}
