@@ -16,6 +16,8 @@ uniform float edge_width : hint_range(0.01, 0.12) = 0.045;
 uniform float hatch_freq : hint_range(2.0, 40.0) = 14.0;
 uniform float fill_alpha : hint_range(0.0, 1.0) = 0.28;
 uniform float max_alpha : hint_range(0.1, 1.0) = 0.7;
+// shape 3 only: how white-hot the ring's centre line burns (1 = comic shockwave, ~0 = quiet floor aura)
+uniform float core_white : hint_range(0.0, 1.0) = 1.0;
 uniform bool burst = false;
 uniform float seed : hint_range(0.0, 64.0) = 2.0;
 
@@ -55,7 +57,7 @@ void fragment() {
 		float disc = (1.0 - smoothstep(ring_r - 0.06, ring_r, r)) * pow(1.0 - prog, 3.0) * 0.38;
 		float life = (1.0 - smoothstep(0.55, 1.0, prog)) * fade;
 		vec3 ring_col = color.rgb * 1.15;
-		vec3 col = mix(ring_col, vec3(1.0, 0.96, 0.88) * 1.5, core_ring);
+		vec3 col = mix(ring_col, vec3(1.0, 0.96, 0.88) * 1.5, core_ring * core_white);
 		col = mix(col, color.rgb * 0.9, disc * (1.0 - ring));
 		float a_main = clamp(ring * 0.9 + disc, 0.0, 1.0) * life;
 		float a_ink = outline * 0.75 * life;

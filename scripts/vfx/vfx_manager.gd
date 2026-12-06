@@ -21,41 +21,54 @@ const DECAL_FADE_TIME: float = 6.0
 const DECAL_TICK: float = 0.12
 const SPARK_AMOUNT: int = 16
 const MAX_SAME_EFFECT_PER_FRAME: int = 5
-const BOLT_POINTS: int = 9
-const FORK_POINTS: int = 4
-## Slashes are the razor-sleek semi-translucent Hades crescent (vfx_slash_sleek.png: thin white-hot leading
-## edge, gold-amber wisps, 100 % transparent open interior), anchored tightly to the blade tip (+24 px
-## forward) so the hero's torso and the struck enemy stay fully visible; 0.125 s crisp sweep-and-fade.
-const SLASH_FORWARD_OFFSET: float = 24.0
-const SLASH_SIZES: PackedFloat32Array = [185.0, 205.0, 232.0]
-const SLASH_LIFE: float = 0.125
-const DASH_STRIKE_SIZE: float = 218.0
+const BOLT_POINTS: int = 14
+const SMOKE_AMOUNT: int = 9
+## Slashes are the broad calligraphic Hades crescent (vfx_slash_sleek.png: white-hot leading tip dead centre
+## at +X, gold-amber body, crimson tail wisps, open transparent centre). The crescent sits at blade / chest
+## height ahead of the sword hand and is tipped into the floor perspective, so it never loops under the boots.
+const SLASH_STRIKE_HEIGHT: float = 48.0
+const SLASH_FORWARD_OFFSET: float = 28.0
+const SLASH_TILT_Y: float = 0.62
+const SLASH_SIZES: PackedFloat32Array = [225.0, 245.0, 275.0]
+const SLASH_LIFE: float = 0.14
+const DASH_STRIKE_SIZE: float = 260.0
+## Callers scale slashes by weapon reach (up to 1.64x); capped so the finisher stays near 310 px.
+const SLASH_MAX_SCALE: float = 1.12
 const SLASH_TEX_SIZE: float = 512.0
-const SLASH_PEAK_ALPHA: float = 0.9
-const SLASH_HDR: Color = Color(1.22, 1.15, 1.06, 1.0)
+const SLASH_PEAK_ALPHA: float = 0.92
+const SLASH_HDR: Color = Color(1.32, 1.24, 1.14, 1.0)
 ## Painted-sprite modes driven by _tick_painterly / _tick_slash.
 const PAINT_FIRE: int = 1
 const PAINT_RADIANCE: int = 2
 const PAINT_SLASH: int = 3
-## Hard ceiling for any ring / ripple so shockwave rings never pile up.
+## Rings are floor auras only: ground z-layer, flat isometric ellipse, faint, never over a torso.
 const RING_MAX_LIFE: float = 0.15
-## Impact flashes are single compact rings (never stacked concentric circles): hard diameter / alpha caps.
-const RING_MAX_ALPHA: float = 0.48
-const HIT_FLASH_MAX_DIAMETER: float = 64.0
-const CRIT_FLASH_MAX_DIAMETER: float = 88.0
-const DEFLECT_FLASH_MAX_DIAMETER: float = 96.0
-const BOLT_LIFE: float = 0.16
-const FLASH_LIFE: float = 0.22
+const RING_MAX_ALPHA: float = 0.34
+const RING_ISO_Y: float = 0.56
+const RING_CORE_WHITE: float = 0.15
+const DEFLECT_RING_MAX_DIAMETER: float = 96.0
+## Impacts on a body are one tight directional starburst (never a ring stroke).
+const FLARE_LIFE: float = 0.09
+const FLARE_MAX_DIAMETER: float = 46.0
+const FLARE_TEX_SIZE: float = 64.0
+const BOLT_LIFE: float = 0.13
 ## Painterly explosion sprite: Sakurai impact curve timings and the quiet spawn-rune limits.
 const EXPLOSION_LIFE: float = 0.45
 const EXPLOSION_TEX_SIZE: float = 512.0
-## Peak billow multiplier reached by _tick_painterly; peak on-screen diameters are capped so the fireball
-## (<= 220 px) and sunburst (<= 235 px) never blanket the hero or the floor.
-const PAINT_PEAK_K: float = 1.4
-const EXPLOSION_PEAK_DIAMETER: float = 220.0
-const NOVA_PEAK_DIAMETER: float = 235.0
-const NOVA_FLOOR_FLASH_DIAMETER: float = 300.0
-const NOVA_FLOOR_FLASH_ALPHA: float = 0.34
+const PAINT_POP_TIME: float = 0.07
+const PAINT_POP_K: float = 1.05
+## Final billow multiplier; the two diameters below are the true on-screen peaks.
+const PAINT_PEAK_K: float = 1.12
+const EXPLOSION_PEAK_DIAMETER: float = 310.0
+const NOVA_PEAK_DIAMETER: float = 330.0
+## Warm additive bounce light thrown on the tiles around a blast (ground layer, under the actors).
+## The diameters are the pool's bright body; its penumbra spills POOL_PENUMBRA times wider, because a
+## falloff that ended at 340 px would hide entirely under the 310 px fireball.
+const POOL_PENUMBRA: float = 1.5
+const EXPLOSION_POOL_DIAMETER: float = 340.0
+const EXPLOSION_POOL_COLOR: Color = Color(1.0, 0.549, 0.18, 0.48)
+const NOVA_POOL_DIAMETER: float = 360.0
+const NOVA_POOL_COLOR: Color = Color(1.0, 0.831, 0.4, 0.42)
 const PORTAL_DIAMETER: float = 115.0
 const PORTAL_MAX_ALPHA: float = 0.55
 const DECAL_SIZES: PackedFloat32Array = [135.0, 185.0, 125.0, 95.0]
@@ -93,8 +106,9 @@ class FxSlot extends RefCounted:
 	var quad: Sprite2D = null
 	var quad2: Sprite2D = null
 	var sparks: CPUParticles2D = null
+	var smoke: CPUParticles2D = null
 	var bolt: Line2D = null
-	var fork: Line2D = null
+	var bolt_glow: Line2D = null
 	var quad_mats: Dictionary = {}
 	var quad2_mat: ShaderMaterial = null
 	var active: bool = false
@@ -112,6 +126,8 @@ class FxSlot extends RefCounted:
 	var ring_life: float = 0.0
 	var floor_flash: bool = false
 	var flash_color: Color = Color.WHITE
+	var flare_scale: Vector2 = Vector2.ZERO
+	var flare_color: Color = Color.WHITE
 	var sparks_arc: bool = false
 	var pulse_alpha: float = 0.0
 	var bolt_timer: float = 0.0
@@ -130,7 +146,6 @@ var _active_decals: int = 0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _frame_marker: int = -1
 var _frame_counts: Dictionary = {}
-var _slash_flip: float = 1.0
 var _atmosphere: TartarusAtmosphere = null
 var _fx_root: Node2D = null
 var _decal_root: Node2D = null
@@ -169,18 +184,18 @@ func _ready() -> void:
 # ------------------------------------------------------------------------------------------
 # Public API
 # ------------------------------------------------------------------------------------------
-## Disciplined HDR bloom for the 2D pipeline: only values brighter than 1.25 (flame cores, telegraph
-## edges, lightning cores) bloom, at a restrained 0.42 intensity, so impacts sparkle without ever
+## Disciplined HDR bloom for the 2D pipeline: only values brighter than 1.22 (flame cores, telegraph
+## edges, slash tips) bloom, at a restrained 0.46 intensity, so impacts sparkle without ever
 ## washing out adjacent tiles or characters.
 static func configure_hdr_environment(env: Environment) -> void:
 	if env == null:
 		return
 	env.background_mode = Environment.BG_CANVAS
 	env.glow_enabled = true
-	env.glow_hdr_threshold = 1.25
-	env.glow_intensity = 0.42
+	env.glow_hdr_threshold = 1.22
+	env.glow_intensity = 0.46
 	env.glow_strength = 0.9
-	env.glow_bloom = 0.08
+	env.glow_bloom = 0.10
 	env.glow_hdr_luminance_cap = 6.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 	env.set_glow_level(0, 0.0)
@@ -334,44 +349,27 @@ func _build_fx_pool() -> void:
 		slot.root = Node2D.new()
 		slot.root.name = "Fx_%d" % i
 		slot.root.visible = false
+		# tree order is draw order within a z layer: smoke behind the fireball, floor light under the sunburst
+		slot.smoke = _make_smoke()
+		slot.root.add_child(slot.smoke)
 		slot.pivot = Node2D.new()
 		slot.root.add_child(slot.pivot)
+		slot.quad2 = _make_quad()
+		slot.pivot.add_child(slot.quad2)
+		slot.quad2_mat = AssetRegistry.make_shader_material("telegraph_ring")
+		slot.quad2.material = slot.quad2_mat
 		slot.quad = _make_quad()
 		slot.pivot.add_child(slot.quad)
 		for sn: String in shader_names:
 			var m: ShaderMaterial = AssetRegistry.make_shader_material(sn)
 			if m != null:
 				slot.quad_mats[sn] = m
-		slot.quad2 = _make_quad()
-		slot.pivot.add_child(slot.quad2)
-		slot.quad2_mat = AssetRegistry.make_shader_material("telegraph_ring")
-		slot.quad2.material = slot.quad2_mat
 		slot.sparks = _make_sparks()
 		slot.root.add_child(slot.sparks)
-		slot.bolt = Line2D.new()
-		slot.bolt.width = 5.5
-		slot.bolt.width_curve = FxMaterials.bolt_width_curve()
-		slot.bolt.material = FxMaterials.additive_material()
-		slot.bolt.z_as_relative = false
-		slot.bolt.z_index = air_fx_z_index
-		slot.bolt.visible = false
-		slot.bolt.begin_cap_mode = Line2D.LINE_CAP_ROUND
-		slot.bolt.end_cap_mode = Line2D.LINE_CAP_ROUND
-		for p: int in range(BOLT_POINTS):
-			slot.bolt.add_point(Vector2.ZERO)
+		slot.bolt_glow = _make_ribbon()
+		slot.root.add_child(slot.bolt_glow)
+		slot.bolt = _make_ribbon()
 		slot.root.add_child(slot.bolt)
-		slot.fork = Line2D.new()
-		slot.fork.width = 3.0
-		slot.fork.width_curve = FxMaterials.bolt_width_curve()
-		slot.fork.material = FxMaterials.additive_material()
-		slot.fork.z_as_relative = false
-		slot.fork.z_index = air_fx_z_index
-		slot.fork.visible = false
-		slot.fork.begin_cap_mode = Line2D.LINE_CAP_ROUND
-		slot.fork.end_cap_mode = Line2D.LINE_CAP_ROUND
-		for p: int in range(FORK_POINTS):
-			slot.fork.add_point(Vector2.ZERO)
-		slot.root.add_child(slot.fork)
 		_fx_root.add_child(slot.root)
 		_slots.append(slot)
 
@@ -401,6 +399,52 @@ func _make_sparks() -> CPUParticles2D:
 	return p
 
 
+## Dark ink smoke puffs (normal blend) rolling out from behind a fireball.
+func _make_smoke() -> CPUParticles2D:
+	var p: CPUParticles2D = CPUParticles2D.new()
+	p.amount = SMOKE_AMOUNT
+	p.one_shot = true
+	p.explosiveness = 0.92
+	p.emitting = false
+	p.visible = false
+	p.local_coords = false
+	p.texture = FxMaterials.smoke_puff_texture()
+	p.color_ramp = FxMaterials.smoke_ramp()
+	p.scale_amount_curve = FxMaterials.smoke_curve()
+	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 70.0
+	p.direction = Vector2.UP
+	p.spread = 180.0
+	p.initial_velocity_min = 90.0
+	p.initial_velocity_max = 240.0
+	p.damping_min = 180.0
+	p.damping_max = 300.0
+	p.gravity = Vector2(0.0, -150.0)
+	p.angle_min = -180.0
+	p.angle_max = 180.0
+	p.scale_amount_min = 0.8
+	p.scale_amount_max = 1.35
+	p.color = Color(0.13, 0.07, 0.08, 0.72)
+	p.lifetime = 0.5
+	p.z_as_relative = false
+	p.z_index = air_fx_z_index
+	return p
+
+
+func _make_ribbon() -> Line2D:
+	var line: Line2D = Line2D.new()
+	line.width_curve = FxMaterials.bolt_width_curve()
+	line.material = FxMaterials.additive_material()
+	line.z_as_relative = false
+	line.z_index = air_fx_z_index
+	line.visible = false
+	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	line.joint_mode = Line2D.LINE_JOINT_ROUND
+	for i: int in range(BOLT_POINTS):
+		line.add_point(Vector2.ZERO)
+	return line
+
+
 func _acquire_slot() -> FxSlot:
 	var oldest: FxSlot = null
 	var oldest_ratio: float = -1.0
@@ -427,11 +471,14 @@ func _begin(slot: FxSlot, effect_id: String) -> void:
 	slot.paint_flip = 1.0
 	slot.ring_life = 0.0
 	slot.pulse_alpha = 0.0
+	slot.flare_scale = Vector2.ZERO
 	slot.quad.visible = false
 	slot.quad2.visible = false
 	slot.bolt.visible = false
-	slot.fork.visible = false
+	slot.bolt_glow.visible = false
 	slot.sparks.emitting = false
+	slot.smoke.emitting = false
+	slot.smoke.visible = false
 	if slot.sparks_arc:
 		slot.sparks_arc = false
 		slot.sparks.emission_shape = CPUParticles2D.EMISSION_SHAPE_POINT
@@ -442,6 +489,7 @@ func _begin(slot: FxSlot, effect_id: String) -> void:
 		slot.quad2.texture = FxMaterials.white_texture()
 		slot.quad2.material = slot.quad2_mat
 		slot.quad2.modulate = Color.WHITE
+	slot.pivot.position = Vector2.ZERO
 	slot.pivot.scale = Vector2.ONE
 	slot.quad.position = Vector2.ZERO
 	slot.quad.rotation = 0.0
@@ -465,8 +513,9 @@ func _release(slot: FxSlot) -> void:
 	slot.quad.visible = false
 	slot.quad2.visible = false
 	slot.bolt.visible = false
-	slot.fork.visible = false
+	slot.bolt_glow.visible = false
 	slot.sparks.emitting = false
+	slot.smoke.emitting = false
 
 
 ## Readability governor: the more FX are live, the more new FX are damped (down to 58 %).
@@ -516,26 +565,25 @@ func _random_spin(lo: float, hi: float) -> float:
 	return _rng.randf_range(lo, hi) * (1.0 if _rng.randf() < 0.5 else -1.0)
 
 
-## Translucent fireball modulation (1.08, 0.96, 0.86) so the hand-inked flame curls stay sharp instead of
-## clipping to solid orange; starts at alpha 0.86 so the hero reads through the flames.
+## Rich warm fire modulation; hot enough to read as a blast, short of clipping the inked flame curls.
 func _explosion_flash(tint: Color) -> Color:
-	var flash: Color = Color(1.08, 0.96, 0.86, 0.86)
-	var c: Color = flash.lerp(Color(tint.r * 1.2, tint.g * 1.1, tint.b * 1.0, 0.86), 0.12)
-	c.a = 0.86
-	return c
-
-
-## Disciplined golden modulation (no over-driven additive whiteout) so every sunburst spike stays crisp.
-func _radiance_flash(tint: Color) -> Color:
-	var flash: Color = Color(1.06, 0.96, 0.74, 0.9)
-	var c: Color = flash.lerp(Color(tint.r * 1.1, tint.g * 1.0, tint.b * 0.8, 0.9), 0.1)
+	var flash: Color = Color(1.22, 1.08, 0.92, 0.9)
+	var c: Color = flash.lerp(Color(tint.r * 1.22, tint.g * 1.08, tint.b * 0.92, 0.9), 0.08)
 	c.a = 0.9
 	return c
 
 
-## Restrained HDR rim (1.22, 1.15, 1.06) blended 25 % toward the god tint: gleams without an opaque blob.
+## Vivid gold, just below whiteout, so every sunburst spike stays razor-crisp.
+func _radiance_flash(tint: Color) -> Color:
+	var flash: Color = Color(1.2, 1.06, 0.76, 0.94)
+	var c: Color = flash.lerp(Color(tint.r * 1.2, tint.g * 1.06, tint.b * 0.76, 0.94), 0.08)
+	c.a = 0.94
+	return c
+
+
+## HDR white-gold (1.32, 1.24, 1.14) blended 22 % toward the god tint: gleaming core, fiery outer edge.
 func _slash_flash(tint: Color) -> Color:
-	return SLASH_HDR.lerp(Color(tint.r * 1.4, tint.g * 1.3, tint.b * 1.2, 1.0), 0.25)
+	return SLASH_HDR.lerp(Color(tint.r * SLASH_HDR.r, tint.g * SLASH_HDR.g, tint.b * SLASH_HDR.b, 1.0), 0.22)
 
 
 func _sprite_flash(mode: int, tint: Color) -> Color:
@@ -547,9 +595,9 @@ func _sprite_flash(mode: int, tint: Color) -> Color:
 	return _explosion_flash(tint)
 
 
-## Sakurai impact curve: 0-0.05 s punch (0.35 -> 1.15, alpha 0.86/0.9), 0.05-0.28 s billow (1.15 -> 1.4,
-## drifting rotation, alpha easing down to 0.55 / 0.62 so the hero and floor read through), 0.28-0.45 s
-## smoke-fade dissipate (alpha -> 0). Shared by the fiery explosion and the golden sunburst; the colour
+## Sakurai impact curve: 0-0.07 s pop (0.35 -> 1.05 at full alpha), 0.07-0.28 s billow (1.05 -> 1.12,
+## drifting rotation, alpha easing to 0.62 fire / 0.72 radiance so the hero and floor read through),
+## 0.28-0.45 s dissipate (alpha -> 0). Shared by the fiery explosion and the golden sunburst; the colour
 ## stays steady (no lerp to white). Slashes use _tick_slash.
 func _tick_painterly(slot: FxSlot) -> void:
 	if slot.paint_mode == PAINT_SLASH:
@@ -559,14 +607,14 @@ func _tick_painterly(slot: FxSlot) -> void:
 	var k: float
 	var col: Color = _sprite_flash(slot.paint_mode, slot.paint_tint)
 	var a_start: float = col.a
-	var a_mid: float = 0.55 if slot.paint_mode == PAINT_FIRE else 0.62
-	if t < 0.05:
-		var a: float = t / 0.05
-		k = lerpf(0.35, 1.15, 1.0 - (1.0 - a) * (1.0 - a))
+	var a_mid: float = 0.62 if slot.paint_mode == PAINT_FIRE else 0.72
+	if t < PAINT_POP_TIME:
+		var a: float = t / PAINT_POP_TIME
+		k = lerpf(0.35, PAINT_POP_K, 1.0 - (1.0 - a) * (1.0 - a))
 		col.a = a_start
 	elif t < 0.28:
-		var b: float = (t - 0.05) / 0.23
-		k = lerpf(1.15, PAINT_PEAK_K, b)
+		var b: float = (t - PAINT_POP_TIME) / (0.28 - PAINT_POP_TIME)
+		k = lerpf(PAINT_POP_K, PAINT_PEAK_K, b)
 		col.a = lerpf(a_start, a_mid, b)
 	else:
 		var fd: float = clampf((t - 0.28) / (EXPLOSION_LIFE - 0.28), 0.0, 1.0)
@@ -577,28 +625,28 @@ func _tick_painterly(slot: FxSlot) -> void:
 	slot.quad.modulate = col
 
 
-## 0.125 s razor-sleek sweep: the crescent swells 0.78 -> 1.04 while rotating through the swing arc
-## (mirrored on the backhand); alpha ramps to 0.90 at leading contact then tapers cleanly to 0.
+## 0.14 s sweep: the crescent swells 0.86 -> 1.04 while rotating -0.30 -> +0.22 rad through the swing
+## (mirrored on the backhand); it is near full alpha from the first frame and tapers cleanly to 0.
 func _tick_slash(slot: FxSlot) -> void:
 	var p: float = clampf(slot.age / SLASH_LIFE, 0.0, 1.0)
 	var ease_out: float = 1.0 - (1.0 - p) * (1.0 - p)
-	var k: float = lerpf(0.78, 1.04, ease_out)
+	var k: float = lerpf(0.86, 1.04, ease_out)
 	slot.quad.scale = Vector2(slot.paint_base_scale * k, slot.paint_base_scale * k * slot.paint_flip)
-	slot.quad.rotation = slot.paint_rot + slot.paint_flip * lerpf(-0.34, 0.16, ease_out)
+	slot.quad.rotation = slot.paint_rot + slot.paint_flip * lerpf(-0.3, 0.22, ease_out)
 	var col: Color = _slash_flash(slot.paint_tint)
-	col.a = SLASH_PEAK_ALPHA * clampf(p / 0.16, 0.0, 1.0) * (1.0 - smoothstep(0.3, 1.0, p))
+	col.a = SLASH_PEAK_ALPHA * lerpf(0.75, 1.0, clampf(p / 0.08, 0.0, 1.0)) * (1.0 - smoothstep(0.42, 1.0, p))
 	slot.quad.modulate = col
 
 
-## Additive warm light-pool on the floor (soft radial, ground z-layer) that fades over FLASH_LIFE.
+## Additive warm bounce-light pool on the floor (broad radial, ground z-layer) living as long as the blast.
 ## squash: apply the isometric Y squash (skip when the slot pivot is already squashed).
 func _use_floor_flash(slot: FxSlot, diameter_px: float, color: Color, squash: bool) -> void:
 	slot.floor_flash = true
 	slot.flash_color = color
 	slot.quad2.visible = true
-	slot.quad2.texture = FxMaterials.soft_dot_texture()
+	slot.quad2.texture = FxMaterials.light_pool_texture()
 	slot.quad2.material = FxMaterials.additive_material()
-	var sx: float = diameter_px / 48.0
+	var sx: float = diameter_px * POOL_PENUMBRA / float(FxMaterials.light_pool_texture().get_width())
 	slot.quad2.scale = Vector2(sx, sx * (ISO_Y if squash else 1.0))
 	slot.quad2.position = Vector2.ZERO
 	slot.quad2.rotation = 0.0
@@ -607,12 +655,11 @@ func _use_floor_flash(slot: FxSlot, diameter_px: float, color: Color, squash: bo
 
 
 func _tick_flash(slot: FxSlot) -> void:
-	if slot.age >= FLASH_LIFE:
+	if slot.age >= EXPLOSION_LIFE:
 		slot.quad2.visible = false
 		return
-	var f: float = 1.0 - slot.age / FLASH_LIFE
 	var c: Color = slot.flash_color
-	c.a = slot.flash_color.a * f * f
+	c.a = slot.flash_color.a * (1.0 - smoothstep(0.3, 1.0, slot.age / EXPLOSION_LIFE))
 	slot.quad2.modulate = c
 
 
@@ -634,28 +681,52 @@ func _tick_ring(slot: FxSlot, p: float) -> void:
 		m2.set_shader_parameter("progress", rp)
 
 
-func _use_ring(slot: FxSlot, size_px: float, color: Color, ground: bool, offset: Vector2 = Vector2.ZERO, fade_amt: float = 1.0, ring_life: float = 0.0) -> void:
+## Faint floor-aura shockwave: always under the actors, a flat (1.0, 0.56) ellipse, alpha <= 0.34 and
+## muted so no neon or white circle ever reads as floating over a character.
+func _use_ring(slot: FxSlot, size_px: float, color: Color, ring_life: float = 0.0) -> void:
 	slot.quad2.visible = true
-	slot.quad2.scale = Vector2(size_px / 8.0, size_px / 8.0)
-	slot.quad2.position = offset
-	slot.quad2.z_index = ground_fx_z_index if ground else air_fx_z_index
+	# a ground quad may already have squashed the pivot; compensate so the ellipse is always 0.56 tall
+	slot.quad2.scale = Vector2(size_px / 8.0, size_px / 8.0 * RING_ISO_Y / slot.pivot.scale.y)
+	slot.quad2.position = Vector2.ZERO
+	slot.quad2.z_index = ground_fx_z_index
 	if slot.quad2_mat != null:
+		var muted: Color = color.lerp(Color(0.62, 0.48, 0.36), 0.35)
 		slot.quad2_mat.set_shader_parameter("shape", 3)
 		slot.quad2_mat.set_shader_parameter("burst", false)
-		slot.quad2_mat.set_shader_parameter("color", color)
-		slot.quad2_mat.set_shader_parameter("fade", fade_amt)
+		slot.quad2_mat.set_shader_parameter("color", muted)
+		slot.quad2_mat.set_shader_parameter("core_white", RING_CORE_WHITE)
+		slot.quad2_mat.set_shader_parameter("fade", RING_MAX_ALPHA)
 		slot.quad2_mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
 		slot.quad2_mat.set_shader_parameter("progress", 0.0)
 	slot.ring_life = minf(ring_life, RING_MAX_LIFE) if ring_life > 0.0 else 0.0
 
 
-## Compact single directional impact flash: one ring only, hard-capped diameter, lifetime and alpha
-## (never stacked concentric circles). Anchored on the struck body.
-func _use_impact_flash(slot: FxSlot, diameter_px: float, max_diameter: float, color: Color, offset: Vector2 = Vector2.ZERO) -> void:
-	_use_ring(slot, minf(diameter_px, max_diameter), color, false, offset, RING_MAX_ALPHA, RING_MAX_LIFE)
+## One brief directional starburst on the struck body: stretched along the blow, <= 46 px, 0.09 s.
+func _use_flare(slot: FxSlot, diameter_px: float, tint: Color, ang: float, offset: Vector2 = Vector2.ZERO) -> void:
+	var size_px: float = minf(diameter_px, FLARE_MAX_DIAMETER) / FLARE_TEX_SIZE
+	slot.flare_scale = Vector2(size_px, size_px * 0.72)
+	slot.flare_color = Color(1.7, 1.55, 1.3, 1.0).lerp(Color(tint.r * 1.5, tint.g * 1.5, tint.b * 1.5, 1.0), 0.25)
+	slot.quad.visible = true
+	slot.quad.texture = FxMaterials.starburst_texture()
+	slot.quad.material = FxMaterials.additive_material()
+	slot.quad.position = offset
+	slot.quad.rotation = ang
+	slot.quad.z_index = air_fx_z_index
+	slot.quad.scale = slot.flare_scale * 0.7
+	slot.quad.modulate = slot.flare_color
 
 
-func _burst(slot: FxSlot, tint: Color, dir: Vector2, spread_deg: float, v_min: float, v_max: float, lifetime: float, gravity: Vector2, size_min: float, size_max: float) -> void:
+func _tick_flare(slot: FxSlot) -> void:
+	if slot.age >= FLARE_LIFE:
+		slot.quad.visible = false
+		return
+	var p: float = slot.age / FLARE_LIFE
+	slot.quad.scale = slot.flare_scale * lerpf(0.7, 1.0, minf(p * 3.0, 1.0))
+	slot.quad.modulate.a = 1.0 - p * p
+
+
+## `offset` moves the emission point away from the effect origin (e.g. the far end of a lightning arc).
+func _burst(slot: FxSlot, tint: Color, dir: Vector2, spread_deg: float, v_min: float, v_max: float, lifetime: float, gravity: Vector2, size_min: float, size_max: float, offset: Vector2 = Vector2.ZERO) -> void:
 	var p: CPUParticles2D = slot.sparks
 	p.direction = dir.normalized()
 	p.spread = spread_deg
@@ -670,7 +741,7 @@ func _burst(slot: FxSlot, tint: Color, dir: Vector2, spread_deg: float, v_min: f
 	p.color = Color(tint.r * 1.4, tint.g * 1.4, tint.b * 1.4, 1.0)
 	p.angular_velocity_min = 0.0
 	p.angular_velocity_max = 0.0
-	p.global_position = slot.root.global_position
+	p.global_position = slot.root.global_position + offset
 	p.restart()
 	p.emitting = true
 	slot.life = maxf(slot.life, lifetime + 0.05)
@@ -678,14 +749,15 @@ func _burst(slot: FxSlot, tint: Color, dir: Vector2, spread_deg: float, v_min: f
 
 ## Crisp directional sparks flying off the slash rim: emitted from 8 points along the crescent (rotated
 ## and scaled to the slash), thrown outward along the swing direction. No allocation (shared point array).
-func _slash_sparks(slot: FxSlot, tint: Color, ang: float, size_px: float, s: float) -> void:
+func _slash_sparks(slot: FxSlot, tint: Color, ang: float, size_px: float, center: Vector2) -> void:
 	var p: CPUParticles2D = slot.sparks
 	slot.sparks_arc = true
 	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_POINTS
 	p.emission_points = FxMaterials.slash_arc_points()
-	p.global_position = slot.root.global_position + Vector2.RIGHT.rotated(ang) * SLASH_FORWARD_OFFSET * s
+	p.global_position = slot.root.global_position + center
 	p.rotation = ang
-	p.scale = Vector2.ONE * (size_px / 270.0)
+	# uniform (a skewed emitter would also skew the streaks), pulled in to meet the tilted rim
+	p.scale = Vector2.ONE * (size_px / 270.0 * 0.82)
 	p.direction = Vector2.RIGHT
 	p.spread = 50.0
 	p.initial_velocity_min = 260.0
@@ -710,27 +782,31 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 	match effect_id:
 		"slash_1", "slash_2", "slash_3":
 			var idx: int = int(effect_id.substr(6, 1))
-			_start_slash(slot, dir, tint, s, SLASH_SIZES[idx - 1], _next_slash_side(idx))
+			_start_slash(slot, dir, tint, s, SLASH_SIZES[idx - 1], -1.0 if idx == 2 else 1.0)
 		"dash_strike":
 			_start_slash(slot, dir, tint, s, DASH_STRIKE_SIZE, 1.0)
 		"hit_spark":
-			_use_impact_flash(slot, 56.0 * s, HIT_FLASH_MAX_DIAMETER, tint.lightened(0.15))
+			_use_flare(slot, 40.0 * s, tint, ang)
 			slot.life = 0.16
-			_burst(slot, tint, dir, 38.0, 200.0 * s, 480.0 * s, 0.24, Vector2(0.0, 240.0), 0.8, 1.4)
+			_burst(slot, tint, dir, 30.0, 220.0 * s, 500.0 * s, 0.2, Vector2(0.0, 240.0), 0.8, 1.4)
 		"crit_burst":
-			_use_impact_flash(slot, 80.0 * s, CRIT_FLASH_MAX_DIAMETER, tint.lightened(0.12))
-			slot.life = 0.34
-			_burst(slot, tint.lightened(0.4), Vector2.UP, 150.0, 240.0 * s, 640.0 * s, 0.4, Vector2(0.0, 320.0), 1.0, 1.8)
+			_use_flare(slot, FLARE_MAX_DIAMETER, tint, ang)
+			slot.life = 0.2
+			_burst(slot, tint.lightened(0.4), dir, 48.0, 280.0 * s, 620.0 * s, 0.26, Vector2(0.0, 280.0), 1.0, 1.7)
 		"explosion":
-			# layered multi-beat Asphodel blast: randomly-angled painted fireball + warm additive floor
-			# light-pool flash + fast aimed ember streaks + scorch & fracture decals (<= 240 px radius)
-			# fireball peak diameter hard-capped at 220 px (<= 8 % of the screen) and translucent
+			# layered Asphodel blast: dark smoke puffs behind a 310 px painted fireball, a 340 px warm
+			# bounce-light pool on the tiles below, fast ember streaks and scorch & fracture decals
 			var ek: float = clampf(s, 0.7, 1.0)
 			var ed: float = EXPLOSION_PEAK_DIAMETER / PAINT_PEAK_K * ek
 			_use_sprite(slot, FxMaterials.explosion_texture(), EXPLOSION_TEX_SIZE, ed, false, Vector2(0.0, -ed * 0.12), tint, PAINT_FIRE, _rng.randf_range(-PI, PI), _random_spin(0.25, 0.5))
-			_use_floor_flash(slot, 290.0 * ek, Color(1.45, 0.82, 0.34, 0.7), true)
+			_use_floor_flash(slot, EXPLOSION_POOL_DIAMETER * ek, EXPLOSION_POOL_COLOR, true)
 			slot.life = EXPLOSION_LIFE
-			_burst(slot, tint.lightened(0.35), dir, 75.0, 420.0 * s, 900.0 * s, 0.3, Vector2(0.0, 420.0), 1.0, 1.9)
+			slot.smoke.global_position = slot.root.global_position + Vector2(0.0, -ed * 0.16)
+			slot.smoke.visible = true
+			slot.smoke.restart()
+			slot.smoke.emitting = true
+			slot.life = maxf(slot.life, slot.smoke.lifetime + 0.05)
+			_burst(slot, tint.lightened(0.35), Vector2.UP, 180.0, 380.0 * s, 820.0 * s, 0.34, Vector2(0.0, 420.0), 1.0, 1.9)
 			spawn_decal("scorch", slot.root.global_position, _rng.randf_range(0.0, TAU), tint.darkened(0.2))
 			spawn_decal("crack", slot.root.global_position, _rng.randf_range(0.0, TAU), tint.darkened(0.3))
 		"doom_drop":
@@ -742,36 +818,36 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			if mat != null:
 				mat.set_shader_parameter("tint", tint)
 				mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
-			_use_ring(slot, 150.0 * dc, tint.lightened(0.25), true)
+			_use_ring(slot, 150.0 * dc, tint)
 			slot.life = 0.7
 			_burst(slot, tint.lightened(0.2), Vector2.UP, 75.0, 140.0 * s, 380.0 * s, 0.5, Vector2(0.0, 420.0), 0.8, 1.5)
 		"nova_burst":
-			# radiant golden sunburst flattened onto the floor + luminous golden floor flash + radiating golden
-			# sparks; no smoke clouds, no stray ring, bounded to <= 240 px radius
-			# peak diameter capped at 235 px (the ground pivot flattens it to 1.0 x 0.72); the warm floor
-			# flash stays subtle (alpha <= 0.34, radius <= 150 px)
+			# 330 px golden sunburst flattened onto the floor (ground pivot, 1.0 x 0.72) over a 360 px warm
+			# golden bounce pool, with crisp radiating golden sparks
 			var nk: float = clampf(s, 0.7, 1.0)
 			_use_sprite(slot, FxMaterials.radiance_texture(), EXPLOSION_TEX_SIZE, NOVA_PEAK_DIAMETER / PAINT_PEAK_K * nk, true, Vector2.ZERO, tint, PAINT_RADIANCE, _rng.randf_range(-0.2, 0.2), _random_spin(0.05, 0.14))
-			_use_floor_flash(slot, NOVA_FLOOR_FLASH_DIAMETER * nk, Color(1.2, 0.95, 0.5, NOVA_FLOOR_FLASH_ALPHA), false)
+			_use_floor_flash(slot, NOVA_POOL_DIAMETER * nk, NOVA_POOL_COLOR, false)
 			slot.life = EXPLOSION_LIFE
-			_burst(slot, Color(1.0, 0.86, 0.45), Vector2.UP, 180.0, 300.0 * s, 700.0 * s, 0.34, Vector2.ZERO, 0.9, 1.7)
+			_burst(slot, Color(1.0, 0.86, 0.45), Vector2.UP, 180.0, 340.0 * s, 720.0 * s, 0.34, Vector2.ZERO, 0.9, 1.7)
 		"chain_lightning":
 			var vec: Vector2 = dir if dir.length() > 2.0 else dir.normalized() * 260.0 * s
 			slot.bolt_target = vec
 			slot.bolt.visible = true
-			slot.fork.visible = true
+			slot.bolt_glow.visible = true
 			var bolt_col: Color = Color(0.82, 0.96, 1.25, 0.92).lerp(Color(tint.r * 1.2, tint.g * 1.2, tint.b * 1.2, 0.92), 0.12)
 			slot.bolt.default_color = bolt_col
-			slot.fork.default_color = Color(bolt_col.r, bolt_col.g, bolt_col.b, 0.7)
-			slot.bolt.width = 5.5 * clampf(s, 0.7, 1.4)
-			slot.fork.width = 2.6 * clampf(s, 0.7, 1.4)
+			slot.bolt_glow.default_color = Color(bolt_col.r, bolt_col.g, bolt_col.b, 0.22)
+			slot.bolt.width = 6.5 * clampf(s, 0.7, 1.4)
+			slot.bolt_glow.width = 16.0 * clampf(s, 0.7, 1.4)
+			slot.bolt.modulate.a = 1.0
+			slot.bolt_glow.modulate.a = 1.0
 			slot.bolt_timer = 0.0
 			_roll_bolt(slot)
-			_use_impact_flash(slot, 56.0 * s, HIT_FLASH_MAX_DIAMETER, bolt_col, vec)
+			_use_flare(slot, 44.0 * s, bolt_col, vec.angle(), vec)
 			slot.life = BOLT_LIFE
-			slot.sparks.global_position = slot.root.global_position + vec
+			_burst(slot, bolt_col, vec, 65.0, 120.0 * s, 300.0 * s, 0.1, Vector2.ZERO, 0.6, 1.0, vec)
 		"deflect_ripple":
-			_use_impact_flash(slot, 88.0 * s, DEFLECT_FLASH_MAX_DIAMETER, tint)
+			_use_ring(slot, minf(88.0 * s, DEFLECT_RING_MAX_DIAMETER), tint, RING_MAX_LIFE)
 			slot.life = 0.3
 			_burst(slot, tint.lightened(0.5), dir, 55.0, 200.0 * s, 480.0 * s, 0.28, Vector2.ZERO, 0.8, 1.3)
 		"wall_slam":
@@ -785,7 +861,7 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 				mat.set_shader_parameter("color", tint)
 				mat.set_shader_parameter("fill_alpha", 0.2)
 				mat.set_shader_parameter("fade", 1.0)
-			_use_ring(slot, 190.0 * wc, tint, true)
+			_use_ring(slot, 190.0 * wc, tint)
 			slot.life = 0.42
 			_burst(slot, tint.lightened(0.3), dir, 80.0, 200.0 * s, 640.0 * s, 0.5, Vector2(0.0, 520.0), 1.0, 2.0)
 			spawn_decal("crack", slot.root.global_position, ang, tint.darkened(0.1))
@@ -809,7 +885,7 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			slot.quad.modulate = Color(1.0, 1.0, 1.0, 0.5)
 			slot.life = 0.28
 		"dash_burst":
-			_use_ring(slot, 240.0 * s, tint, true)
+			_use_ring(slot, 240.0 * s, tint)
 			slot.life = 0.34
 			_burst(slot, tint, -dir, 38.0, 160.0 * s, 460.0 * s, 0.36, Vector2.ZERO, 0.9, 1.6)
 			spawn_decal("dash_trail", slot.root.global_position - dir * 90.0, ang, tint)
@@ -834,7 +910,7 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 				mat.set_shader_parameter("tint", tint)
 				mat.set_shader_parameter("intensity", 1.0)
 				mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
-			_use_ring(slot, 340.0 * clampf(s, 0.8, 1.3), tint.lightened(0.2), true)
+			_use_ring(slot, 340.0 * clampf(s, 0.8, 1.3), tint)
 			slot.life = 0.95
 			_burst(slot, tint.lightened(0.3), Vector2.UP, 55.0, 90.0 * s, 300.0 * s, 0.9, Vector2(0.0, -60.0), 0.9, 1.5)
 		"death_defiance":
@@ -846,7 +922,7 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 				mat.set_shader_parameter("intensity", 1.2)
 				mat.set_shader_parameter("shaft_width", 0.5)
 				mat.set_shader_parameter("seed", _rng.randf_range(0.0, 60.0))
-			_use_ring(slot, 460.0 * clampf(s, 0.8, 1.3), tint.lightened(0.3), true)
+			_use_ring(slot, 460.0 * clampf(s, 0.8, 1.3), tint)
 			slot.life = 1.1
 			_burst(slot, tint.lightened(0.4), Vector2.UP, 180.0, 160.0 * s, 520.0 * s, 0.9, Vector2(0.0, -60.0), 1.0, 1.8)
 		"blade_rift":
@@ -857,7 +933,7 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 				mat.set_shader_parameter("lane_half_width", 0.1)
 				mat.set_shader_parameter("color", tint)
 				mat.set_shader_parameter("fade", 1.0)
-			_use_ring(slot, 220.0 * s, tint.lightened(0.3), true)
+			_use_ring(slot, 220.0 * s, tint)
 			slot.life = 0.42
 			_burst(slot, tint.lightened(0.3), dir, 25.0, 300.0 * s, 800.0 * s, 0.4, Vector2.ZERO, 0.9, 1.6)
 		"tide_wave":
@@ -871,50 +947,46 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			slot.life = 0.62
 			_burst(slot, tint.lightened(0.3), dir, 70.0, 120.0 * s, 420.0 * s, 0.6, Vector2(0.0, 100.0), 0.8, 1.4)
 		"enemy_banish":
-			_use_ring(slot, 220.0 * s, tint, true)
+			_use_ring(slot, 220.0 * s, tint)
 			slot.life = 0.5
 			_burst(slot, tint, Vector2.UP, 60.0, 70.0 * s, 280.0 * s, 0.75, Vector2(0.0, -120.0), 0.8, 1.5)
 		_:
 			_release(slot)
 
 
-## Sleek white-hot crescent smear anchored +24 px ahead of the hero; `flip` mirrors the backhand sweep.
+## Broad crescent at blade height ahead of the sword hand, hot tip on the swing vector; `flip` mirrors the
+## backhand. The pivot squashes it into the floor perspective, so the sprite angle is pre-corrected to keep
+## the tip pointing exactly along `dir` on screen.
 func _start_slash(slot: FxSlot, dir: Vector2, tint: Color, s: float, size_px: float, flip: float) -> void:
-	var sz: float = size_px * s
-	var ang: float = dir.angle()
-	_use_sprite(slot, FxMaterials.slash_texture(), SLASH_TEX_SIZE, sz, false, dir.normalized() * SLASH_FORWARD_OFFSET * s, tint, PAINT_SLASH, ang, 0.0)
+	var sz: float = size_px * minf(s, SLASH_MAX_SCALE)
+	var heading: Vector2 = dir.normalized()
+	var center: Vector2 = Vector2(0.0, -SLASH_STRIKE_HEIGHT) + heading * SLASH_FORWARD_OFFSET
+	var local_ang: float = Vector2(heading.x, heading.y / SLASH_TILT_Y).angle()
+	_use_sprite(slot, FxMaterials.slash_texture(), SLASH_TEX_SIZE, sz, false, Vector2.ZERO, tint, PAINT_SLASH, local_ang, 0.0)
+	slot.pivot.position = center
+	slot.pivot.scale = Vector2(1.0, SLASH_TILT_Y)
 	slot.paint_flip = flip
 	slot.life = SLASH_LIFE
-	_slash_sparks(slot, tint, ang, sz, s)
+	_tick_slash(slot)
+	_slash_sparks(slot, tint, heading.angle(), sz, center)
 
 
-func _next_slash_side(idx: int) -> float:
-	if idx == 1:
-		_slash_flip = 1.0
-	else:
-		_slash_flip = -_slash_flip
-	return _slash_flip
-
-
+## A tapered ribbon with one organic bow (always arcing upward, clear of legs) and a faint live ripple.
 func _roll_bolt(slot: FxSlot) -> void:
 	var tgt: Vector2 = slot.bolt_target
 	var len_px: float = maxf(tgt.length(), 1.0)
 	var along: Vector2 = tgt / len_px
 	var perp: Vector2 = Vector2(-along.y, along.x)
+	if perp.y > 0.0:
+		perp = -perp
+	var bow: float = minf(len_px * 0.12, 30.0)
+	var phase: float = _rng.randf_range(0.0, TAU)
 	for i: int in range(BOLT_POINTS):
 		var t: float = float(i) / float(BOLT_POINTS - 1)
-		var amp: float = sin(t * PI) * minf(len_px * 0.09, 22.0)
-		var jitter: float = _rng.randf_range(-1.0, 1.0) * amp
-		slot.bolt.set_point_position(i, along * len_px * t + perp * jitter)
-	# subtle electric fork: a short thin branch leaving the mid-arc and curling away from the main bolt
-	var side: float = 1.0 if _rng.randf() < 0.5 else -1.0
-	var origin: Vector2 = slot.bolt.get_point_position(BOLT_POINTS / 2)
-	var fork_len: float = minf(len_px * 0.28, 70.0)
-	var fork_dir: Vector2 = (along * 0.55 + perp * side * 0.55).normalized()
-	for j: int in range(FORK_POINTS):
-		var ft: float = float(j) / float(FORK_POINTS - 1)
-		var wob: float = _rng.randf_range(-0.5, 0.5) * 6.0 * ft
-		slot.fork.set_point_position(j, origin + fork_dir * fork_len * ft + perp * wob)
+		var envelope: float = sin(t * PI)
+		var point: Vector2 = along * len_px * t + perp * envelope * (bow + sin(t * TAU * 1.5 + phase) * 4.0)
+		slot.bolt.set_point_position(i, point)
+		slot.bolt_glow.set_point_position(i, point)
 
 
 # ------------------------------------------------------------------------------------------
@@ -941,15 +1013,22 @@ func _process(delta: float) -> void:
 			if slot.quad.visible and qm != null:
 				qm.set_shader_parameter("progress", p)
 			_tick_ring(slot, p)
+		if slot.flare_scale != Vector2.ZERO:
+			_tick_flare(slot)
 		if slot.pulse_alpha > 0.0:
 			slot.root.modulate.a = minf(slot.pulse_alpha, PORTAL_MAX_ALPHA) * (0.78 + 0.22 * sin(slot.age * 14.0)) * _density_alpha()
 		if slot.bolt.visible:
+			var bp: float = slot.age / BOLT_LIFE
+			if bp >= 1.0:
+				slot.bolt.visible = false
+				slot.bolt_glow.visible = false
+				continue
 			slot.bolt_timer += delta
 			if slot.bolt_timer >= 0.035:
 				slot.bolt_timer = 0.0
 				_roll_bolt(slot)
-			slot.bolt.modulate.a = 1.0 - p * p
-			slot.fork.modulate.a = 1.0 - p
+			slot.bolt.modulate.a = 1.0 - bp * bp
+			slot.bolt_glow.modulate.a = 1.0 - bp
 	var any_decal: bool = _active_decals > 0
 	if any_decal:
 		_decal_tick += delta
