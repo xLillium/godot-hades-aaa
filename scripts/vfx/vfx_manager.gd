@@ -8,8 +8,8 @@ extends Node2D
 ## Everything is driven by EventBus: vfx_requested, decal_requested, wall_slam_triggered,
 ## projectile_deflected, enemy_killed and player_death_defiance_triggered.
 ##
-## Z layering (readability contract): decals -80 < ground FX -40 < ACTORS (0) < air FX +40.
-## All three are exported so the chamber scene can shift them relative to its floor/actor z.
+## Draw order: decals 1, painted warnings 2, contact shadows 3, ground FX 4,
+## actors 10, air FX 40 and accented actors 46.
 ## Blasts are split across layers: floor light, shockwave rings and the golden sunburst stay under the
 ## actors; only a translucent fireball, compact glints and thin spark shards are drawn over them.
 ## Impacts and blasts (hit / crit star, shards, fireball, sunburst, glint) are normal alpha blend with
@@ -31,8 +31,8 @@ const SMOKE_AMOUNT: int = 9
 ## Slashes are the broad calligraphic Hades crescent (vfx_slash_sleek.png: white-hot leading tip dead centre
 ## at +X, gold-amber body, crimson tail wisps, open transparent centre). The crescent sits at blade / chest
 ## height ahead of the sword hand and is tipped into the floor perspective, so it never loops under the boots.
-const SLASH_STRIKE_HEIGHT: float = 48.0
-const SLASH_FORWARD_OFFSET: float = 28.0
+const RIBBON_POINTS := 7
+const RIBBON_FADE := 0.13
 const SLASH_TILT_Y: float = 0.62
 const SLASH_SIZES: PackedFloat32Array = [225.0, 245.0, 275.0]
 const SLASH_LIFE: float = 0.14
@@ -60,9 +60,6 @@ const CRIT_FLARE_DIAMETER: float = 52.0
 const FLARE_TEX_SIZE: float = 64.0
 ## Brightest an impact star or shard is ever modulated: below the 1.22 bloom threshold.
 const IMPACT_COLOR: Color = Color(1.12, 1.04, 0.88, 1.0)
-## Callers aim hit effects at the middle of the struck body; the spark sits this far along the blow, on the
-## outer edge where the blade exits, so it never covers the torso.
-const CONTACT_EDGE_OFFSET: float = 28.0
 ## Brightest the painted fireball and sunburst are ever modulated, so their inked detail never clips.
 const BLAST_COLOR: Color = Color(1.02, 0.94, 0.82, 1.0)
 const BOLT_LIFE: float = 0.13
@@ -133,8 +130,10 @@ const SFX_DEATH_DEFIANCE: String = "death_defiance"
 @export var enable_hdr_2d: bool = true
 @export var spawn_atmosphere: bool = true
 @export var atmosphere_intensity: float = 1.0
-@export var decal_z_index: int = -80
-@export var ground_fx_z_index: int = -40
+@export var decal_z_index: int = 1
+@export var ground_fx_z_index: int = 4:
+	set(value):
+		ground_fx_z_index = maxi(4, value)
 @export var air_fx_z_index: int = 40
 
 class FxSlot extends RefCounted:
@@ -156,7 +155,6 @@ class FxSlot extends RefCounted:
 	var age: float = 0.0
 	var life: float = 0.3
 	var effect_id: String = ""
-	var ghost: bool = false
 	var painterly: bool = false
 	var paint_base_scale: float = 1.0
 	var paint_rot: float = 0.0
@@ -170,7 +168,6 @@ class FxSlot extends RefCounted:
 	var flash_life: float = 0.45
 	var flare_scale: Vector2 = Vector2.ZERO
 	var flare_color: Color = Color.WHITE
-	var sparks_arc: bool = false
 	var pulse_alpha: float = 0.0
 	var bolt_timer: float = 0.0
 	var bolt_target: Vector2 = Vector2.ZERO
@@ -187,13 +184,18 @@ var _active_fx: int = 0
 var _active_decals: int = 0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _frame_marker: int = -1
-var _frame_counts: Dictionary = {}
+var _frame_counts := PackedByteArray()
+var _ribbon: Line2D
+var _ribbon_age: float = 0.0
+var _director: ChamberDirector
 var _atmosphere: TartarusAtmosphere = null
 var _fx_root: Node2D = null
 var _decal_root: Node2D = null
 
 
 func _ready() -> void:
+	add_to_group("vfx_manager")
+	_frame_counts.resize(EFFECT_IDS.size() + EXTRA_EFFECT_IDS.size())
 	_rng.randomize()
 	if enable_hdr_2d:
 		var vp: Viewport = get_viewport()
@@ -205,6 +207,7 @@ func _ready() -> void:
 	_fx_root = Node2D.new()
 	_fx_root.name = "TransientFx"
 	add_child(_fx_root)
+	_build_dash_ribbon()
 	_prewarm_shared_resources()
 	_build_decal_pool()
 	_build_fx_pool()
@@ -271,6 +274,7 @@ func supports_effect(effect_id: String) -> bool:
 
 
 func clear_all() -> void:
+	_ribbon.hide()
 	for slot: FxSlot in _slots:
 		_release(slot)
 	for i: int in range(MAX_DECALS):
@@ -298,20 +302,27 @@ func _normalize_effect_id(effect_id: String) -> String:
 
 
 func spawn(effect_id: String, world_pos: Vector2, direction: Vector2, tint: Color, scale_factor: float) -> void:
-	var canonical: String = _normalize_effect_id(effect_id)
-	if not supports_effect(canonical):
+	var canonical := _normalize_effect_id(effect_id)
+	if canonical == "cast_orb":
+		_pulse_light(world_pos, tint, 0.55, 96.0)
+		return
+	if canonical == "dash_ghost":
+		_extend_ribbon(world_pos, direction)
+		return
+	var index := EFFECT_IDS.find(canonical)
+	if index < 0 and EXTRA_EFFECT_IDS.has(canonical):
+		index = EFFECT_IDS.size() + EXTRA_EFFECT_IDS.find(canonical)
+	if index < 0:
 		return
 	effect_id = canonical
 	var frame: int = Engine.get_process_frames()
 	if frame != _frame_marker:
 		_frame_marker = frame
-		_frame_counts.clear()
-	var seen: int = 0
-	if _frame_counts.has(effect_id):
-		seen = int(_frame_counts[effect_id])
+		_frame_counts.fill(0)
+	var seen := int(_frame_counts[index])
 	if seen >= MAX_SAME_EFFECT_PER_FRAME:
 		return
-	_frame_counts[effect_id] = seen + 1
+	_frame_counts[index] = seen + 1
 	var slot: FxSlot = _acquire_slot()
 	if slot == null:
 		return
@@ -321,8 +332,57 @@ func spawn(effect_id: String, world_pos: Vector2, direction: Vector2, tint: Colo
 	var s: float = clampf(scale_factor, 0.2, 4.0)
 	_begin(slot, effect_id)
 	slot.root.global_position = world_pos
+	match effect_id:
+		"slash_1", "slash_2", "slash_3", "dash_strike":
+			_pulse_light(world_pos, tint, 0.55, 110.0)
+		"explosion", "nova_burst":
+			_pulse_light(world_pos, tint, 1.15, 235.0 * s)
+		"chain_lightning":
+			_pulse_light(world_pos + dir * 0.5, tint, 0.78, 150.0)
 	_dispatch(slot, effect_id, dir, tint, s)
 	_finish_begin(slot)
+
+
+func _pulse_light(at: Vector2, tint: Color, energy: float, radius: float) -> void:
+	if not is_instance_valid(_director):
+		_director = get_tree().get_first_node_in_group("chamber_director") as ChamberDirector
+	if is_instance_valid(_director) and is_instance_valid(_director.chamber):
+		var chamber := _director.chamber
+		if chamber.has_method("pulse_combat_light"):
+			chamber.call("pulse_combat_light", at, tint, energy, radius)
+
+
+func _build_dash_ribbon() -> void:
+	_ribbon = Line2D.new()
+	_ribbon.z_as_relative = false
+	_ribbon.z_index = ground_fx_z_index
+	_ribbon.antialiased = true
+	_ribbon.width = 9.0
+	_ribbon.width_curve = Curve.new()
+	_ribbon.width_curve.add_point(Vector2(0.0, 0.02))
+	_ribbon.width_curve.add_point(Vector2(0.75, 0.9))
+	_ribbon.width_curve.add_point(Vector2(1.0, 0.36))
+	_ribbon.gradient = Gradient.new()
+	_ribbon.gradient.set_color(0, Color("#6a366600"))
+	_ribbon.gradient.set_color(1, Color("#eb828fb0"))
+	for i: int in RIBBON_POINTS:
+		_ribbon.add_point(Vector2.ZERO)
+	_ribbon.hide()
+	_fx_root.add_child(_ribbon)
+
+
+func _extend_ribbon(at: Vector2, segment: Vector2) -> void:
+	var head := _ribbon.to_local(at + Vector2.UP * 14.0)
+	if not _ribbon.visible:
+		for i: int in RIBBON_POINTS:
+			_ribbon.set_point_position(i, head - segment)
+		_ribbon.show()
+	for i: int in RIBBON_POINTS - 1:
+		_ribbon.set_point_position(i, _ribbon.get_point_position(i + 1))
+	_ribbon.set_point_position(RIBBON_POINTS - 1, head)
+	_ribbon_age = 0.0
+	_ribbon.modulate.a = 0.76
+	set_process(true)
 
 
 func spawn_decal(decal_id: String, world_pos: Vector2, rotation_rad: float, tint: Color) -> void:
@@ -533,7 +593,6 @@ func _begin(slot: FxSlot, effect_id: String) -> void:
 	slot.age = 0.0
 	slot.life = 0.35
 	slot.effect_id = effect_id
-	slot.ghost = false
 	slot.painterly = false
 	slot.paint_mode = 0
 	slot.paint_flip = 1.0
@@ -552,11 +611,6 @@ func _begin(slot: FxSlot, effect_id: String) -> void:
 	slot.shards.visible = false
 	slot.smoke.emitting = false
 	slot.smoke.visible = false
-	if slot.sparks_arc:
-		slot.sparks_arc = false
-		slot.sparks.emission_shape = CPUParticles2D.EMISSION_SHAPE_POINT
-		slot.sparks.rotation = 0.0
-		slot.sparks.scale = Vector2.ONE
 	if slot.floor_flash:
 		slot.floor_flash = false
 		slot.quad2.texture = FxMaterials.white_texture()
@@ -710,6 +764,8 @@ func _tick_slash(slot: FxSlot) -> void:
 	var k: float = lerpf(0.86, 1.04, ease_out)
 	slot.quad.scale = Vector2(slot.paint_base_scale * k, slot.paint_base_scale * k * slot.paint_flip)
 	slot.quad.rotation = slot.paint_rot + slot.paint_flip * lerpf(-0.3, 0.22, ease_out)
+	var hot_tip := Vector2.RIGHT * (SLASH_TEX_SIZE * 0.36 * slot.quad.scale.x)
+	slot.quad.position = -hot_tip.rotated(slot.quad.rotation)
 	var col: Color = _slash_flash(slot.paint_tint)
 	col.a = SLASH_PEAK_ALPHA * lerpf(0.75, 1.0, clampf(p / 0.08, 0.0, 1.0)) * (1.0 - smoothstep(0.42, 1.0, p))
 	slot.quad.modulate = col
@@ -884,57 +940,23 @@ func _emit(slot: FxSlot, p: CPUParticles2D, dir: Vector2, spread_deg: float, v_m
 	slot.life = maxf(slot.life, lifetime + 0.05)
 
 
-## Crisp directional sparks flying off the slash rim: emitted from 8 points along the crescent (rotated
-## and scaled to the slash), thrown outward along the swing direction. No allocation (shared point array).
-func _slash_sparks(slot: FxSlot, tint: Color, ang: float, size_px: float, center: Vector2) -> void:
-	var p: CPUParticles2D = slot.sparks
-	p.visible = true
-	p.texture = FxMaterials.streak_texture()
-	slot.sparks_arc = true
-	p.emission_shape = CPUParticles2D.EMISSION_SHAPE_POINTS
-	p.emission_points = FxMaterials.slash_arc_points()
-	p.global_position = slot.root.global_position + center
-	p.rotation = ang
-	# uniform (a skewed emitter would also skew the streaks), pulled in to meet the tilted rim
-	p.scale = Vector2.ONE * (size_px / 270.0 * 0.82)
-	p.direction = Vector2.RIGHT
-	p.spread = 50.0
-	p.initial_velocity_min = 260.0
-	p.initial_velocity_max = 640.0
-	p.lifetime = 0.2
-	p.gravity = Vector2.ZERO
-	p.damping_min = 160.0
-	p.damping_max = 320.0
-	p.scale_amount_min = 0.9
-	p.scale_amount_max = 1.6
-	p.color = Color(maxf(tint.r, 0.9) * 1.5, maxf(tint.g, 0.8) * 1.4, maxf(tint.b, 0.55) * 1.2, 1.0)
-	p.angular_velocity_min = 0.0
-	p.angular_velocity_max = 0.0
-	p.restart()
-	p.emitting = true
-	slot.life = maxf(slot.life, 0.25)
-
-
 func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: float) -> void:
 	var ang: float = dir.angle()
 	var mat: ShaderMaterial = null
 	match effect_id:
 		"slash_1", "slash_2", "slash_3":
-			var idx: int = int(effect_id.substr(6, 1))
+			var idx := 1 if effect_id == "slash_1" else (2 if effect_id == "slash_2" else 3)
 			_start_slash(slot, dir, tint, s, SLASH_SIZES[idx - 1], -1.0 if idx == 2 else 1.0)
 		"dash_strike":
 			_start_slash(slot, dir, tint, s, DASH_STRIKE_SIZE, 1.0)
 		"hit_spark":
-			# small star on the exit edge of the blow, tapered shards carrying the eye on out along the blade
-			var hc: Vector2 = dir.normalized() * CONTACT_EDGE_OFFSET
-			_use_flare(slot, minf(HIT_FLARE_DIAMETER * s, HIT_FLARE_DIAMETER), IMPACT_COLOR, ang, hc)
+			_use_flare(slot, minf(HIT_FLARE_DIAMETER * s, HIT_FLARE_DIAMETER), IMPACT_COLOR, ang)
 			slot.life = 0.16
-			_shards(slot, _impact_tint(tint, 0.35), dir, 20.0, 340.0 * s, 760.0 * s, 0.18, Vector2(0.0, 140.0), 0.6, 1.05, hc)
+			_shards(slot, _impact_tint(tint, 0.35), dir, 20.0, 340.0 * s, 760.0 * s, 0.18, Vector2(0.0, 140.0), 0.6, 1.05, Vector2.ZERO)
 		"crit_burst":
-			var cc: Vector2 = dir.normalized() * CONTACT_EDGE_OFFSET
-			_use_flare(slot, CRIT_FLARE_DIAMETER, IMPACT_COLOR, ang, cc)
+			_use_flare(slot, CRIT_FLARE_DIAMETER, IMPACT_COLOR, ang)
 			slot.life = 0.2
-			_shards(slot, _impact_tint(tint.lightened(0.4), 0.45), dir, 30.0, 420.0 * s, 880.0 * s, 0.24, Vector2(0.0, 180.0), 0.8, 1.3, cc)
+			_shards(slot, _impact_tint(tint.lightened(0.4), 0.45), dir, 30.0, 420.0 * s, 880.0 * s, 0.24, Vector2(0.0, 180.0), 0.8, 1.3, Vector2.ZERO)
 		"explosion":
 			# split-layer Asphodel blast. Under the actors: warm bounce pool, scorch shockwave, scorch and
 			# fracture decals. Over them: inked smoke, a translucent 235 px fireball and rimmed ember shards.
@@ -1016,30 +1038,11 @@ func _dispatch(slot: FxSlot, effect_id: String, dir: Vector2, tint: Color, s: fl
 			slot.life = 0.42
 			_burst(slot, tint.lightened(0.3), dir, 80.0, 200.0 * s, 640.0 * s, 0.5, Vector2(0.0, 520.0), 1.0, 2.0)
 			spawn_decal("crack", slot.root.global_position, ang, tint.darkened(0.1))
-		"dash_ghost":
-			slot.ghost = true
-			slot.quad.visible = true
-			slot.quad.texture = FxMaterials.ghost_texture()
-			slot.quad.scale = Vector2(s, s)
-			slot.quad.position = Vector2(0.0, -48.0 * s)
-			slot.quad.z_index = ground_fx_z_index
-			slot.quad.material = slot.quad_mats.get("hit_flash") as ShaderMaterial
-			var gm: ShaderMaterial = slot.quad.material as ShaderMaterial
-			if gm != null:
-				gm.set_shader_parameter("flash_amount", 1.0)
-				gm.set_shader_parameter("flash_color", tint)
-				gm.set_shader_parameter("hdr_boost", 1.0)
-				gm.set_shader_parameter("detail_keep", 0.0)
-				gm.set_shader_parameter("flash_cap", 1.0)
-				gm.set_shader_parameter("rim_strength", 0.0)
-				gm.set_shader_parameter("outline_amount", 0.0)
-			slot.quad.modulate = Color(1.0, 1.0, 1.0, 0.5)
-			slot.life = 0.28
 		"dash_burst":
+			_ribbon.hide()
 			_use_ring(slot, 240.0 * s, tint)
 			slot.life = 0.34
 			_burst(slot, tint, -dir, 38.0, 160.0 * s, 460.0 * s, 0.36, Vector2.ZERO, 0.9, 1.6)
-			spawn_decal("dash_trail", slot.root.global_position - dir * 90.0, ang, tint)
 		"spawn_portal":
 			# quiet 115 px dark-amethyst / gold summoning rune on the floor; no vertical beam
 			var pd: float = PORTAL_DIAMETER * clampf(s, 0.8, 1.25)
@@ -1116,15 +1119,13 @@ func _floor_angle(dir: Vector2) -> float:
 func _start_slash(slot: FxSlot, dir: Vector2, tint: Color, s: float, size_px: float, flip: float) -> void:
 	var sz: float = size_px * minf(s, SLASH_MAX_SCALE)
 	var heading: Vector2 = dir.normalized()
-	var center: Vector2 = Vector2(0.0, -SLASH_STRIKE_HEIGHT) + heading * SLASH_FORWARD_OFFSET
 	var local_ang: float = Vector2(heading.x, heading.y / SLASH_TILT_Y).angle()
 	_use_sprite(slot, FxMaterials.slash_texture(), SLASH_TEX_SIZE, sz, false, Vector2.ZERO, tint, PAINT_SLASH, local_ang, 0.0)
-	slot.pivot.position = center
 	slot.pivot.scale = Vector2(1.0, SLASH_TILT_Y)
 	slot.paint_flip = flip
 	slot.life = SLASH_LIFE
 	_tick_slash(slot)
-	_slash_sparks(slot, tint, heading.angle(), sz, center)
+	_shards(slot, _impact_tint(tint, 0.35), heading, 24.0, 180.0, 440.0, 0.14, Vector2.ZERO, 0.45, 0.75, Vector2.ZERO)
 
 
 ## A tapered ribbon with one organic bow (always arcing upward, clear of legs) and a faint live ripple.
@@ -1149,7 +1150,12 @@ func _roll_bolt(slot: FxSlot) -> void:
 # Frame update
 # ------------------------------------------------------------------------------------------
 func _process(delta: float) -> void:
-	var any_fx: bool = false
+	if _ribbon.visible:
+		_ribbon_age += delta
+		_ribbon.modulate.a = 0.76 * (1.0 - smoothstep(0.025, RIBBON_FADE, _ribbon_age))
+		if _ribbon_age >= RIBBON_FADE:
+			_ribbon.hide()
+	var any_fx: bool = _ribbon.visible
 	for slot: FxSlot in _slots:
 		if not slot.active:
 			continue
@@ -1159,9 +1165,7 @@ func _process(delta: float) -> void:
 			continue
 		any_fx = true
 		var p: float = slot.age / slot.life
-		if slot.ghost:
-			slot.quad.modulate.a = 0.5 * (1.0 - p)
-		elif slot.painterly:
+		if slot.painterly:
 			_tick_painterly(slot)
 			_tick_ring(slot, p)
 		else:

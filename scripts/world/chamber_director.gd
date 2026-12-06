@@ -1,6 +1,7 @@
 class_name ChamberDirector
 extends Node2D
 
+signal impact_frame_requested(frames: int)
 signal player_ready(player: PlayerController)
 signal reward_door_chosen(reward_type: String, destination: String)
 
@@ -19,6 +20,13 @@ var boss: BossNyxara
 var _pending: Array[Dictionary] = []
 var _wave_wait: float = 0.0
 var _freeze: float = 0.0
+var _impact_frame_count: int = 0
+var _last_hitstop_tier: String = ""
+var _combo_heat: float = 0.0
+# Reparented death paintings can outlive their combat body for these two frames.
+var _accent_sprites: Array[Sprite2D] = []
+var _accent_frames: Array[int] = []
+var _accent_colors: Array[Color] = []
 var _prompt: ChamberInteractable
 var _load_queued: bool = false
 var _reward_next: String = ""
@@ -33,6 +41,7 @@ func _ready() -> void:
 	camera_rig.name = "CameraRig"
 	add_child(camera_rig)
 	EventBus.hitstop_requested.connect(_hitstop)
+	EventBus.enemy_damaged.connect(_enemy_impact)
 	EventBus.boss_phase_changed.connect(_phase_changed)
 	EventBus.start_new_run_requested.connect(_start_requested)
 	EventBus.run_started.connect(_run_started)
@@ -79,6 +88,7 @@ func load_chamber_by_id(id: String) -> void:
 		chamber.queue_free()
 	_pending.clear()
 	_freeze = 0
+	_combo_heat = 0.0
 	chamber_number = index
 	chamber_id = id
 	_prompt = null
@@ -94,6 +104,8 @@ func load_chamber_by_id(id: String) -> void:
 	chamber.name = "Chamber"
 	add_child(chamber)
 	chamber.build(index)
+	StyxAttackWarning.prewarm(chamber)
+	AudioManager.set_ambience(chamber.biome_id)
 	if not is_instance_valid(player):
 		player = HERO_SCENE.instantiate() as PlayerController
 		player.name = "Kaelen"
@@ -117,17 +129,18 @@ func load_chamber_by_id(id: String) -> void:
 	EventBus.music_state_requested.emit("hub" if index == 0 else ("boss_p1" if index == 9 else "combat"))
 
 
-func _input(event: InputEvent) -> void:
-	if _freeze > 0.0 and is_instance_valid(player):
-		player.capture_input(event)
-
-
-func _process(dt: float) -> void:
-	if _freeze > 0.0:
-		_freeze -= dt
-		if _freeze <= 0.0 and is_instance_valid(chamber):
-			chamber.process_mode = Node.PROCESS_MODE_INHERIT
-		return
+func _process(_dt: float) -> void:
+	for i: int in range(_accent_sprites.size() - 1, -1, -1):
+		_accent_frames[i] -= 1
+		if is_instance_valid(_accent_sprites[i]):
+			var art := _accent_sprites[i]
+			if _accent_frames[i] >= 0:
+				art.modulate = _accent_colors[i] * (Color(0.28, 0.21, 0.32) if _accent_frames[i] > 0 else Color(2.4, 1.95, 1.62))
+				continue
+			art.modulate = _accent_colors[i]
+		_accent_sprites.remove_at(i)
+		_accent_frames.remove_at(i)
+		_accent_colors.remove_at(i)
 	if is_instance_valid(player):
 		var nearest: ChamberInteractable = player.nearby_interactable()
 		if nearest != _prompt:
@@ -136,18 +149,26 @@ func _process(dt: float) -> void:
 
 
 func _physics_process(dt: float) -> void:
-	if not is_instance_valid(chamber) or _freeze > 0.0 or player.state == "dead" or _load_queued:
+	if not is_instance_valid(chamber) or player.state == "dead" or _load_queued:
+		return
+	_combo_heat = maxf(0.0, _combo_heat - dt * 0.3)
+	var phase_heat := 0.0
+	if is_instance_valid(boss) and not boss.dead:
+		phase_heat = 0.82 if boss.phase == 2 else 0.50
+	AudioManager.set_combat_intensity(minf(1.0, phase_heat + player.threats.size() * 0.055 + _combo_heat))
+	if _freeze > 0.0:
+		_freeze = maxf(0.0, _freeze - dt)
 		return
 	for i: int in range(_pending.size()-1, -1, -1):
 		var request: Dictionary = _pending[i]
 		request.time = float(request.time)-dt
-		var seal: Line2D = request.seal as Line2D
-		seal.scale = StyxAttackWarning.FLOOR_SCALE * (0.72 + 0.28 * clampf(float(request.time) / spawn_warning_sec, 0.0, 1.0))
+		var seal := request.seal as StyxAttackWarning
+		seal.charge(1.0 - float(request.time) / spawn_warning_sec)
 		if float(request.time)<=0.0:
-			seal.queue_free()
+			seal.dismiss()
 			_spawn(String(request.kind), request.point)
 			_pending.remove_at(i)
-	if chamber_number == 0 or room_clear or not _pending.is_empty() or not get_tree().get_nodes_in_group("enemies").is_empty():
+	if chamber_number == 0 or room_clear or not _pending.is_empty() or not player.threats.is_empty():
 		return
 	_wave_wait -= dt
 	if _wave_wait > 0.0:
@@ -177,21 +198,11 @@ func _queue_spawn(kind: String, at: Vector2, delay: float = 0.0) -> void:
 	if neighbors > 0:
 		p = chamber.nearest_floor(p + Vector2.from_angle(neighbors*2.39)*22.0, true, 31.0)
 	p = chamber.clamp_to_interior(p, 31.0)
-	var seal: Line2D = Line2D.new()
-	seal.name = "SpawnSeal"
-	seal.closed = true
-	seal.antialiased = true
-	seal.width = 2.0
-	seal.default_color = Color("#e8c782bd") if kind.begins_with("*") or kind == "nyxara" else Color("#b193d5ac")
-	for i: int in 48:
-		seal.add_point(Vector2.from_angle(TAU*i/48.0)*(24.0 if i%12 == 0 else 28.0))
-	seal.position = p
-	seal.z_as_relative = false
-	seal.z_index = 2
-	seal.scale = StyxAttackWarning.FLOOR_SCALE
-	chamber.actors.add_child(seal)
+	var tint := Color("#e8ae62") if kind.begins_with("*") or kind == "nyxara" else Color("#ab76c9")
+	var seal := StyxAttackWarning.paint(chamber.actors, chamber, chamber.to_global(p), Vector2.RIGHT,
+			StyxAttackWarning.Shape.DISC, 36.0, 0.0, 0.0, tint)
 	_pending.append({"kind":kind,"point":p,"time":spawn_warning_sec+delay,"seal":seal})
-	EventBus.vfx_requested.emit("spawn_portal", seal.global_position, Vector2.UP, seal.default_color, 0.65)
+	EventBus.vfx_requested.emit("spawn_portal", seal.global_position, Vector2.UP, tint, 0.65)
 	EventBus.sfx_requested.emit("enemy_telegraph", seal.global_position, 0.05)
 
 
@@ -227,7 +238,7 @@ func spawn_test_swarm(count: int) -> void:
 
 func force_clear_room() -> void:
 	for request: Dictionary in _pending:
-		(request.seal as Line2D).queue_free()
+		(request.seal as StyxAttackWarning).dismiss()
 	_pending.clear()
 	for node: Node in get_tree().get_nodes_in_group("enemies"):
 		var foe: EnemyBase = node as EnemyBase
@@ -349,11 +360,51 @@ func _interact(item: ChamberInteractable, _actor: PlayerController) -> void:
 
 
 func _hitstop(duration_sec: float, _intensity: float) -> void:
-	if is_instance_valid(chamber) and duration_sec > 0.0:
-		_freeze = maxf(_freeze, clampf(duration_sec, 0.035, 0.090))
-		chamber.process_mode = Node.PROCESS_MODE_DISABLED
+	if is_instance_valid(chamber) and duration_sec >= _freeze:
+		_freeze = duration_sec
+		_last_hitstop_tier = "heavy" if duration_sec >= player.config.hitstop_heavy else "light"
+
+
+func _enemy_impact(node: Node2D, _amount: int, crit: bool, backstab: bool, _wall: bool) -> void:
+	var foe := node as EnemyBase
+	if foe == null or foe.chamber != chamber:
+		return
+	_combo_heat = minf(0.35, _combo_heat + 0.09)
+	var tier := foe.impact_tier
+	var duration := player.config.impact_duration(tier)
+	if duration >= _freeze:
+		_last_hitstop_tier = tier
+		AudioManager.trigger_haptic(tier, duration)
+	if crit or backstab:
+		_impact_accent(foe, 2 if crit else 1)
+
+
+func _impact_accent(foe: EnemyBase, frames: int) -> void:
+	_impact_frame_count += frames
+	impact_frame_requested.emit(frames)
+	var art := foe.rig.sprite
+	if art == null:
+		return
+	var index := _accent_sprites.find(art)
+	if index >= 0:
+		_accent_frames[index] = maxi(frames, _accent_frames[index])
+		return
+	_accent_sprites.append(art)
+	_accent_frames.append(frames)
+	_accent_colors.append(art.modulate)
 
 
 func _phase_changed(phase: int, _name: String) -> void:
-	if phase == 2 and is_instance_valid(chamber) and chamber_number == 9:
+	if phase == 2 and is_instance_valid(boss) and chamber_number == 9:
+		var duration := player.config.hitstop_finisher_crit
+		boss.hold_impact(duration, boss.facing * 4.0)
+		player.hold_impact(duration, -boss.facing * 1.5)
+		_hitstop(duration, 1.0)
+		_last_hitstop_tier = "phase"
+		_impact_accent(boss, 2)
+		AudioManager.trigger_haptic("crit", duration)
 		chamber.hazard_shift()
+
+
+func get_hitstop_telemetry() -> Dictionary:
+	return {"selective_hitstop": true, "impact_frames_triggered": _impact_frame_count, "last_tier": _last_hitstop_tier}
