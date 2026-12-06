@@ -198,13 +198,13 @@ func _draw_ledger(off: Vector2) -> void:
 	var p: Rect2 = Rect2(off + LEDGER.position, LEDGER.size)
 	# No top-right flourish scroll here: it peeked out behind the ledger corner as a stray wing.
 	UnderworldTheme.draw_parchment_frame(self, p, UnderworldTheme.GOLD if victory else UnderworldTheme.CRIMSON, 13, false)
-	# Header ornament aligned strictly to the ledger title: centred gem flanked by fine rules.
-	var hc: Vector2 = Vector2(p.get_center().x, p.position.y + 14.0)
-	UnderworldTheme.draw_diamond(self, hc, Vector2(8.0, 10.0), UnderworldTheme.GOLD, UnderworldTheme.INK, 1.5)
 	var df: Font = UnderworldTheme.display_font()
+	# Header crest: gilded Stygian Blade aspect medallion seated on the top rim, flanked by the
+	# weapon-aspect and run-attempt cartouches, so the ledger reads as finished as the build panel.
+	_draw_ledger_crest(p, df)
 	var bf: Font = UnderworldTheme.body_font()
-	UnderworldTheme.draw_text_centered(self, df, Vector2(p.get_center().x, p.position.y + 46.0), "LEDGER OF THE DESCENT", 30, UnderworldTheme.TEXT_INK, 0)
-	UnderworldTheme.draw_greek_key(self, Rect2(p.position + Vector2(40.0, 72.0), Vector2(p.size.x - 80.0, 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, 0.8), 1.4)
+	UnderworldTheme.draw_text_centered(self, df, Vector2(p.get_center().x, p.position.y + 56.0), "LEDGER OF THE DESCENT", 30, UnderworldTheme.TEXT_INK, 0)
+	UnderworldTheme.draw_greek_key(self, Rect2(p.position + Vector2(40.0, 80.0), Vector2(p.size.x - 80.0, 12.0)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, 0.8), 1.4)
 	var col_w: float = (p.size.x - 80.0) * 0.5
 	var k: float = 1.0 - pow(1.0 - _count, 3.0)
 	for i: int in range(_stats.size()):
@@ -215,6 +215,44 @@ func _draw_ledger(off: Vector2) -> void:
 		draw_string(df, cell + Vector2(14.0, 22.0), String(st["label"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 18, UnderworldTheme.GOLD_DEEP)
 		draw_string(bf, cell + Vector2(14.0, 66.0), _fmt(st, k), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 42, UnderworldTheme.TEXT_INK)
 		draw_line(cell + Vector2(14.0, 78.0), cell + Vector2(col_w - 20.0, 78.0), UnderworldTheme.with_alpha(UnderworldTheme.PARCHMENT_SHADE.darkened(0.2), 0.8), 1.0)
+
+
+func _attempt_number() -> int:
+	if summary.has("run_number"):
+		return maxi(1, int(summary.get("run_number", 1)))
+	# SaveManager.record_run() runs before run_ended fires, so total_runs already counts this one.
+	return maxi(1, int(SaveManager.data.get("total_runs", 1)))
+
+
+func _draw_ledger_crest(p: Rect2, df: Font) -> void:
+	var cx: float = p.get_center().x
+	var rim_y: float = p.position.y - 8.0
+	var accent: Color = UnderworldTheme.GOLD_BRIGHT if victory else UnderworldTheme.CRIMSON_BRIGHT
+	var labels: Array[String] = ["STYGIAN BLADE", "ATTEMPT %s" % UnderworldTheme.to_roman(_attempt_number())]
+	var fs: int = 15
+	for k: int in range(2):
+		var side: float = -1.0 if k == 0 else 1.0
+		var text: String = labels[k]
+		var tw: float = df.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
+		var w: float = tw + 44.0
+		var x0: float = cx - 54.0 - w if side < 0.0 else cx + 54.0
+		var plate: Rect2 = Rect2(Vector2(x0, rim_y - 13.0), Vector2(w, 26.0))
+		# Ribbon tails reaching back toward the medallion, then the chamfered cartouche.
+		var tail_x: float = plate.end.x if side < 0.0 else plate.position.x
+		draw_line(Vector2(tail_x, rim_y), Vector2(cx + side * 34.0, rim_y), UnderworldTheme.INK, 6.0)
+		draw_line(Vector2(tail_x, rim_y), Vector2(cx + side * 34.0, rim_y), UnderworldTheme.GOLD, 2.0)
+		var pts: PackedVector2Array = UnderworldTheme.chamfer_points(plate, 9.0)
+		draw_colored_polygon(UnderworldTheme.chamfer_points(plate.grow(3.0), 11.0), UnderworldTheme.INK)
+		draw_colored_polygon(pts, UnderworldTheme.OBSIDIAN)
+		UnderworldTheme.draw_quad_gradient(self, Rect2(plate.position + Vector2(6.0, 2.0), Vector2(plate.size.x - 12.0, plate.size.y * 0.45)), UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.14), UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.0))
+		draw_polyline(UnderworldTheme.closed(pts), UnderworldTheme.GOLD, 1.6, true)
+		# Outer terminal gem.
+		var gem_x: float = plate.position.x + 11.0 if side < 0.0 else plate.end.x - 11.0
+		UnderworldTheme.draw_diamond(self, Vector2(gem_x, rim_y), Vector2(3.5, 4.5), accent, UnderworldTheme.INK, 0.0)
+		var tx: float = plate.position.x + (w - tw) * 0.5 + (4.0 if side < 0.0 else -4.0)
+		draw_string_outline(df, Vector2(tx, rim_y + 5.5), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 3, UnderworldTheme.INK)
+		draw_string(df, Vector2(tx, rim_y + 5.5), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, UnderworldTheme.GOLD_BRIGHT)
+	UnderworldTheme.draw_weapon_crest(self, Vector2(cx, rim_y), 31.0, accent)
 
 
 func _draw_build_panel(off: Vector2) -> void:

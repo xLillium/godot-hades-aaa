@@ -33,6 +33,7 @@ var _line_len: int = 0
 var _t: float = 0.0
 var _appear: float = 0.0
 var _input_ready_msec: int = 0
+var _continue_t: float = -1.0 # seconds since the current line finished revealing (-1 = typing)
 var _stage: Control = null
 var _text: Label = null
 
@@ -65,7 +66,8 @@ func _ready() -> void:
 	_text.name = "LineText"
 	_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_text.position = Vector2(BOX.position.x + 64.0, BOX.position.y + 92.0)
-	_text.size = Vector2(BOX.size.x - 120.0, BOX.size.y - 122.0)
+	# Right margin leaves the bottom-right corner clear for the pulsing [E] continue gem.
+	_text.size = Vector2(BOX.size.x - 150.0, BOX.size.y - 122.0)
 	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_text.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING
@@ -165,6 +167,7 @@ func _start_line() -> void:
 	_text.text = text
 	_line_len = text.length()
 	_reveal = 0.0
+	_continue_t = -1.0
 	_text.visible_characters = 0
 
 
@@ -217,6 +220,8 @@ func _process(delta: float) -> void:
 	_t += delta
 	if is_active:
 		_appear = minf(1.0, _appear + delta * 5.0)
+		if _line_complete():
+			_continue_t = maxf(_continue_t, 0.0) + delta
 		if not _line_complete():
 			_reveal = minf(float(_line_len), _reveal + delta * CHARS_PER_SEC)
 			_text.visible_characters = _word_safe_count(int(_reveal))
@@ -239,7 +244,15 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not is_active or not blocking:
+	if not is_active:
+		return
+	if not blocking:
+		# Non-blocking conversations auto-advance, but once a line has fully revealed the [E]
+		# continue gem is live too: interact / accept skips the remaining read time.
+		if _line_complete() and not event.is_echo() and (event.is_action_pressed("interact") or event.is_action_pressed("ui_accept")):
+			get_viewport().set_input_as_handled()
+			_input_ready_msec = 0
+			_advance()
 		return
 	if event.is_action_pressed("ui_cancel") and not event.is_echo():
 		get_viewport().set_input_as_handled()
@@ -327,14 +340,35 @@ func _draw_conversation(off: Vector2) -> void:
 			sub_size -= 1
 		UnderworldTheme.draw_text_centered(self, sf, Vector2(0.0, 30.0), _subtitle, sub_size, SPEAKER_SUBTITLE_COLOR, 4, UnderworldTheme.INK)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	# Advance indicator.
-	if _line_complete() and blocking:
-		var bob: float = sin(_t * 6.0) * 5.0
-		var ap: Vector2 = Vector2(box.end.x - 52.0, box.end.y - 40.0 + bob)
-		UnderworldTheme.draw_diamond(self, ap, Vector2(10.0, 13.0), UnderworldTheme.CRIMSON, UnderworldTheme.GOLD, 2.0)
-		var more: bool = _line_idx < _lines.size() - 1
-		if more:
-			UnderworldTheme.draw_diamond(self, ap + Vector2(0.0, 20.0), Vector2(5.0, 6.0), UnderworldTheme.GOLD, UnderworldTheme.INK, 1.0)
+	# Continue indicator (Hades-style): pulsing gold diamond gem carrying a subtle [E] glyph,
+	# seated in the parchment's bottom-right corner once the line has fully revealed.
+	if _line_complete():
+		_draw_continue_gem(Vector2(box.end.x - 80.0, box.end.y - 58.0))
+
+
+func _draw_continue_gem(c: Vector2) -> void:
+	var pop: float = clampf(maxf(_continue_t, 0.0) / 0.18, 0.0, 1.0)
+	var ease_in: float = 1.0 - pow(1.0 - pop, 3.0)
+	var pulse: float = 0.5 + 0.5 * sin(_t * 4.2)
+	var bob: float = sin(_t * 4.2 - 0.6) * 2.5
+	var p: Vector2 = c + Vector2(0.0, bob + (1.0 - ease_in) * 10.0)
+	var hh: float = (19.0 + 1.5 * pulse) * (0.6 + 0.4 * ease_in)
+	var a: float = ease_in
+	# Warm breathing halo + drop shadow on the parchment.
+	UnderworldTheme.draw_radial_glow(self, p, hh * 2.3, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, (0.22 + 0.22 * pulse) * a), 8)
+	UnderworldTheme.draw_diamond(self, p + Vector2(2.0, 4.0), Vector2(hh + 4.0, hh + 4.0), UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.35 * a), UnderworldTheme.INK, 0.0)
+	# Gilded diamond: ink rim, bright gold frame, deep obsidian-gold face with a lit facet.
+	UnderworldTheme.draw_diamond(self, p, Vector2(hh + 3.0, hh + 3.0), UnderworldTheme.with_alpha(UnderworldTheme.INK, a), UnderworldTheme.INK, 0.0)
+	UnderworldTheme.draw_diamond(self, p, Vector2(hh, hh), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP.lerp(UnderworldTheme.OBSIDIAN, 0.35), a), UnderworldTheme.with_alpha(UnderworldTheme.GOLD.lerp(UnderworldTheme.GOLD_BRIGHT, pulse), a), 2.5)
+	draw_primitive(PackedVector2Array([p + Vector2(0.0, -hh + 3.0), p, p + Vector2(-hh + 3.0, 0.0)]), PackedColorArray([UnderworldTheme.with_alpha(Color.WHITE, 0.22 * a), UnderworldTheme.with_alpha(Color.WHITE, 0.0), UnderworldTheme.with_alpha(Color.WHITE, 0.08 * a)]), PackedVector2Array())
+	UnderworldTheme.draw_text_centered(self, UnderworldTheme.display_font(), p + Vector2(0.0, 1.0), "E", 19, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT.lerp(Color.WHITE, 0.3 + 0.3 * pulse), a), 3, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
+	# More lines queued: a small gold chevron-pip beneath; last line: a tiny crimson seal.
+	var more: bool = _line_idx < _lines.size() - 1
+	var pip_c: Vector2 = p + Vector2(0.0, hh + 11.0)
+	if more:
+		UnderworldTheme.draw_diamond(self, pip_c, Vector2(4.5, 5.5), UnderworldTheme.with_alpha(UnderworldTheme.GOLD_BRIGHT, a), UnderworldTheme.INK, 1.0)
+	else:
+		UnderworldTheme.draw_diamond(self, pip_c, Vector2(4.5, 5.5), UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, a), UnderworldTheme.INK, 1.0)
 
 
 func _draw_bark() -> void:
