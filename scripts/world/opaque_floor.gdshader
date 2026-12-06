@@ -104,8 +104,8 @@ void fragment() {
 		float lane = chamber_pos.x + chamber_pos.y * sun_slant;
 		vec3 reach = 1.0 - smoothstep(vec3(0.15), vec3(1.30), abs(vec3(lane) - sun_center) / sun_width);
 		float pool = clamp((reach.x + reach.y + reach.z) * (0.90 + 0.20 * stain), 0.0, 1.0) * sun_strength * solid;
-		base.rgb *= mix(mix(vec3(1.0), vec3(0.88, 0.96, 1.12), sun_strength), vec3(1.80, 1.46, 0.98), pool);
-		base.rgb += vec3(0.018, 0.012, 0.001) * pool;
+		base.rgb *= mix(mix(vec3(1.0), vec3(0.88, 0.96, 1.12), sun_strength), vec3(1.66, 1.48, 1.16), pool);
+		base.rgb += vec3(0.018, 0.015, 0.008) * pool;
 	}
 
 	// Chiaroscuro: the rim of the platform and everything past it sinks into shadow.

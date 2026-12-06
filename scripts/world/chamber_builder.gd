@@ -13,6 +13,10 @@ const MIN_FIXED_LIGHTS := 4
 const MAX_FIXED_LIGHTS := 5
 const COMBAT_LIGHTS := 3
 const PULSE_LIFE := 0.24
+## Screen reach of a column around its footing. A plate inside it would sprout from the cap.
+const PILLAR_VEIL_HALF_WIDTH := 85.0
+const PILLAR_VEIL_RISE := 230.0
+const PILLAR_VEIL_DROP := 30.0
 # Include the backdrop beyond the camera's maximum follow offset and shake.
 const BAKE_WORLD_SCALE := 1.24
 ## Elysian sun: the light shafts and the warm pools beneath them share these chamber-space lanes.
@@ -49,7 +53,7 @@ var _pulse_peak := PackedFloat32Array()
 var _floor_paint: ShaderMaterial
 var _pit_centers := PackedVector2Array()
 var _bounce_at := Vector2.ZERO
-var _bounce_level := 0.45
+var _bounce_level := 0.24
 var _pending_bake := Callable()
 
 
@@ -118,6 +122,7 @@ func build(room_index: int) -> void:
 					trap.kind = "dart" if symbol == ">" else "spikes"
 					trap.direction = trap_headings[Vector2i(x, y)]
 					trap.ceremonial = StyxChamberData.is_sanctum(index)
+					trap.elysian = biome_id == "sanctum"
 					trap.position = point
 					actors.add_child(trap)
 					traps.append(trap)
@@ -187,23 +192,47 @@ func _place_interior_traps() -> Dictionary[Vector2i, Vector2]:
 
 func _nearest_trap_cell(origin: Vector2i) -> Vector2i:
 	var authored_point := StyxChamberData.project(origin.x, origin.y)
-	var best := Vector2i(-1, -1)
-	var nearest := INF
-	for y: int in range(2, 9):
-		for x: int in range(2, 9):
-			var cell := Vector2i(x, y)
-			var distance := StyxChamberData.project(x, y).distance_squared_to(authored_point)
-			if distance >= nearest or (cell != origin and StyxChamberData.glyph(rows, x, y) != "."):
+	# Open interior flags first. Pillar-dense rooms may then use a flag beside an obstacle,
+	# but never one hidden by a column.
+	for open_only: bool in [true, false]:
+		var margin := 2 if open_only else 1
+		var best := Vector2i(-1, -1)
+		var nearest := INF
+		for y: int in range(margin, 11 - margin):
+			for x: int in range(margin, 11 - margin):
+				var cell := Vector2i(x, y)
+				var point := StyxChamberData.project(x, y)
+				var distance := point.distance_squared_to(authored_point)
+				if distance >= nearest or (cell != origin and StyxChamberData.glyph(rows, x, y) != "."):
+					continue
+				if _behind_pillar(point):
+					continue
+				# The fallback still never rings the arrival flag with plates.
+				var blockers: Array[String] = ["@"]
+				if open_only:
+					blockers = ["~", "#", " "]
+				var clear := true
+				for step: Vector2i in CARDINALS:
+					if StyxChamberData.glyph(rows, x + step.x, y + step.y) in blockers:
+						clear = false
+						break
+				if clear:
+					best = cell
+					nearest = distance
+		if best.x >= 0:
+			return best
+	return Vector2i(-1, -1)
+
+
+func _behind_pillar(point: Vector2) -> bool:
+	for y: int in 11:
+		for x: int in 11:
+			if StyxChamberData.glyph(rows, x, y) != "#":
 				continue
-			var clear := true
-			for step: Vector2i in CARDINALS:
-				if StyxChamberData.glyph(rows, x + step.x, y + step.y) in ["~", "#", " "]:
-					clear = false
-					break
-			if clear:
-				best = cell
-				nearest = distance
-	return best
+			var offset := point - StyxChamberData.project(x, y)
+			if absf(offset.x) <= PILLAR_VEIL_HALF_WIDTH and offset.y >= -PILLAR_VEIL_RISE and offset.y <= PILLAR_VEIL_DROP:
+				return true
+	return false
 
 
 func _space_volcanic_pillars(layout: Array) -> Array:
@@ -312,19 +341,19 @@ func _light_chamber() -> void:
 	match biome_id:
 		"tartarus":
 			if not _hero_cells.is_empty():
-				_add_light(self, _hero_center, Color("#27e89c"), 0.80, 470.0, 56.0)
+				_add_light(self, _hero_center, Color("#27e89c"), 0.46, 380.0, 56.0)
 		"hub":
 			_add_light(self, StyxChamberData.project(1.5, 4.2), Color("#b79cff"), 0.95, 300.0, 64.0)
 		"asphodel":
 			# Amber rim light climbing from the lava on both shoulders of the island.
-			_add_light(self, StyxChamberData.project(0.2, 9.0), Color("#d9501e"), 0.86, 520.0, 42.0)
-			_add_light(self, StyxChamberData.project(9.4, 0.6), Color("#dc6626"), 0.78, 500.0, 42.0)
+			_add_light(self, StyxChamberData.project(0.2, 9.0), Color("#d9602a"), 0.68, 520.0, 42.0)
+			_add_light(self, StyxChamberData.project(9.4, 0.6), Color("#dc7432"), 0.62, 500.0, 42.0)
 		"sanctum":
-			# Cool jade fill on the near side, golden key under the shafts.
-			_add_light(self, StyxChamberData.project(4.0, 7.0), Color("#2bb9c4"), 0.68, 440.0, 90.0)
-			_add_light(self, StyxChamberData.project(7.0, 2.6), Color("#ffbc4e"), 0.82, 440.0, 90.0)
+			# Pale sky-sage fill on the near side, ivory sunlight under the shafts.
+			_add_light(self, StyxChamberData.project(4.0, 7.0), Color("#7cc2c6"), 0.22, 420.0, 90.0)
+			_add_light(self, StyxChamberData.project(7.0, 2.6), Color("#ffefc8"), 0.34, 460.0, 90.0)
 		"fury":
-			_add_light(self, StyxChamberData.project(5.0, 5.0), Color("#c84cc4"), 0.88, 500.0, 90.0)
+			_add_light(self, StyxChamberData.project(5.0, 5.0), Color("#7e66a8"), 0.22, 310.0, 90.0)
 
 	var painted_flames := biome_id in ["asphodel", "hub"]
 	var candidates: Array[StyxPillar] = []
@@ -403,19 +432,19 @@ func _add_atmosphere_layers() -> void:
 	if not _hero_cells.is_empty():
 		if biome_id in ["tartarus", "fury"]:
 			# Deep jade vapour: it grounds the room without ever whiting out above the hero.
-			_add_mist(_hero_center, Vector2(410, 360), Color("#18bd82"), Color("#6ce6ae"), 0.52, 3.0)
-			_add_mist(_hero_center + Vector2(46, 20), Vector2(250, 250), Color("#3ccf96"), Color("#8cf0c0"), 0.32, 17.0)
+			_add_mist(_hero_center, Vector2(410, 360), Color("#18bd82"), Color("#6ce6ae"), 0.32, 3.0)
+			_add_mist(_hero_center + Vector2(46, 20), Vector2(250, 250), Color("#3ccf96"), Color("#8cf0c0"), 0.16, 17.0)
 			# Fainter vapour rises from up to three of the other openings.
 			var wisps := 0
 			for mouth: Vector2 in _pit_centers:
 				if wisps == 3 or mouth.is_equal_approx(_hero_center):
 					continue
-				_add_mist(mouth, Vector2(240, 210), Color("#17b57e"), Color("#86f5c4"), 0.36, 23.0 + wisps * 9.0)
+				_add_mist(mouth, Vector2(240, 210), Color("#17b57e"), Color("#86f5c4"), 0.20, 23.0 + wisps * 9.0)
 				wisps += 1
 		elif biome_id == "asphodel":
 			_add_mist(_hero_center, Vector2(360, 280), Color("#a83a1c"), Color("#d9843c"), 0.11, 9.0)
 	if biome_id == "sanctum":
-		_add_light_shafts(Color("#ffc24a"), Color("#2fe0cf"), 0.058, SUN_SLANT, 8.0, true)
+		_add_light_shafts(Color("#ffe6ac"), Color("#a6d8d2"), 0.044, SUN_SLANT, 8.0, true)
 	elif biome_id == "hub":
 		_add_light_shafts(Color("#ffbd72"), Color("#9c86d8"), 0.15, -0.42, 6.0)
 		_frame_mirror()
@@ -567,14 +596,14 @@ func _process(delta: float) -> void:
 		set_process(false)
 
 
-## The violet pool rests on the seal and then travels with Nyxara, brightening under her feet.
+## The faint lilac pool rests on the seal and then travels with Nyxara, brightening under her feet.
 func _follow_boss(delta: float) -> void:
 	var fury := get_tree().get_first_node_in_group("boss") as Node2D
 	var target := Vector2.ZERO
-	var level := 0.45
+	var level := 0.24
 	if is_instance_valid(fury):
 		target = to_local(fury.global_position)
-		level = 1.0
+		level = 0.46
 	var blend := 1.0 - exp(-9.0 * delta)
 	_bounce_at = _bounce_at.lerp(target, blend)
 	_bounce_level = lerpf(_bounce_level, level, blend)
@@ -673,19 +702,24 @@ func _floor_material() -> ShaderMaterial:
 			paint.set_shader_parameter("grime_amount", 0.45)
 			paint.set_shader_parameter("wear_amount", 0.30)
 		"fury":
-			paint.set_shader_parameter("grime_tint", Vector3(0.52, 0.48, 0.66))
-			paint.set_shader_parameter("floor_tint", Vector3(1.60, 1.56, 1.52))
+			paint.set_shader_parameter("grime_tint", Vector3(0.55, 0.56, 0.62))
+			paint.set_shader_parameter("floor_tint", Vector3(1.48, 1.54, 1.50))
 			paint.set_shader_parameter("rim_shade", 0.34)
 			paint.set_shader_parameter("spec_strength", 0.08)
 			paint.set_shader_parameter("drift_amount", 0.12)
 			paint.set_shader_parameter("grime_amount", 0.45)
 			paint.set_shader_parameter("wear_amount", 0.28)
+			paint.set_shader_parameter("bounce_color", Vector3(0.34, 0.18, 0.52))
 			paint.set_shader_parameter("bounce_strength", _bounce_level)
 		"asphodel":
-			paint.set_shader_parameter("grime_tint", Vector3(0.71, 0.63, 0.64))
-			paint.set_shader_parameter("floor_tint", Vector3(1.43, 1.63, 1.82))
-			paint.set_shader_parameter("rim_shade", 0.12)
-			paint.set_shader_parameter("spec_strength", 0.10)
+			# Matte, quiet stone: the fighters read against it and the lava carries the heat.
+			paint.set_shader_parameter("grime_tint", Vector3(0.82, 0.78, 0.74))
+			paint.set_shader_parameter("floor_tint", Vector3(1.28, 1.50, 1.64))
+			paint.set_shader_parameter("rim_shade", 0.06)
+			paint.set_shader_parameter("spec_strength", 0.05)
+			paint.set_shader_parameter("grime_amount", 0.40)
+			paint.set_shader_parameter("drift_amount", 0.14)
+			paint.set_shader_parameter("wear_amount", 0.28)
 			paint.set_shader_parameter("seam_glow", Vector3(0.36, 0.08, 0.008))
 		"hub":
 			paint.set_shader_parameter("grime_tint", Vector3(0.60, 0.50, 0.52))
@@ -728,8 +762,8 @@ func _relief_material(albedo: Texture2D) -> ShaderMaterial:
 			# Broken facets carry the relief; the flag grid itself nearly vanishes.
 			paint.set_shader_parameter("bevel_width", 11.0)
 			paint.set_shader_parameter("bevel_strength", 0.10)
-			paint.set_shader_parameter("carve_strength", 1.25)
-			paint.set_shader_parameter("facet_strength", 0.40)
+			paint.set_shader_parameter("carve_strength", 0.88)
+			paint.set_shader_parameter("facet_strength", 0.28)
 		"sanctum":
 			paint.set_shader_parameter("bevel_width", 7.0)
 			paint.set_shader_parameter("bevel_strength", 0.20)
