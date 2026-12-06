@@ -158,7 +158,7 @@ func _fmt(stat: Dictionary, k: float) -> String:
 			return UnderworldTheme.format_time(v)
 		"roman":
 			return UnderworldTheme.to_roman(maxi(1, roundi(v)))
-	return str(roundi(v))
+	return UnderworldTheme.format_thousands(roundi(v))
 
 
 func _draw() -> void:

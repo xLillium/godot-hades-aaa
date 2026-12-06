@@ -19,8 +19,11 @@ extends Control
 ##   REPEL_MIN_X horizontally (or whose glyph rects touch) are fanned apart — the younger one
 ##   slides away (upward first, never above the safe band) — so "148" + "148", "BACKSTAB!" + "137"
 ##   or "WALL SLAM!" + "75" can never overlap, even when the safe-band clamp squeezed a lane.
-## * Big hits (CRIT!/DOOM!/WALL SLAM!/BACKSTAB!) spawn BIG_LIFT px higher so they frame the impact
-##   instead of sitting dead-centre on a bright explosion core.
+## * Big hits (CRIT!/DOOM!/WALL SLAM!/BACKSTAB!) spawn BIG_LIFT px higher and BIG_SIDE_X px
+##   outward (away from Kaelen) so they frame the impact in open space instead of sitting on an
+##   enemy head, a melee clash or a bright explosion core.
+## * Legibility: plain hits are crisp warm white-ivory (#fff6e0) at NORMAL_FS with a heavy #08060c
+##   ink outline plus a soft offset drop shadow, so they never melt into dark basalt tiles.
 ## * Head anchoring: a hit on any enemy / boss re-anchors strictly above that target's head
 ##   (rig height + HEAD_CLEAR px), and only upward lanes are used, never over its face.
 ## * Hero keep-out: no popup ever sits within HERO_CLEAR px of Kaelen's head/torso; one that
@@ -49,7 +52,12 @@ const RISE_SEC: float = 0.42
 const REPEL_MIN_Y: float = 34.0
 const REPEL_MIN_X: float = 84.0
 const REPEL_SPEED: float = 1100.0 # px/sec the younger popup slides while fanning out
-const BIG_LIFT: float = 30.0
+const BIG_LIFT: float = 44.0
+const BIG_SIDE_X: float = 34.0
+const NORMAL_FS: int = 46
+const NORMAL_IVORY: Color = Color(1.0, 0.965, 0.878, 1.0) # #fff6e0
+const SHADOW_OFFSET: Vector2 = Vector2(2.5, 4.0)
+const SHADOW_ALPHA: float = 0.55
 const BIG_KINDS: Array[String] = ["crit", "doom", "wall_slam", "backstab"]
 const OUTLINE_PX: int = 13 # ~6.5px crisp black ink each side of the number glyphs
 const TAG_OUTLINE_PX: int = 12 # ~6px each side of the CRIT! / BACKSTAB! tag glyphs
@@ -68,7 +76,7 @@ const FOLD_RADIUS: float = 110.0
 const FOLD_KINDS: Array[String] = ["crit", "backstab"]
 
 const KIND_STYLE: Dictionary = {
-	"normal": {"color": Color(1.0, 0.97, 0.9, 1.0), "size": 40, "tag": ""},
+	"normal": {"color": NORMAL_IVORY, "size": NORMAL_FS, "tag": ""},
 	"crit": {"color": Color(1.0, 0.82, 0.2, 1.0), "size": 56, "tag": "CRIT!"},
 	"backstab": {"color": Color(1.0, 0.902, 0.58, 1.0), "size": 50, "tag": "BACKSTAB!"}, # #ffe694 warm gold-ivory
 	"wall_slam": {"color": Color(1.0, 0.58, 0.2, 1.0), "size": 52, "tag": "WALL SLAM!"},
@@ -242,7 +250,9 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 	var k: String = _normalize_kind(kind)
 	var style: Dictionary = KIND_STYLE[k] as Dictionary
 	var col: Color = style["color"] as Color
-	if tint.a > 0.01 and k == "normal":
+	# Only chromatic tints (e.g. gold "absorbed" hits) override the bright ivory; plain white /
+	# grey tints keep the crisp #fff6e0 so normal hits never read as dim grey on basalt.
+	if tint.a > 0.01 and k == "normal" and tint.s > 0.18:
 		col = tint
 	_update_hero_screen()
 	# 0) Fold tiny non-crit ticks into a live CRIT!/BACKSTAB! on the same target (one number).
@@ -288,6 +298,9 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 	var anchor: Vector2 = screen_pos + Vector2(_rng.randf_range(-6.0, 6.0), 0.0 if head_anchored else -18.0)
 	if k in BIG_KINDS:
 		anchor.y -= BIG_LIFT
+		if _hero_screen.is_finite():
+			# Fan big hits outward, away from the hero / melee clash, into open space.
+			anchor.x += BIG_SIDE_X * (1.0 if anchor.x >= _hero_screen.x else -1.0)
 	var side: float = 0.0
 	if tall:
 		_tall_flip = -_tall_flip
@@ -594,6 +607,8 @@ func _draw_popup(i: int, age: float, outline_pass: bool) -> void:
 		var w: float = _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
 		var base: Vector2 = origin + Vector2(-w * 0.5, 0.0)
 		if outline_pass:
+			# Soft offset drop shadow under the heavy ink outline lifts the number off the floor.
+			draw_string_outline(_font, base + SHADOW_OFFSET, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, OUTLINE_PX, Color(INK_BLACK.r, INK_BLACK.g, INK_BLACK.b, SHADOW_ALPHA * fade))
 			draw_string_outline(_font, base, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, OUTLINE_PX, ink)
 		else:
 			draw_string(_font, base, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, col)
