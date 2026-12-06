@@ -5,7 +5,8 @@ render_mode blend_mix;
 // kind 0 = scorch (star-fracture cracks + translucent charcoal ash flecks),
 // kind 1 = dash trail (+X ash streak), kind 2 = floor crack (inked star fracture),
 // kind 3 = bloodstone (dark-crimson ink spatter flecks).
-// Decals are deliberately sparse and never form opaque discs: telegraphs and actors always read.
+// Decals are deliberately sparse, soft and dark-stone toned (peak alpha <= 0.48 for cracks), never opaque
+// discs or harsh black spikes: telegraphs, pillars, urns and actors always read.
 
 uniform int kind : hint_range(0, 3) = 0;
 uniform vec4 tint : source_color = vec4(1.0, 0.45, 0.1, 1.0);
@@ -108,17 +109,17 @@ void fragment() {
 	if (kind == 0) {
 		// star-fracture + translucent charcoal ash flecks; the centre is faintly smudged, never a disc
 		float core = 0.0;
-		float cr = star_cracks(p, 7.0, 0.88, 0.016, core);
+		float cr = star_cracks(p, 5.0, 0.72, 0.014, core);
 		float ash = spatter(p, 14.0, 0.7, 0.07);
 		float smudge = (1.0 - smoothstep(0.0, 0.5, r)) * (0.5 + 0.5 * vnoise(p * 3.5 + vec2(seed))) * 0.16;
-		vec3 ink = vec3(0.02, 0.012, 0.02);
-		vec3 ash_col = vec3(0.08, 0.075, 0.085);
+		vec3 ink = vec3(0.10, 0.085, 0.095);
+		vec3 ash_col = vec3(0.12, 0.11, 0.12);
 		vec3 base = mix(ash_col, ink, cr);
 		float a_ash = clamp(ash * 0.42 + smudge, 0.0, 0.42);
-		float a_crack = cr * 0.85;
-		a = clamp(max(a_ash, a_crack), 0.0, 0.9) * edge_mask;
+		float a_crack = cr * 0.46;
+		a = clamp(max(a_ash, a_crack), 0.0, 0.48) * edge_mask;
 		col = mix(base, tint.rgb * 1.3, core * glow * 0.8);
-		a = max(a, core * glow * 0.55 * edge_mask);
+		a = max(a, core * glow * 0.4 * edge_mask);
 	} else if (kind == 1) {
 		// elongated charcoal streak along +X, tapering at both ends, dotted with ink flecks
 		float lx = p.x;
@@ -133,12 +134,12 @@ void fragment() {
 	} else if (kind == 2) {
 		// inked star-fracture cracks with a delicate hairline web; ember seam only at the core
 		float core = 0.0;
-		float cr = star_cracks(p, 8.0, 0.92, 0.02, core);
+		float cr = star_cracks(p, 6.0, 0.74, 0.016, core);
 		float core2 = 0.0;
-		float cr2 = star_cracks(p * 1.9 + vec2(0.13, -0.07), 5.0, 0.9, 0.009, core2) * (1.0 - smoothstep(0.1, 0.55, r)) * 0.7;
-		vec3 ink = vec3(0.015, 0.01, 0.015);
-		col = mix(ink, tint.rgb * 1.25, core * glow * 0.6);
-		a = clamp(max(cr * 0.9, cr2), 0.0, 0.92) * edge_mask;
+		float cr2 = star_cracks(p * 1.9 + vec2(0.13, -0.07), 4.0, 0.8, 0.007, core2) * (1.0 - smoothstep(0.1, 0.5, r)) * 0.5;
+		vec3 ink = vec3(0.09, 0.08, 0.09);
+		col = mix(ink, tint.rgb * 1.1, core * glow * 0.5);
+		a = clamp(max(cr * 0.46, cr2 * 0.9), 0.0, 0.48) * edge_mask;
 	} else {
 		// bloodstone: small ink pool + radial dark-crimson spatter flecks with a thin ink rim
 		float pool = 1.0 - smoothstep(0.07, 0.1 + 0.04 * vnoise(p * 6.0 + vec2(seed)), r);
@@ -150,7 +151,7 @@ void fragment() {
 		vec3 ink = vec3(0.06, 0.0, 0.015);
 		col = mix(ink, blood, smoothstep(0.35, 0.85, rim));
 		col = mix(col, vec3(1.0, 0.62, 0.58), spec * 0.5);
-		a = m_all * 0.85 * edge_mask;
+		a = m_all * 0.7 * edge_mask;
 	}
 	COLOR = vec4(max(col, vec3(0.0)), clamp(a * fade, 0.0, 1.0) * m.a);
 }

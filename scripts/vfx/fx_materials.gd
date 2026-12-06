@@ -15,6 +15,7 @@ static var _slash_points: PackedVector2Array = PackedVector2Array()
 static var _additive: CanvasItemMaterial = null
 static var _spark_ramp: Gradient = null
 static var _spark_curve: Curve = null
+static var _bolt_curve: Curve = null
 static var _banish_pool: Array[ShaderMaterial] = []
 static var _banish_cursor: int = 0
 const BANISH_POOL_SIZE: int = 16
@@ -34,6 +35,7 @@ static func prewarm() -> void:
 	additive_material()
 	spark_ramp()
 	spark_curve()
+	bolt_width_curve()
 	if _banish_pool.is_empty():
 		for i: int in range(BANISH_POOL_SIZE):
 			var m: ShaderMaterial = AssetRegistry.make_shader_material("banish_dissolve")
@@ -112,11 +114,19 @@ static func explosion_texture() -> Texture2D:
 	return _explosion_tex
 
 
-## Hand-painted Hades calligraphic crescent smear (right-facing, white-hot leading rim, dry-brush gold
-## body, black ink speed-lines). Loaded once in prewarm(); falls back to the soft dot if missing.
+## Razor-sleek calligraphic crescent smear (right-facing, razor-thin white-hot leading edge, molten
+## gold-amber wisps, fully transparent open interior so the hero and the struck enemy stay visible).
+## Loaded once in prewarm(). Falls back to a direct image load (before the editor has imported it), then
+## to the older painterly smear, then to the soft dot.
 static func slash_texture() -> Texture2D:
 	if _slash_tex == null:
-		_slash_tex = AssetRegistry.get_texture("sprites/vfx_slash_painterly.png")
+		_slash_tex = AssetRegistry.get_texture("sprites/vfx_slash_sleek.png")
+		if _slash_tex == null:
+			var img: Image = Image.load_from_file("res://assets/sprites/vfx_slash_sleek.png")
+			if img != null and not img.is_empty():
+				_slash_tex = ImageTexture.create_from_image(img)
+		if _slash_tex == null:
+			_slash_tex = AssetRegistry.get_texture("sprites/vfx_slash_painterly.png")
 		if _slash_tex == null:
 			_slash_tex = soft_dot_texture()
 	return _slash_tex
@@ -132,15 +142,15 @@ static func radiance_texture() -> Texture2D:
 	return _radiance_tex
 
 
-## Eight spark origins along the outer rim of the slash crescent for a 270 px smear facing +X
-## (rim radius ~0.5 * size, circle centre slightly behind the sprite centre). Rotate / scale the
+## Eight spark origins along the blazing outer rim of the sleek crescent for a 270 px smear facing +X
+## (rim radius ~0.45 * size, circle centre ~0.055 * size behind the sprite centre). Rotate / scale the
 ## emitter node to fit any slash; built once so slashes never allocate.
 static func slash_arc_points() -> PackedVector2Array:
 	if _slash_points.is_empty():
-		var radius: float = 135.0
-		var cx: float = 16.0 - 0.084 * 270.0
+		var radius: float = 121.0
+		var cx: float = -15.0
 		for i: int in range(8):
-			var a: float = deg_to_rad(-72.0 + 144.0 * float(i) / 7.0)
+			var a: float = deg_to_rad(-70.0 + 130.0 * float(i) / 7.0)
 			_slash_points.append(Vector2(cx + cos(a) * radius, sin(a) * radius))
 	return _slash_points
 
@@ -166,6 +176,17 @@ static func spark_curve() -> Curve:
 		_spark_curve.add_point(Vector2(0.0, 1.0))
 		_spark_curve.add_point(Vector2(1.0, 0.15))
 	return _spark_curve
+
+
+## Calligraphic lightning taper: 1.8 px at the source -> 5.5 px mid-arc -> 1.4 px sharp tip (the Line2D
+## width is 1.0 at scale 1, so values are applied as multiples of the bolt's base width).
+static func bolt_width_curve() -> Curve:
+	if _bolt_curve == null:
+		_bolt_curve = Curve.new()
+		_bolt_curve.add_point(Vector2(0.0, 1.8 / 5.5))
+		_bolt_curve.add_point(Vector2(0.5, 1.0))
+		_bolt_curve.add_point(Vector2(1.0, 1.4 / 5.5))
+	return _bolt_curve
 
 
 static func make_hit_flash_material() -> ShaderMaterial:
