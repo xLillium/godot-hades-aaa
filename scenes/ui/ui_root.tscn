@@ -1,0 +1,118 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/ui_root.gd" id="1_root"]
+[ext_resource type="Script" path="res://scripts/ui/combat_hud.gd" id="2_hud"]
+[ext_resource type="Script" path="res://scripts/ui/damage_numbers.gd" id="3_dmg"]
+[ext_resource type="Script" path="res://scripts/ui/dialogue_overlay.gd" id="4_dlg"]
+[ext_resource type="Script" path="res://scripts/ui/boon_modal.gd" id="5_boon"]
+[ext_resource type="Script" path="res://scripts/ui/shop_modal.gd" id="6_shop"]
+[ext_resource type="Script" path="res://scripts/ui/mirror_modal.gd" id="7_mirror"]
+[ext_resource type="Script" path="res://scripts/ui/run_summary_modal.gd" id="8_summary"]
+[ext_resource type="Script" path="res://scripts/ui/pause_modal.gd" id="9_pause"]
+[ext_resource type="Script" path="res://scripts/ui/title_screen.gd" id="10_title"]
+[ext_resource type="Script" path="res://scripts/ui/settings_modal.gd" id="11_settings"]
+
+[node name="UiRoot" type="CanvasLayer"]
+process_mode = 3
+layer = 20
+script = ExtResource("1_root")
+
+[node name="CombatHud" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("2_hud")
+
+[node name="DamageNumbersLayer" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("3_dmg")
+
+[node name="BoonModal" type="Control" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("5_boon")
+
+[node name="ShopModal" type="Control" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("6_shop")
+
+[node name="MirrorModal" type="Control" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("7_mirror")
+
+[node name="RunSummaryModal" type="Control" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("8_summary")
+
+[node name="DialogueOverlay" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("4_dlg")
+
+[node name="PauseModal" type="Control" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("9_pause")
+
+[node name="TitleScreen" type="Control" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("10_title")
+
+[node name="SettingsModal" type="Control" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("11_settings")
