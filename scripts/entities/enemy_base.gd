@@ -382,7 +382,8 @@ func _apply_damage(amount: int, crit: bool, backstab: bool, wall: bool, recoil: 
 	EventBus.damage_number_requested.emit(global_position + Vector2.UP * 65, actual + absorb, kind, Color("#ffd87d") if crit or absorb > 0 else Color.WHITE)
 	EventBus.camera_trauma_requested.emit(clampf(amount / 180.0, 0.1, 0.7), -facing)
 	EventBus.sfx_requested.emit("hit_heavy" if amount >= 38 else "hit_light", global_position, 0.1)
-	EventBus.vfx_requested.emit("hit_spark", global_position + Vector2.UP * 34, -facing, Color("#ffcc8f"), 0.95)
+	var spark_dir: Vector2 = recoil.normalized() if not recoil.is_zero_approx() else -facing
+	EventBus.vfx_requested.emit("hit_spark", global_position + Vector2.UP * 34, spark_dir, Color("#ffcc8f"), 0.95)
 	_health_changed()
 	if hp <= 0:
 		die()
