@@ -22,6 +22,12 @@ const STACK_HALF: float = 45.0
 const STACK_COL_A: float = 64.0
 const STACK_COL_B: float = 148.0
 const CREST_MODULATE: Color = Color(1.12, 1.12, 1.12, 1.0)
+## Chamber title toast lifetime: fades out before peak combat.
+const CHAMBER_BANNER_SEC: float = 1.45
+## Banner title centre-y: chamber toasts sit in the top 11% (84..128px); with a boss bar up the
+## compact banner tucks right beneath it (78..126px, top 13%) so neither covers the arena.
+const BANNER_Y: float = 100.0
+const BANNER_Y_BOSS: float = 111.0
 
 
 ## Plain Control whose _draw() is delegated to a painter Callable (lets the HUD paint the Boon
@@ -79,7 +85,7 @@ var _boss_flash: float = 0.0
 var _banner_title: String = ""
 var _banner_sub: String = ""
 var _banner_time: float = -1.0
-var _banner_dur: float = 2.6
+var _banner_dur: float = CHAMBER_BANNER_SEC
 var _banner_color: Color = UnderworldTheme.GOLD
 var _prompt_visible: bool = false
 var _prompt_text: String = ""
@@ -220,10 +226,21 @@ func set_dimmed(dimmed: bool) -> void:
 	_fade_target = 0.0 if dimmed else 1.0
 
 
-func show_banner(title: String, subtitle: String, color: Color = UnderworldTheme.GOLD, duration: float = 2.6) -> void:
+## Chamber title toasts (public entry point, also used by main.gd/UIRoot) are capped at
+## CHAMBER_BANNER_SEC so they fade before peak combat. Event banners (Phase II, Death Defied,
+## Wave, Cleared, Vanquished) go through `_show_event_banner` and keep their own duration.
+func show_banner(title: String, subtitle: String, color: Color = UnderworldTheme.GOLD, duration: float = CHAMBER_BANNER_SEC) -> void:
+	_set_banner(title, subtitle, color, minf(duration, CHAMBER_BANNER_SEC), false)
+
+
+func _show_event_banner(title: String, subtitle: String, color: Color, duration: float) -> void:
+	_set_banner(title, subtitle, color, duration, true)
+
+
+func _set_banner(title: String, subtitle: String, color: Color, duration: float, is_event: bool) -> void:
 	if _banner_suppressed:
 		# Never float a chamber banner behind dialogue: replay it once the conversation ends.
-		_pending_banner = {"title": title, "sub": subtitle, "color": color, "dur": duration}
+		_pending_banner = {"title": title, "sub": subtitle, "color": color, "dur": duration, "event": is_event}
 		return
 	_dirty = true
 	_banner_title = title
@@ -246,7 +263,7 @@ func set_banner_suppressed(suppressed: bool) -> void:
 	elif not _pending_banner.is_empty():
 		var b: Dictionary = _pending_banner
 		_pending_banner = {}
-		show_banner(String(b["title"]), String(b["sub"]), b["color"] as Color, float(b["dur"]))
+		_set_banner(String(b["title"]), String(b["sub"]), b["color"] as Color, float(b["dur"]), bool(b.get("event", false)))
 
 
 # --- Signal handlers -----------------------------------------------------------------------
@@ -299,7 +316,7 @@ func _on_dd(remaining: int, max_defiances: int) -> void:
 
 
 func _on_dd_triggered(_world_pos: Vector2) -> void:
-	show_banner("DEATH DEFIED", "The Styx refuses you.", UnderworldTheme.CRIMSON_BRIGHT, 1.8)
+	_show_event_banner("DEATH DEFIED", "The Styx refuses you.", UnderworldTheme.CRIMSON_BRIGHT, 1.8)
 	_heal_flash = 1.0
 
 
@@ -361,28 +378,28 @@ func _on_boss_health(current_hp: int, max_hp_value: int, phase: int) -> void:
 func _on_boss_phase(new_phase: int, _name_text: String) -> void:
 	boss_phase = new_phase
 	_boss_flash = 1.0
-	show_banner("PHASE %s" % UnderworldTheme.to_roman(new_phase), "The Fury unleashes her obsidian wrath.", UnderworldTheme.CRIMSON_BRIGHT, 2.0)
+	_show_event_banner("PHASE %s" % UnderworldTheme.to_roman(new_phase), "The Fury unleashes her obsidian wrath.", UnderworldTheme.CRIMSON_BRIGHT, 2.0)
 
 
 func _on_boss_defeated(_name_text: String) -> void:
 	boss_hp = 0
 	_boss_ratio = 0.0
 	boss_active = false
-	show_banner("FURY VANQUISHED", "The obsidian falls silent.", UnderworldTheme.GOLD_BRIGHT, 2.8)
+	_show_event_banner("FURY VANQUISHED", "The obsidian falls silent.", UnderworldTheme.GOLD_BRIGHT, 2.8)
 
 
 func _on_chamber_entered(_chamber_id: String, chamber_number: int, display_name: String) -> void:
-	show_banner(display_name.to_upper(), "Chamber %s" % UnderworldTheme.to_roman(maxi(chamber_number, 1)), UnderworldTheme.GOLD, 2.6)
+	show_banner(display_name.to_upper(), "Chamber %s" % UnderworldTheme.to_roman(maxi(chamber_number, 1)), UnderworldTheme.GOLD, CHAMBER_BANNER_SEC)
 
 
 func _on_chamber_cleared(_chamber_id: String, reward_type: String) -> void:
 	var sub: String = "Reward: %s" % reward_type.capitalize() if not reward_type.is_empty() else "The way forward opens."
-	show_banner("CHAMBER CLEARED", sub, UnderworldTheme.JADE, 2.0)
+	_show_event_banner("CHAMBER CLEARED", sub, UnderworldTheme.JADE, 2.0)
 
 
 func _on_wave_started(_chamber_id: String, wave_index: int, total_waves: int) -> void:
 	if total_waves > 1 and wave_index > 0:
-		show_banner("WAVE %d / %d" % [wave_index + 1, total_waves], "More shades rise.", UnderworldTheme.CRIMSON_BRIGHT, 1.4)
+		_show_event_banner("WAVE %d / %d" % [wave_index + 1, total_waves], "More shades rise.", UnderworldTheme.CRIMSON_BRIGHT, 1.4)
 
 
 func _on_prompt(visible_flag: bool, prompt_text: String, world_pos: Vector2) -> void:
@@ -536,14 +553,20 @@ func _draw_player_cluster(h: float) -> void:
 	if stones > 0:
 		UnderworldTheme.draw_radial_glow(self, bs_c, 26.0, UnderworldTheme.with_alpha(UnderworldTheme.CRIMSON_BRIGHT, 0.6), 5)
 	_txt(_bfont, Vector2(bs_c.x + 28.0, ty), "%d / %d" % [stones, stones_max], 30, UnderworldTheme.BONE, 5)
-	# Death Defiance tokens (above bar, left).
-	for i: int in range(dd_max):
-		var c: Vector2 = Vector2(frame.position.x + 92.0 + float(i) * 30.0, frame.position.y - 20.0)
-		if i < dd_left:
-			UnderworldTheme.draw_emblem(self, "death_defiance", c, 11.0, UnderworldTheme.CRIMSON_BRIGHT.lerp(UnderworldTheme.AMBER, 0.3), true)
-		else:
-			draw_circle(c, 11.0, UnderworldTheme.INK)
-			draw_arc(c, 9.0, 0.0, TAU, 18, UnderworldTheme.OBSIDIAN_LIGHT, 2.0, true)
+	# Death Defiance: gold-framed crimson diamond medallions seated in an ink bevel tab that grows
+	# out of the HP frame's top-left edge (anchored to the frame — never a floating red dot).
+	if dd_max > 0:
+		var tab: Rect2 = Rect2(Vector2(frame.position.x + 76.0, frame.position.y - 21.0), Vector2(14.0 + float(dd_max) * 24.0, 21.0))
+		var tab_pts: PackedVector2Array = PackedVector2Array([Vector2(tab.position.x - 8.0, tab.end.y), Vector2(tab.position.x, tab.position.y), Vector2(tab.end.x, tab.position.y), Vector2(tab.end.x + 8.0, tab.end.y)])
+		draw_colored_polygon(tab_pts, UnderworldTheme.INK)
+		draw_polyline(tab_pts, UnderworldTheme.GOLD_DIM, 1.5, true)
+		for i: int in range(dd_max):
+			var c: Vector2 = Vector2(tab.position.x + 19.0 + float(i) * 24.0, tab.position.y + 11.0)
+			if i < dd_left:
+				UnderworldTheme.draw_diamond(self, c, Vector2(7.0, 9.0), UnderworldTheme.CRIMSON_BRIGHT.lerp(UnderworldTheme.CRIMSON, 0.35), UnderworldTheme.GOLD_BRIGHT, 1.5)
+				UnderworldTheme.draw_diamond(self, c + Vector2(-1.5, -2.5), Vector2(2.5, 3.2), Color(1.0, 0.72, 0.62, 1.0), UnderworldTheme.INK, 0.0)
+			else:
+				UnderworldTheme.draw_diamond(self, c, Vector2(7.0, 9.0), UnderworldTheme.OBSIDIAN, UnderworldTheme.GOLD_DIM, 1.5)
 	# Dash pips (above bar, right).
 	for j: int in range(dash_max):
 		var pc: Vector2 = Vector2(frame.end.x - 14.0 - float(dash_max - 1 - j) * 26.0, frame.position.y - 20.0)
@@ -759,22 +782,27 @@ func _draw_banner() -> void:
 	if a <= 0.0:
 		return
 	var cx: float = size.x * 0.5
-	var y: float = 172.0 if _boss_alpha > 0.1 else 132.0
+	# Compact mode under a live boss bar: smaller title, no subtitle line, band ends by ~126px.
+	var compact: bool = _boss_alpha > 0.1
+	var y: float = BANNER_Y_BOSS if compact else BANNER_Y
 	var e: float = 1.0 - pow(1.0 - minf(1.0, t / 0.35), 3.0)
-	var tfs: int = 46
+	var tfs: int = 36 if compact else 46
 	while tfs > 26 and _txt_w(_dfont, _banner_title, tfs) > size.x - 200.0:
 		tfs -= 2
 	var tw: float = _txt_w(_dfont, _banner_title, tfs)
 	var band_w: float = (tw + 320.0) * (0.7 + 0.3 * e)
-	var band: Rect2 = Rect2(Vector2(cx - band_w * 0.5, y - 48.0), Vector2(band_w, 120.0))
+	var band: Rect2 = Rect2(Vector2(cx - band_w * 0.5, y - 15.0), Vector2(band_w, 30.0)) if compact else Rect2(Vector2(cx - band_w * 0.5, y - 40.0), Vector2(band_w, 112.0))
 	# Feathered obsidian scrim: soft radial core + horizontally feathered band, so the title pops
 	# over any combat VFX without reading as a hard box.
-	UnderworldTheme.draw_radial_glow(self, Vector2(cx, y + 8.0), band_w * 0.42, UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.75 * a), 10)
+	if not compact:
+		UnderworldTheme.draw_radial_glow(self, Vector2(cx, y + 8.0), band_w * 0.42, UnderworldTheme.with_alpha(UnderworldTheme.INK, 0.75 * a), 10)
 	var scrim: Color = Color(0.03, 0.024, 0.034, 1.0)
 	UnderworldTheme.draw_quad_hgradient(self, Rect2(band.position, Vector2(band.size.x * 0.5, band.size.y)), UnderworldTheme.with_alpha(scrim, 0.0), UnderworldTheme.with_alpha(scrim, 0.86 * a))
 	UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(cx, band.position.y), Vector2(band.size.x * 0.5, band.size.y)), UnderworldTheme.with_alpha(scrim, 0.86 * a), UnderworldTheme.with_alpha(scrim, 0.0))
 	# Delicate gold hairlines top & bottom (tapered to transparent at the ends).
-	for hy: float in [band.position.y, band.end.y]:
+	# Compact mode keeps only the lower hairline so nothing collides with the boss-bar notch.
+	var hairlines: PackedFloat32Array = PackedFloat32Array([band.end.y]) if compact else PackedFloat32Array([band.position.y, band.end.y])
+	for hy: float in hairlines:
 		var hl: Color = UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.85 * a)
 		var hl0: Color = UnderworldTheme.with_alpha(UnderworldTheme.GOLD, 0.0)
 		UnderworldTheme.draw_quad_hgradient(self, Rect2(Vector2(band.position.x, hy - 0.75), Vector2(band.size.x * 0.5, 1.5)), hl0, hl)
@@ -784,6 +812,8 @@ func _draw_banner() -> void:
 	var title_col: Color = _banner_color.lerp(UnderworldTheme.GOLD_BRIGHT, 0.55) if _banner_color == UnderworldTheme.GOLD else _banner_color.lightened(0.2)
 	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, y + 3.0), _banner_title, tfs, UnderworldTheme.with_alpha(UnderworldTheme.GOLD_DEEP, a), 8, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
 	UnderworldTheme.draw_text_centered(self, _dfont, Vector2(cx, y), _banner_title, tfs, UnderworldTheme.with_alpha(title_col, a), 7, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))
+	if compact:
+		return
 	UnderworldTheme.draw_filigree_rule(self, Vector2(cx, y + 34.0), (tw * 0.5 + 60.0) * e, UnderworldTheme.with_alpha(_banner_color.lightened(0.1), a))
 	if not _banner_sub.is_empty():
 		UnderworldTheme.draw_text_centered(self, _bfont, Vector2(cx, y + 60.0), _banner_sub, 24, UnderworldTheme.with_alpha(UnderworldTheme.IVORY, a), 5, UnderworldTheme.with_alpha(UnderworldTheme.INK, a))

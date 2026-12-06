@@ -115,7 +115,8 @@ static func stat_values(boon: Resource, rarity: String, level: int) -> Array[Dic
 	if absf(kb - 1.0) > 0.01:
 		out.append({"label": "Knockback", "value": kb, "text": "x%.1f" % kb})
 	if bool(boon.get("grants_deflect")):
-		out.append({"label": "Deflect", "value": 1.0, "text": "Yes"})
+		# Boolean grant: rendered as one crisp "Deflect: Enabled" line (no from/arrow columns).
+		out.append({"label": "Deflect", "value": 1.0, "text": "Enabled", "toggle": true})
 	return out
 
 
@@ -172,6 +173,7 @@ static func comparison_lines(current_boon: Resource, current_rarity: String, cur
 				from_val = float(cs.get("value", 0.0))
 		var to_val: float = float(ns.get("value", 0.0))
 		lines.append({
+			"toggle": bool(ns.get("toggle", false)),
 			"label": label,
 			"from": from_text,
 			"to": String(ns.get("text", "")),
@@ -186,6 +188,8 @@ static func stat_tone(line: Dictionary) -> String:
 	## "gain"     — new value is a positive buff at least as strong as what you carry (emerald).
 	## "lower"    — still a positive buff, but weaker than the current slot boon (gold + chevron).
 	## "decrease" — the stat itself is a penalty / negative change (coral). Only case shown red.
+	if bool(line.get("toggle", false)):
+		return "gain"
 	var to_text: String = String(line.get("to", "")).strip_edges()
 	var to_val: float = float(line.get("to_value", 1.0))
 	if to_text.begins_with("-") or to_text.begins_with("−") or to_val < 0.0:

@@ -34,6 +34,9 @@ const IVORY: Color = Color(0.961, 0.937, 0.886, 1.0) # #f5efe2 — crisp card bo
 const STAT_UP: Color = Color(0.431, 1.0, 0.667, 1.0) # #6effaa — emerald gain
 const STAT_GOLD: Color = Color(1.0, 0.878, 0.478, 1.0) # #ffe07a — positive but below current
 const STAT_DOWN: Color = Color(1.0, 0.42, 0.37, 1.0) # coral — genuine decrease only
+const STAT_LOWER: Color = Color(1.0, 0.612, 0.431, 1.0) # #ff9c6e — weaker than what you carry
+## Luminous warm gilded amber-coral (#ffb878) for god epithets / speaker subtitles on obsidian.
+const SUBTITLE_GILT: Color = Color(1.0, 0.722, 0.471, 1.0)
 
 # --- Rarity frames -----------------------------------------------------------------------
 const RARITY_ORDER: Array[String] = ["Common", "Rare", "Epic", "Heroic", "Legendary", "Duo"]
@@ -47,12 +50,12 @@ const RARITY_COLORS: Dictionary = {
 }
 ## High-luminance rarity text tints for reading on obsidian cards (frames keep RARITY_COLORS).
 const RARITY_TEXT_COLORS: Dictionary = {
-	"Common": Color(0.91, 0.847, 0.729, 1.0), # #e8d8ba
-	"Rare": Color(0.541, 0.816, 1.0, 1.0), # #8ad0ff
-	"Epic": Color(0.875, 0.659, 1.0, 1.0), # #dfa8ff
-	"Heroic": Color(1.0, 0.541, 0.651, 1.0), # #ff8aa6
-	"Legendary": Color(1.0, 0.78, 0.40, 1.0),
-	"Duo": Color(0.471, 1.0, 0.925, 1.0) # #78ffec
+	"Common": Color(0.941, 0.886, 0.776, 1.0), # #f0e2c6
+	"Rare": Color(0.604, 0.847, 1.0, 1.0), # #9ad8ff
+	"Epic": Color(0.894, 0.71, 1.0, 1.0), # #e4b5ff
+	"Heroic": Color(1.0, 0.62, 0.706, 1.0), # #ff9eb4
+	"Legendary": Color(1.0, 0.80, 0.44, 1.0),
+	"Duo": Color(0.541, 1.0, 0.941, 1.0) # #8afff0
 }
 ## Warm ivory (#f6f0e2) for boon names in dense build lists (Run Summary).
 const NAME_IVORY: Color = Color(0.965, 0.941, 0.886, 1.0)

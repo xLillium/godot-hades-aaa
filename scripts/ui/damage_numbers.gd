@@ -11,11 +11,19 @@ extends Control
 ##   overlaps any live popup for the rest of both lifetimes (>= LANE_MIN_SEP px between centres).
 ##   All popups share one deterministic rise curve and never drift sideways, so a lane that is
 ##   clear at spawn stays clear (see _lane_clear()).
+## * Safe band: no popup ever rises above MIN_TOP_Y (boss HP bar + Phase banner live above it).
+## * Tall targets (boss / rig height >= TALL_TARGET_H): popups re-anchor just above the head with
+##   an alternating +/-TALL_SIDE_X sideways offset and only use upward lanes, so a crit frames the
+##   impact instead of covering the face or torso.
 
 const POOL_SIZE: int = 64
 const LIFETIME: float = 0.95
-const COALESCE_WINDOW: float = 0.065
-const COALESCE_RADIUS: float = 55.0
+const COALESCE_WINDOW: float = 0.09
+const COALESCE_RADIUS: float = 70.0
+const MIN_TOP_Y: float = 175.0
+const TALL_TARGET_H: float = 170.0
+const TALL_SIDE_X: float = 54.0
+const TALL_MATCH_X: float = 110.0
 const LANE_MIN_SEP: float = 56.0
 const LANE_PAD: float = 6.0
 const LANE_STEP_Y: float = 60.0
@@ -62,6 +70,7 @@ var _font: Font = null
 var _tag_font: Font = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _lanes: Array[Vector2] = []
+var _tall_flip: float = 1.0
 
 
 func _ready() -> void:
@@ -115,9 +124,35 @@ func _on_damage_number(world_pos: Vector2, amount: int, kind: String, tint: Colo
 
 
 func spawn_world(world_pos: Vector2, amount: int, kind: String, tint: Color = Color(0.0, 0.0, 0.0, 0.0)) -> void:
-	var screen: Vector2 = get_viewport().get_canvas_transform() * world_pos
+	var head: Vector2 = _tall_target_head(world_pos)
+	var tall: bool = head.is_finite()
+	var screen: Vector2 = get_viewport().get_canvas_transform() * (head if tall else world_pos)
 	screen = get_global_transform_with_canvas().affine_inverse() * screen
-	spawn_screen(screen, amount, kind, tint)
+	spawn_screen(screen, amount, kind, tint, tall)
+
+
+func _tall_target_head(world_pos: Vector2) -> Vector2:
+	## World point just above the head of the boss / tall enemy this hit belongs to, or INF.
+	if not is_inside_tree():
+		return Vector2.INF
+	for group: StringName in [&"boss", &"enemies"]:
+		for n: Node in get_tree().get_nodes_in_group(group):
+			var body: Node2D = n as Node2D
+			if body == null:
+				continue
+			var rig: Variant = body.get("rig")
+			if not (rig is Object):
+				continue
+			var hv: Variant = (rig as Object).get("height")
+			if hv == null:
+				continue
+			var h: float = float(hv)
+			if h < TALL_TARGET_H:
+				continue
+			var d: Vector2 = world_pos - body.global_position
+			if absf(d.x) <= TALL_MATCH_X and d.y <= 30.0 and d.y >= -h - 60.0:
+				return body.global_position + Vector2(0.0, -h - 14.0)
+	return Vector2.INF
 
 
 static func _rise(age: float) -> float:
@@ -134,7 +169,7 @@ func _normalize_kind(kind: String) -> String:
 	return k
 
 
-func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = Color(0.0, 0.0, 0.0, 0.0)) -> void:
+func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = Color(0.0, 0.0, 0.0, 0.0), tall: bool = false) -> void:
 	var k: String = _normalize_kind(kind)
 	var style: Dictionary = KIND_STYLE[k] as Dictionary
 	var col: Color = style["color"] as Color
@@ -169,9 +204,16 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 	_measure(i)
 	# 2) Resolve a lane that stays clear of every live popup for both lifetimes.
 	var anchor: Vector2 = screen_pos + Vector2(_rng.randf_range(-6.0, 6.0), -18.0)
+	var side: float = 0.0
+	if tall:
+		_tall_flip = -_tall_flip
+		side = _tall_flip
+		anchor.x += side * TALL_SIDE_X
 	var placed: Vector2 = anchor
 	var best_hits: int = 1 << 30
 	for off: Vector2 in _lanes:
+		if tall and off.y > 0.0:
+			continue # never drop back onto a tall target's face / torso
 		var hits: int = _lane_conflicts(anchor + off, i)
 		if hits == 0:
 			placed = anchor + off
@@ -180,8 +222,13 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 		if hits < best_hits:
 			best_hits = hits
 			placed = anchor + off
+	# Safe band: the popup's highest point (fully risen tag) never crosses MIN_TOP_Y.
+	var min_y: float = MIN_TOP_Y + _up[i] + RISE_PX
+	if tall and placed.y < min_y - 30.0:
+		# Pushed far down by the safe band: slide further sideways so it still clears the body.
+		placed.x += side * 80.0
 	placed.x = clampf(placed.x, _half_w[i] + 8.0, maxf(_half_w[i] + 8.0, size.x - _half_w[i] - 8.0))
-	placed.y = clampf(placed.y, _up[i] + RISE_PX + 8.0, maxf(_up[i] + RISE_PX + 8.0, size.y - 12.0))
+	placed.y = clampf(placed.y, min_y, maxf(min_y, size.y - 12.0))
 	_base[i] = placed
 	_age[i] = 0.0
 	_queue()
