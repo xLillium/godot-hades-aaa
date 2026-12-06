@@ -210,6 +210,43 @@ def process_all() -> None:
         img.save(ASSETS / "tiles" / "title_backdrop_tartarus.png")
         print("OK keyart: title_backdrop_tartarus.png")
 
+    biome_props = RAW / "sheet_biome_props.png"
+    if biome_props.exists():
+        cells = slice_grid(Image.open(biome_props), 2, 2)
+        names = [
+            ("prop_pillar_asphodel.png", (256, 384)),
+            ("prop_pillar_sanctum.png", (256, 384)),
+            ("prop_hub_mirror_shrine.png", (320, 384)),
+            ("prop_fg_statue.png", (288, 384)),
+        ]
+        for cell, (name, sz) in zip(cells, names):
+            keyed = chroma_key_rgba(cell, key_mode="magenta")
+            fitted = trim_and_fit(keyed, sz, margin=8, anchor_bottom=True)
+            fitted.save(ASSETS / "sprites" / name)
+            print(f"OK biome prop: {name}")
+
+    exp_src = RAW / "vfx_explosion_painterly.png"
+    if exp_src.exists():
+        keyed = chroma_key_rgba(Image.open(exp_src), key_mode="green")
+        fitted = trim_and_fit(keyed, (512, 512), margin=10, anchor_bottom=False)
+        fitted.save(ASSETS / "sprites" / "vfx_explosion_painterly.png")
+        print("OK vfx: vfx_explosion_painterly.png")
+
+    poses_sheet = RAW / "sheet_hero_boss_poses.png"
+    if poses_sheet.exists():
+        cells = slice_grid(Image.open(poses_sheet), 2, 2)
+        names = [
+            ("hero_kaelen_slash.png", (288, 256), True),
+            ("hero_kaelen_dash.png", (288, 256), True),
+            ("boss_nyxara_attack.png", (384, 384), True),
+            ("prop_boon_orb.png", (192, 192), False),
+        ]
+        for cell, (name, sz, anchor_b) in zip(cells, names):
+            keyed = chroma_key_rgba(cell, key_mode="green")
+            fitted = trim_and_fit(keyed, sz, margin=10, anchor_bottom=anchor_b)
+            fitted.save(ASSETS / "sprites" / name)
+            print(f"OK pose: {name}")
+
 
 if __name__ == "__main__":
     process_all()

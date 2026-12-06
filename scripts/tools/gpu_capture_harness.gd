@@ -1,8 +1,8 @@
 extends Node
 
 ## Real-GPU Capture & Benchmark Harness for STYXBORN Cook Rounds.
-## Mode 1 (--gpu-capture): captures 10 high-res 1920x1080 PNG stills (S01-S10) + unthrottled real-GPU perf telemetry JSON.
-## Mode 2 (--gpu-movie): replays a continuous 36-second live combat/boon/boss/victory gameplay trace for Godot --write-movie.
+## Uses real simulation timers (not raw frame counts) so 160-300+ FPS runs always capture
+## fully spawned combat swarms, Boss Nyxara Phase 1 & Phase 2 with Boss HP bar, and full Title UI!
 
 var _main: Node2D
 var _director: ChamberDirector
@@ -53,6 +53,10 @@ func _wait_frames(n: int) -> void:
 		await get_tree().process_frame
 
 
+func _wait_sec(sec: float) -> void:
+	await get_tree().create_timer(sec, true, false, false).timeout
+
+
 func _save_still(shot_id: String) -> void:
 	_measuring = false
 	await RenderingServer.frame_post_draw
@@ -90,18 +94,18 @@ func _equip_showcase_build() -> void:
 
 
 func _run_stills_and_benchmark() -> void:
-	await _wait_frames(8)
+	await _wait_sec(0.25)
 
-	# --- S09: Title Screen ---
+	# --- S09: Title Screen (wait full 0.9s so buttons & embers finish entrance fade!) ---
 	_ui.show_title()
-	await _wait_frames(18)
+	await _wait_sec(0.95)
 	await _save_still("S09")
 
-	# --- S07: Hub Hall + Kaelen Dialogue ---
+	# --- S07: Hub Hall + Kaelen Illustrated Portrait Dialogue ---
 	_ui.close_all_modals()
 	_ui.enter_gameplay_hud()
 	_director.load_chamber_by_id("hub_obsidian_hall")
-	await _wait_frames(12)
+	await _wait_sec(0.25)
 	_ui.show_dialogue(
 		"kaelen",
 		"KAELEN",
@@ -111,10 +115,10 @@ func _run_stills_and_benchmark() -> void:
 		["Another cycle begins. The Mirror remembers every scar — and Tartarus will soon remember my blade."],
 		false
 	)
-	await _wait_frames(8)
+	await _wait_frames(6)
 	if _ui.dialogue_overlay != null and _ui.dialogue_overlay.has_method("finish_current_line"):
 		_ui.dialogue_overlay.call("finish_current_line")
-	await _wait_frames(10)
+	await _wait_sec(0.20)
 	await _save_still("S07")
 	_ui.close_all_modals()
 	if _ui.dialogue_overlay != null:
@@ -123,30 +127,37 @@ func _run_stills_and_benchmark() -> void:
 
 	# --- Equip rich Boon build for live Tartarus combat shots ---
 	_equip_showcase_build()
-	await _wait_frames(4)
+	await _wait_sec(0.15)
 
-	# --- S02: Tartarus Emerald Chasm Chamber Combat ---
+	# --- S02: Tartarus Emerald Chasm Chamber Combat (wait 1.3s so ALL enemies spawn & engage!) ---
 	_director.load_chamber_by_id("chamber_02_emerald_chasm")
-	await _wait_frames(14)
+	await _wait_sec(0.20)
 	_director.spawn_test_swarm(6)
-	await _wait_frames(55)
+	await _wait_sec(1.25)
 	var p: PlayerController = _director.player
-	p.add_wrath(45.0)
-	p.set_scripted_input(Vector2(0.8, -0.3), p.global_position + Vector2(180.0, -60.0), {"dash": true})
+	p.add_wrath(48.0)
+	var foe_s2: Node2D = _nearest_enemy(p.global_position)
+	var aim_s2: Vector2 = foe_s2.global_position if foe_s2 != null else p.global_position + Vector2(140.0, -30.0)
+	var dir_s2: Vector2 = p.global_position.direction_to(aim_s2)
+	p.set_scripted_input(dir_s2, aim_s2, {"attack": true})
 	await _wait_frames(6)
-	p.set_scripted_input(Vector2(0.4, 0.2), p.global_position + Vector2(160.0, 20.0), {"attack": true})
-	await _wait_frames(4)
 	await _save_still("S02")
 
-	# --- S03: Heavy Swarm & Multi-Hit Combo Smear + Unthrottled GPU Perf Benchmark! ---
+	# --- S03: Heavy Swarm & Multi-Hit Combo Smear in Asphodel + Real-GPU Benchmark! ---
 	_director.load_chamber_by_id("chamber_03_pillar_colonnade")
-	await _wait_frames(10)
-	_director.spawn_test_swarm(14)
-	await _wait_frames(60)
+	await _wait_sec(0.20)
+	_director.spawn_test_swarm(12)
+	await _wait_sec(1.25)
 	p = _director.player
 	p.add_wrath(72.0)
 
-	# Run pure unthrottled real-GPU benchmark for ~420 frames of live 14-enemy swarm combat!
+	# Warm up combat shaders & particle pools for 12 frames before steady-state benchmark
+	EventBus.vfx_requested.emit("slash_1", p.global_position, Vector2.RIGHT, Color("#ffe14d"), 1.0)
+	EventBus.vfx_requested.emit("explosion", p.global_position + Vector2(60.0, 0.0), Vector2.UP, Color("#ff7828"), 0.9)
+	EventBus.vfx_requested.emit("doom_drop", p.global_position + Vector2(-60.0, 0.0), Vector2.DOWN, Color("#ff2e4c"), 0.9)
+	await _wait_frames(12)
+
+	# Run pure unthrottled real-GPU benchmark for 420 frames of live swarm combat!
 	_frame_times_ms.clear()
 	_draw_calls.clear()
 	_hitches = 0
@@ -166,95 +177,95 @@ func _run_stills_and_benchmark() -> void:
 		elif step % 130 == 40:
 			acts["cast"] = true
 		p.set_scripted_input(move_v, aim_p, acts)
-		if RunManager.current_hp < 45:
+		if RunManager.current_hp < 50:
 			RunManager.heal_player(50)
 		await get_tree().process_frame
 	_measuring = false
 
-	# Pose a dramatic mid-slash smear right in the swarm for S03
-	var swing_pos: Vector2 = p.global_position
-	EventBus.vfx_requested.emit("slash_2", swing_pos + Vector2(48.0, -14.0), Vector2(1.0, -0.2), Color("#ffe14d"), 1.38)
-	EventBus.vfx_requested.emit("chain_lightning", swing_pos + Vector2(30.0, -28.0), Vector2(190.0, -45.0), Color("#7ef9ff"), 1.1)
-	EventBus.vfx_requested.emit("hit_spark", swing_pos + Vector2(95.0, -20.0), Vector2.RIGHT, Color("#ffcf66"), 1.2)
-	EventBus.damage_number_requested.emit(swing_pos + Vector2(95.0, -68.0), 148, "crit", Color("#4dff9a"))
-	EventBus.damage_number_requested.emit(swing_pos + Vector2(-80.0, -52.0), 64, "normal", Color("#fff2d6"))
+	# Pose a razor-crisp melee swing on live enemies in S03
+	var foe_s3: Node2D = _nearest_enemy(p.global_position)
+	var aim_s3: Vector2 = foe_s3.global_position if foe_s3 != null else p.global_position + Vector2(120.0, -20.0)
+	var dir_s3: Vector2 = p.global_position.direction_to(aim_s3)
+	p.set_scripted_input(dir_s3 * 0.4, aim_s3, {"attack": true})
+	await _wait_frames(4)
+	EventBus.vfx_requested.emit("chain_lightning", p.global_position + Vector2(20.0, -34.0), (aim_s3 - p.global_position), Color("#7ef9ff"), 1.0)
+	EventBus.damage_number_requested.emit(aim_s3 + Vector2(0.0, -96.0), 148, "crit", Color("#5effa8"))
 	await _wait_frames(3)
 	await _save_still("S03")
 
-	# --- S04: Explosive Crucible Pit Wall-Slam & Doom Detonation ---
+	# --- S04: Explosive Crucible Pit Lava Combat + Painterly Explosion ---
 	_director.load_chamber_by_id("chamber_05_crucible_pit")
-	await _wait_frames(10)
+	await _wait_sec(0.20)
 	_director.spawn_test_swarm(8)
-	await _wait_frames(55)
+	await _wait_sec(1.25)
 	p = _director.player
-	var ep: Vector2 = p.global_position + Vector2(70.0, -20.0)
-	EventBus.vfx_requested.emit("explosion", ep, Vector2.UP, Color("#ff7828"), 1.55)
-	EventBus.vfx_requested.emit("doom_drop", ep + Vector2(-95.0, -18.0), Vector2.DOWN, Color("#ff2e4c"), 1.35)
-	EventBus.vfx_requested.emit("wall_slam", ep + Vector2(120.0, -40.0), Vector2.LEFT, Color("#28e5ff"), 1.3)
-	EventBus.damage_number_requested.emit(ep + Vector2(0.0, -76.0), 216, "crit", Color("#ffcf4d"))
-	EventBus.damage_number_requested.emit(ep + Vector2(-95.0, -82.0), 165, "doom", Color("#ff3858"))
+	var foe_s4: Node2D = _nearest_enemy(p.global_position)
+	var ep: Vector2 = foe_s4.global_position if foe_s4 != null else p.global_position + Vector2(110.0, -25.0)
+	EventBus.vfx_requested.emit("explosion", ep, Vector2.UP, Color("#ff8a28"), 1.35)
+	EventBus.damage_number_requested.emit(ep + Vector2(0.0, -98.0), 216, "crit", Color("#ffe066"))
 	await _wait_frames(4)
 	await _save_still("S04")
 
-	# --- S06: Glowing Boon Orb + 3-Card Olympian Boon Selection Modal ---
+	# --- S06: Glowing Boon Orb + 3-Card Olympian Boon Selection Modal (Athena HD Portrait) ---
 	_director.load_chamber_by_id("chamber_04_twin_bridges")
-	await _wait_frames(10)
+	await _wait_sec(0.20)
 	_director.force_clear_room()
 	_director.spawn_boon_orb("athena")
-	await _wait_frames(12)
+	await _wait_sec(0.20)
 	var offers: Array = BoonEngine.roll_boon_choices("athena", RunManager.boon_catalog, RunManager.active_boons, RunManager.rng, 3, false)
 	_ui.show_boon_modal("athena", offers)
-	await _wait_frames(14)
+	await _wait_sec(0.25)
 	await _save_still("S06")
 	_ui.close_all_modals()
 	await _wait_frames(4)
 
-	# --- S08: Late-Run Full Build HUD in Mid-Boss Sanctum ---
+	# --- S08: Late-Run Full Build HUD in Ceremonial Mid-Boss Sanctum ---
 	_director.load_chamber_by_id("chamber_06_midboss_sanctum")
-	await _wait_frames(10)
-	_director.spawn_test_swarm(9)
-	await _wait_frames(55)
+	await _wait_sec(0.20)
+	_director.spawn_test_swarm(7)
+	await _wait_sec(1.30)
 	p = _director.player
 	p.add_wrath(100.0)
 	p.publish_meters()
-	EventBus.vfx_requested.emit("nova_burst", p.global_position, Vector2.UP, Color("#ffbe44"), 1.45)
-	EventBus.vfx_requested.emit("deflect_ripple", p.global_position + Vector2(65.0, -24.0), Vector2.RIGHT, Color("#ffd166"), 1.2)
-	EventBus.damage_number_requested.emit(p.global_position + Vector2(80.0, -72.0), 184, "wall_slam", Color("#5cf2ff"))
+	var foe_s8: Node2D = _nearest_enemy(p.global_position)
+	var hit_s8: Vector2 = foe_s8.global_position if foe_s8 != null else p.global_position + Vector2(120.0, -20.0)
+	EventBus.vfx_requested.emit("explosion", hit_s8, Vector2.UP, Color("#ffae44"), 1.15)
+	EventBus.vfx_requested.emit("deflect_ripple", p.global_position + Vector2(20.0, -20.0), Vector2.RIGHT, Color("#ffd166"), 1.0)
+	EventBus.damage_number_requested.emit(hit_s8 + Vector2(0.0, -96.0), 184, "crit", Color("#ffe066"))
 	await _wait_frames(4)
 	await _save_still("S08")
 
-	# --- S01: Boss Phase 1 Mid-Slash Combat + Low-HP Crimson Vignette ---
+	# --- S01: Boss Phase 1 Mid-Slash Combat + Boss HP Bar + Soft Low-HP Crimson Vignette ---
 	_director.load_chamber_by_id("chamber_09_fury_sanctum")
-	await _wait_frames(75)
+	await _wait_sec(1.60) # Wait for Nyxara to spawn fully and emit boss_encounter_started!
 	p = _director.player
 	RunManager.current_hp = 24
 	p.add_wrath(62.0)
 	p.publish_meters()
-	var boss_pos: Vector2 = _director.boss.global_position if is_instance_valid(_director.boss) else p.global_position + Vector2(160.0, -40.0)
-	var dir_to_boss: Vector2 = p.global_position.direction_to(boss_pos)
-	p.global_position = boss_pos - dir_to_boss * 125.0
-	EventBus.vfx_requested.emit("slash_3", p.global_position + dir_to_boss * 44.0, dir_to_boss, Color("#ff7e2e"), 1.48)
-	EventBus.vfx_requested.emit("hit_spark", boss_pos + Vector2.UP * 44.0, dir_to_boss, Color("#ffe066"), 1.35)
-	EventBus.damage_number_requested.emit(boss_pos + Vector2(0.0, -96.0), 124, "crit", Color("#ffdf59"))
+	if is_instance_valid(_director.boss):
+		var boss_pos: Vector2 = _director.boss.global_position
+		var dir_to_boss: Vector2 = p.global_position.direction_to(boss_pos)
+		if dir_to_boss.is_zero_approx():
+			dir_to_boss = Vector2.RIGHT
+		p.global_position = _director.chamber.to_global(_director.chamber.nearest_floor(_director.chamber.to_local(boss_pos - dir_to_boss * 128.0)))
+		p.set_scripted_input(dir_to_boss * 0.3, boss_pos, {"attack": true})
+		await _wait_frames(5)
+		EventBus.vfx_requested.emit("hit_spark", boss_pos + Vector2.UP * 44.0, dir_to_boss, Color("#ffe066"), 1.2)
+		EventBus.damage_number_requested.emit(boss_pos + Vector2(0.0, -110.0), 124, "crit", Color("#ffdf59"))
 	await _wait_frames(4)
 	await _save_still("S01")
 
-	# --- S05: Boss Phase 2 Arena Hazard Shift + Winged Silhouette ---
+	# --- S05: Boss Phase 2 Arena Hazard Shift + Winged Silhouette + Boss HP Bar ---
 	RunManager.current_hp = 88
 	p.publish_meters()
 	if is_instance_valid(_director.boss):
 		var b_snap: Dictionary = _director.boss.get_state_snapshot()
 		var half_hp: int = int(b_snap.get("max_hp", 800)) / 2 + 40
 		_director.boss.receive_hit(half_hp, Vector2(90.0, 0.0), p.global_position, false, false)
-	await _wait_frames(24)
-	var rift_pt: Vector2 = _director.chamber.to_global(_director.chamber.nearest_floor(_director.chamber.to_local(p.global_position + Vector2(-110.0, 20.0))))
-	var portal_pt: Vector2 = _director.chamber.to_global(_director.chamber.nearest_floor(_director.chamber.to_local(p.global_position + Vector2(140.0, 30.0))))
-	EventBus.vfx_requested.emit("blade_rift", rift_pt, Vector2.RIGHT, Color("#ff355e"), 1.15)
-	EventBus.vfx_requested.emit("spawn_portal", portal_pt, Vector2.UP, Color("#d45eff"), 1.0)
-	await _wait_frames(4)
+	await _wait_sec(0.55)
 	await _save_still("S05")
 
-	# --- S10: Ornate Victory Run Summary showing Full Build ---
+	# --- S10: Ornate Victory Run Summary showing Full 6-Boon Build ---
 	var summary: Dictionary = RunManager.build_run_summary(true, "")
 	summary["duration_sec"] = 412.6
 	summary["rooms_cleared"] = 9
@@ -264,7 +275,7 @@ func _run_stills_and_benchmark() -> void:
 	summary["wall_slams"] = 11
 	summary["deflects"] = 9
 	_ui.show_run_summary(true, summary)
-	await _wait_frames(18)
+	await _wait_sec(0.35)
 	await _save_still("S10")
 
 	_write_telemetry()
@@ -273,11 +284,25 @@ func _run_stills_and_benchmark() -> void:
 	get_tree().quit(0)
 
 
+func _nearest_enemy(from_pos: Vector2) -> Node2D:
+	var best: Node2D = null
+	var best_d2: float = 99999999.0
+	for n: Node in get_tree().get_nodes_in_group("enemies"):
+		var e: Node2D = n as Node2D
+		if e == null:
+			continue
+		var d2: float = from_pos.distance_squared_to(e.global_position)
+		if d2 < best_d2:
+			best_d2 = d2
+			best = e
+	return best
+
+
 func _run_movie_trace() -> void:
 	# 36 seconds at 30 fixed FPS = 1080 frames of continuous real-GPU gameplay!
 	await _wait_frames(4)
 	_ui.show_title()
-	await _wait_frames(50) # 1.6s Title
+	await _wait_frames(60) # 2.0s Title with full buttons
 
 	_ui.close_all_modals()
 	_ui.enter_gameplay_hud()
@@ -289,10 +314,10 @@ func _run_movie_trace() -> void:
 	_director.spawn_test_swarm(6)
 	await _drive_combat(264, 1.0)
 
-	# 2) Heavy Swarm Combo in Pillar Colonnade (9s = 270 frames)
+	# 2) Heavy Swarm Combo in Asphodel Lava Arena (9s = 270 frames)
 	_director.load_chamber_by_id("chamber_03_pillar_colonnade")
 	await _wait_frames(6)
-	_director.spawn_test_swarm(11)
+	_director.spawn_test_swarm(10)
 	await _drive_combat(264, 1.3)
 
 	# 3) Brief Athena Boon Choice (3s = 90 frames)
@@ -304,20 +329,20 @@ func _run_movie_trace() -> void:
 
 	# 4) Boss Nyxara Phase 1 -> Phase 2 Climax (11s = 330 frames)
 	_director.load_chamber_by_id("chamber_09_fury_sanctum")
-	await _wait_frames(36)
-	await _drive_combat(135, 1.2)
+	await _wait_frames(48)
+	await _drive_combat(130, 1.2)
 	if is_instance_valid(_director.boss):
 		var b_snap: Dictionary = _director.boss.get_state_snapshot()
 		_director.boss.receive_hit(int(b_snap.get("max_hp", 800)) / 2 + 40, Vector2(100.0, 0.0), _director.player.global_position, true, false)
-	await _drive_combat(159, 1.4)
+	await _drive_combat(152, 1.4)
 
-	# 5) Victory Summary Finale (2.5s = 75 frames)
+	# 5) Victory Summary Finale (2.2s = 66 frames)
 	var summary: Dictionary = RunManager.build_run_summary(true, "")
 	summary["rooms_cleared"] = 9
 	summary["total_kills"] = 68
 	summary["total_damage"] = 18420
 	_ui.show_run_summary(true, summary)
-	await _wait_frames(75)
+	await _wait_frames(66)
 	print("GPU_MOVIE_TRACE_DONE")
 	get_tree().quit(0)
 
@@ -327,21 +352,11 @@ func _drive_combat(frames: int, aggression: float) -> void:
 	for f: int in range(frames):
 		if not is_instance_valid(p):
 			break
-		var target_pos: Vector2 = p.global_position + Vector2(cos(float(f) * 0.08), sin(float(f) * 0.08)) * 180.0
-		var nearest: Node2D = null
-		var best_d2: float = 9999999.0
-		for n: Node in get_tree().get_nodes_in_group("enemies"):
-			var e: Node2D = n as Node2D
-			if e == null:
-				continue
-			var d2: float = p.global_position.distance_squared_to(e.global_position)
-			if d2 < best_d2:
-				best_d2 = d2
-				nearest = e
-		if nearest != null:
-			target_pos = nearest.global_position
+		var nearest: Node2D = _nearest_enemy(p.global_position)
+		var target_pos: Vector2 = nearest.global_position if nearest != null else p.global_position + Vector2(cos(float(f) * 0.08), sin(float(f) * 0.08)) * 180.0
+		var dist: float = p.global_position.distance_to(target_pos)
 		var to_t: Vector2 = p.global_position.direction_to(target_pos)
-		var move_v: Vector2 = to_t if best_d2 > 110.0 * 110.0 else to_t.orthogonal() * sin(float(f) * 0.12)
+		var move_v: Vector2 = to_t if dist > 110.0 else to_t.orthogonal() * sin(float(f) * 0.12)
 		var acts: Dictionary = {}
 		if f % maxi(10, int(14.0 / aggression)) == 0:
 			acts["attack"] = true
