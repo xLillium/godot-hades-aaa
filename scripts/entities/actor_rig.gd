@@ -103,6 +103,20 @@ const SWORD_TIP := {
 }
 const NYX_RIBBON_ROOT := Vector2(198, 150)
 const CLOTH_NODES := 7
+const EMBER_CAP := 40
+const DUST_CAP := 24
+## Rig moved further than this in one tick (room load, respawn): reset secondaries.
+const TELEPORT_JUMP := 160.0
+## The 2px Hades ink contour is specified in screen pixels at 1080p; the room
+## camera draws the world at this zoom.
+const OUTLINE_SCREEN_PX := 2.0
+const CAMERA_ZOOM := 1.32
+const LOCO_CLIPS: Array[String] = ["run", "move", "dash"]
+const STRIDE_CLIPS: Array[String] = ["run", "move"]
+const PHASES: Array[String] = ["windup", "strike", "recover"]
+const KAELEN_BOOST_RIM := Color("#fff2cf")
+const SURROUND_RADIUS := 230.0
+const SURROUND_COUNT := 3
 # Rhythm per archetype: breathing rate (Hz), breathing depth, hover bob (px).
 const RHYTHM := {
 	"kaelen": Vector3(0.42, 0.013, 0.0), "nyxara": Vector3(0.30, 0.016, 5.0),
@@ -122,7 +136,25 @@ var _frame: int = -1
 var _frame_mix: float = 0.0
 var _want_clip: String = "idle"
 var _want_sub: String = ""
+# Sampled keyframe, mutated in place every tick (no per-tick Dictionary allocation).
 var _key_now: Dictionary = {}
+var _clip_time: float = 0.0
+var _sub_progress: float = 0.0
+var _reach_peak: float = 0.0
+var _recover_progress: float = -1.0
+var _phase0: float = 0.0
+var _air_now: float = 0.0
+var _float_y: float = 0.0
+var _float_x: float = 0.0
+var _wing_phase: float = 0.0
+var _nyx_wing: float = 0.0
+var _nyx_layer: Vector4 = Vector4.ZERO
+var _biome: String = ""
+var _rim_boost: float = 0.0
+var _surround_goal: float = 0.0
+var _surround_clock: float = 0.0
+var _last_gp: Vector2 = Vector2.ZERO
+var _gp_valid: bool = false
 var _time: float = 0.0
 var _sq: float = 0.0
 var _rot: float = 0.0
@@ -139,21 +171,45 @@ var _cloth_prev: PackedVector2Array = PackedVector2Array()
 var _cloth_seg: float = 8.5
 var _cloth_lines: Array[Line2D] = []
 var _cloth_anchor: Vector2
-var _trail: Line2D
-var _trail_pts: PackedVector2Array = PackedVector2Array()
 var _front: Node2D
 var _glint: float = 0.0
 var _glint_local: Vector2
 var _glint_drawn: bool = false
-var _embers: Array[Dictionary] = []
-var _dust: Array[Dictionary] = []
+var _glint_poly_a: PackedVector2Array = PackedVector2Array()
+var _glint_poly_b: PackedVector2Array = PackedVector2Array()
+# Fixed-capacity particle pools (swap-remove); nothing is allocated while they run.
+var _ember_p: PackedVector2Array = PackedVector2Array()
+var _ember_v: PackedVector2Array = PackedVector2Array()
+var _ember_t: PackedFloat32Array = PackedFloat32Array()
+var _ember_max: PackedFloat32Array = PackedFloat32Array()
+var _ember_n: int = 0
+var _dust_p: PackedVector2Array = PackedVector2Array()
+var _dust_v: PackedVector2Array = PackedVector2Array()
+var _dust_t: PackedFloat32Array = PackedFloat32Array()
+var _dust_max: PackedFloat32Array = PackedFloat32Array()
+var _dust_r: PackedFloat32Array = PackedFloat32Array()
+var _dust_n: int = 0
 var _ember_clock: float = 0.0
 var _last_speed: float = 0.0
 
 
 func _ready() -> void:
 	_rng.seed = hash(get_instance_id())
+	# Desynchronise breathing/stride so neighbouring foes never move in lockstep.
+	_phase0 = _rng.randf() * TAU
+	_time = _rng.randf() * 8.0
 	_hovers = identity == "cinder_skull" or identity == "wraith_weaver"
+	_ember_p.resize(EMBER_CAP)
+	_ember_v.resize(EMBER_CAP)
+	_ember_t.resize(EMBER_CAP)
+	_ember_max.resize(EMBER_CAP)
+	_dust_p.resize(DUST_CAP)
+	_dust_v.resize(DUST_CAP)
+	_dust_t.resize(DUST_CAP)
+	_dust_max.resize(DUST_CAP)
+	_dust_r.resize(DUST_CAP)
+	_glint_poly_a.resize(4)
+	_glint_poly_b.resize(4)
 	stature = 1.75 if identity == "nyxara" else (1.3 if identity == "stygian_brute" else 1.0)
 	height = 126.0
 	match identity:
@@ -167,8 +223,9 @@ func _ready() -> void:
 			dash_art = AssetRegistry.get_texture("sprites/hero_kaelen_dash.png")
 		"nyxara":
 			height = 285.0
-			_rest_rim = 0.85
-			_rim_color = Color("#f8c6ff")
+			_rest_rim = 0.98
+			# Warm magenta key rim: she is lit by the room, not self-lit lavender.
+			_rim_color = Color("#ff6f9f")
 			strike_art = AssetRegistry.get_texture("sprites/boss_nyxara_attack.png")
 			windup_art = AssetRegistry.get_texture("sprites/boss_nyxara_whip_windup.png")
 		"cinder_skull":
@@ -193,8 +250,10 @@ func _ready() -> void:
 	var radius := 44.0 if identity == "nyxara" else (30.0 if identity == "kaelen" else 24.0 * stature)
 	_shadow = StyxContactShadow.new(radius)
 	add_child(_shadow)
+	_shadow.set_caster_height(height * (0.82 if identity == "nyxara" else 1.0))
 	var prefix: String = "hero" if identity == "kaelen" else ("boss" if identity == "nyxara" else "enemy")
 	rest_art = AssetRegistry.get_texture("sprites/%s_%s.png" % [prefix, identity])
+	_key_now = {"tex": rest_art, "reg": "rest", "socket": "rest", "sq": 0.0, "rot": 0.0, "off": Vector2.ZERO, "glint": false, "contact": false}
 	_build_clips()
 	if rest_art != null:
 		_canvas_w = float(rest_art.get_width())
@@ -211,8 +270,9 @@ func _ready() -> void:
 			"kaelen": sprite.modulate = Color(1.24, 1.20, 1.16)
 			"stygian_brute": sprite.modulate = Color(1.22, 1.18, 1.14)
 			"nyxara":
-				sprite.modulate = Color(1.24, 1.18, 1.32)
-				sprite.set_instance_shader_parameter("rim_floor", 0.84)
+				sprite.modulate = Color(1.08, 1.0, 1.05)
+				sprite.set_instance_shader_parameter(&"rim_floor", 0.32)
+				sprite.set_instance_shader_parameter(&"ambient_tint", _nyx_ambient("tartarus"))
 		_build_secondary_back()
 		_set_art(rest_art, "rest")
 		sprite.scale = Vector2.ONE * _rest_scale
@@ -423,7 +483,8 @@ func _apply_sheet_manifest() -> void:
 	var clips: Dictionary = entry.get("clips", {}) as Dictionary
 	for clip_name: Variant in clips.keys():
 		var spec: Dictionary = clips[clip_name] as Dictionary
-		var strip: Texture2D = AssetRegistry.get_sheet_texture(String(spec.get("sheet", "")))
+		var sheet_path: String = String(spec.get("sheet", ""))
+		var strip: Texture2D = AssetRegistry.get_sheet_texture(sheet_path)
 		if strip == null or cell_w <= 0 or cell_h <= 0:
 			continue
 		var count: int = mini(int(spec.get("frames", 0)), int(float(strip.get_width()) / float(cell_w)))
@@ -433,10 +494,10 @@ func _apply_sheet_manifest() -> void:
 		var guide: Array = fallback.get("frames", []) as Array
 		var frames: Array[Dictionary] = []
 		for i: int in count:
-			var cell := AtlasTexture.new()
-			cell.atlas = strip
-			cell.region = Rect2(i * cell_w, 0, cell_w, cell_h)
-			cell.filter_clip = true
+			# Cells are shared per archetype (boot-preloaded by AssetRegistry).
+			var cell: AtlasTexture = AssetRegistry.get_sheet_cell(sheet_path, i, cell_w, cell_h)
+			if cell == null:
+				break
 			var key := _key(cell, "rest", 0.0, 0.0, Vector2.ZERO)
 			if not guide.is_empty():
 				var g: Dictionary = guide[roundi(float(i) * float(guide.size() - 1) / float(maxi(count - 1, 1)))] as Dictionary
@@ -448,6 +509,8 @@ func _apply_sheet_manifest() -> void:
 				key["contact"] = g["contact"]
 				key["socket"] = g["socket"]
 			frames.append(key)
+		if frames.is_empty():
+			continue
 		var segs: Vector2i = fallback.get("segs", Vector2i(-1, -1)) as Vector2i
 		if segs.x >= 0 and not guide.is_empty():
 			var ratio := float(count) / float(guide.size())
@@ -460,6 +523,7 @@ func _apply_sheet_manifest() -> void:
 # ------------------------------------------------------------ registration
 
 func set_biome(biome: String) -> void:
+	_biome = biome
 	_hub_lighting = identity == "kaelen" and biome == "hub"
 	if sprite == null:
 		return
@@ -468,13 +532,53 @@ func set_biome(biome: String) -> void:
 		_rest_rim = 0.91
 		if identity == "shade_stalker":
 			sprite.modulate = Color(1.16, 1.13, 1.10)
-		sprite.set_instance_shader_parameter("rim_color", _rim_color)
+	elif identity == "nyxara":
+		# Seat the boss in the chamber light: dimmer warm ambient, hot magenta rim.
+		_rim_color = Color("#ff7a92") if biome in ["tartarus", "fury"] else Color("#ff6fb4")
+		sprite.set_instance_shader_parameter(&"ambient_tint", _nyx_ambient(biome))
+	elif identity == "kaelen" and biome == "asphodel":
+		_rim_boost = maxf(_rim_boost, 1.0)
 	_update_rim()
+
+
+func _nyx_ambient(biome: String) -> Color:
+	match biome:
+		"asphodel":
+			return Color(0.97, 0.86, 0.80)
+		"sanctum", "hub":
+			return Color(0.96, 0.92, 0.95)
+	return Color(0.93, 0.83, 0.86)
 
 
 func _update_rim() -> void:
 	var rim_strength := 0.95 if anticipation else _rest_rim
-	sprite.set_instance_shader_parameter("rim_strength", 0.14 if _hub_lighting else rim_strength)
+	var color := _rim_color
+	if identity == "kaelen":
+		# White-gold separation rim + halo when swarmed or in busy Asphodel.
+		color = _rim_color.lerp(KAELEN_BOOST_RIM, _rim_boost)
+		rim_strength += 0.34 * _rim_boost
+		sprite.set_instance_shader_parameter(&"halo_color", Color(1.0, 0.9, 0.62, 0.55 * _rim_boost))
+	sprite.set_instance_shader_parameter(&"rim_color", color)
+	sprite.set_instance_shader_parameter(&"rim_strength", 0.14 if _hub_lighting else rim_strength)
+
+
+## Counts nearby foes at 4 Hz (not per tick) and eases Kaelen's rim boost.
+func _track_surround(delta: float) -> void:
+	_surround_clock -= delta
+	if _surround_clock <= 0.0 and is_inside_tree():
+		_surround_clock = 0.25
+		var near := 0
+		var here := global_position
+		for foe: Node in get_tree().get_nodes_in_group(&"enemies"):
+			var body := foe as Node2D
+			if body != null and body.global_position.distance_squared_to(here) < SURROUND_RADIUS * SURROUND_RADIUS:
+				near += 1
+		_surround_goal = 1.0 if near >= SURROUND_COUNT else 0.0
+	var target := maxf(_surround_goal, 1.0 if _biome == "asphodel" else 0.0)
+	var next := move_toward(_rim_boost, target, maxf(delta, 0.0) * 3.0)
+	if not is_equal_approx(next, _rim_boost):
+		_rim_boost = next
+		_update_rim()
 
 
 func _set_art(art: Texture2D, reg: String = "rest") -> void:
@@ -519,16 +623,29 @@ func _set_art(art: Texture2D, reg: String = "rest") -> void:
 		if on_strike and identity in ["wraith_weaver", "stygian_brute"]:
 			head_y = 68.0 * k # The orb or raised axe extends above the crown.
 		_painted_head = Vector2((columns.y if on_strike else columns.x) * k, head_y) - Vector2(art.get_width() * 0.5, art.get_height() - 10.0)
-	# Keep six texels beyond the ink for the rim kernel, and skip shading the
-	# wide transparent gutters around narrow figures in crowded encounters.
-	sprite.region_enabled = true
-	var gutter := _side_margin if art == rest_art else 4
-	sprite.region_rect = Rect2(gutter, headroom - 6, art.get_width() - 2 * gutter, art.get_height() - headroom + 2)
-	sprite.offset.y = 6.0 - sprite.region_rect.size.y * 0.5
+	if art is AtlasTexture:
+		# Strip cells are already tight frames: never crop them (static-master
+		# gutters/headroom sliced hundreds of opaque texels off sheet poses).
+		# Feet sit 10px above the cell bottom; the shader clamps every kernel
+		# tap to this cell's U span so neighbouring frames never bleed in.
+		var cell := art as AtlasTexture
+		sprite.region_enabled = false
+		sprite.offset.y = 10.0 - art.get_height() * 0.5
+		var atlas_w := float(cell.atlas.get_width()) if cell.atlas != null else float(art.get_width())
+		sprite.set_instance_shader_parameter(&"atlas_u_range", Vector2(cell.region.position.x / atlas_w, cell.region.end.x / atlas_w))
+	else:
+		# Keep six texels beyond the ink for the rim kernel, and skip shading the
+		# wide transparent gutters around narrow figures in crowded encounters.
+		sprite.region_enabled = true
+		var gutter := _side_margin if art == rest_art else 4
+		sprite.region_rect = Rect2(gutter, headroom - 6, art.get_width() - 2 * gutter, art.get_height() - headroom + 2)
+		sprite.offset.y = 6.0 - sprite.region_rect.size.y * 0.5
+		sprite.set_instance_shader_parameter(&"atlas_u_range", Vector2(0.0, 1.0))
 	var foot_origin := Vector2(art.get_width() * 0.5, art.get_height() - 10.0)
 	_rear_foot = Vector2(boots.x, boots.y) - foot_origin
 	_lead_foot = Vector2(boots.z, boots.w) - foot_origin
-	sprite.set_instance_shader_parameter("rim_px", clampf(3.0 / _rest_scale, 0.5, 6.0))
+	sprite.set_instance_shader_parameter(&"rim_px", clampf(3.0 / _rest_scale, 0.5, 6.0))
+	sprite.set_instance_shader_parameter(&"outline_px", clampf(OUTLINE_SCREEN_PX / (_rest_scale * CAMERA_ZOOM), 1.0, 6.0))
 
 
 ## Canvas pixel on the current painting -> rig-local point (respects flip and pose).
@@ -555,16 +672,19 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 	if flash > 0.0 and identity == "kaelen":
 		flash = maxf(0.0, flash - delta * 13.0)
 		if sprite != null:
-			sprite.set_instance_shader_parameter("flash_amount", flash)
+			sprite.set_instance_shader_parameter(&"flash_amount", flash)
 	_hurt_time = maxf(0.0, _hurt_time - delta)
 	if sprite != null and changed_pose:
 		_update_rim()
 	var side: float = -1.0 if facing.x < 0.0 else 1.0
-	_resolve_clip(motion, winding, stance)
+	_resolve_clip(motion, winding, stance, reach)
 	_advance_clip(delta, speed)
 	if sprite == null:
 		queue_redraw()
 		return
+	_watch_teleport(side)
+	if identity == "kaelen":
+		_track_surround(delta)
 	var key := _sample_key()
 	_set_art(key["tex"] as Texture2D, String(key["reg"]))
 	var dashing := stance == "dash" or (identity == "nyxara" and stance == "strike" and motion.length_squared() > 90000.0)
@@ -577,6 +697,11 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 		t_off.x += sin(_time * 57.0) * 0.9
 	if _clip_name == "dash":
 		t_sq -= 0.05 * clampf(speed / 1400.0, 0.0, 1.0)
+	# Kaelen's combo body layer: elevation, reach, torso lean per subphase.
+	var combo := _combo_layer() if identity == "kaelen" else Vector4.ZERO
+	t_sq += combo.x
+	t_rot += combo.y
+	t_off.x += combo.z
 	var rate := 34.0 if _clip_name in SNAPPY_CLIPS else 13.0
 	var blend := 1.0 - exp(-rate * maxf(delta, 0.0))
 	if not _pose_ready:
@@ -585,13 +710,16 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 	_sq = lerpf(_sq, t_sq, blend)
 	_rot = lerpf(_rot, t_rot, blend)
 	_off = _off.lerp(t_off, blend)
+	_air_now = lerpf(_air_now, combo.w, blend)
 	# Continuous layers: breathing, hover bob, impact squash and hit recoil.
 	var rhythm: Vector3 = RHYTHM.get(identity, Vector3(0.5, 0.014, 0.0))
 	var calm := 1.0 - 0.7 * pace
-	var breath := sin(_time * TAU * rhythm.x)
-	var squash := _sq - breath * rhythm.y * 0.45 * calm
+	var breath := sin(_time * TAU * rhythm.x + _phase0)
+	# Foes breathe at full depth so idle crowds always read as alive.
+	var breath_gain := 0.45 if identity == "kaelen" else 1.0
+	var squash := _sq - breath * rhythm.y * breath_gain * calm
 	var bob := 0.0
-	if _hovers or identity == "nyxara":
+	if _hovers:
 		bob = sin(gait * 0.9) * (1.0 + pace * 1.5)
 	if impact_frames > 0 and identity == "kaelen":
 		_impact_sq = 0.13 if impact_frames == 2 else minf(_impact_sq, -0.045)
@@ -600,9 +728,23 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 		_impact_sq = lerpf(_impact_sq, 0.0, 1.0 - exp(-26.0 * maxf(delta, 0.0)))
 	squash += _impact_sq
 	var wing := 0.0
-	if identity == "nyxara":
-		wing = 0.016 * breath * calm # Wings spread on the inhale.
 	var rotation_now := side * _rot
+	var extra_x := 0.0
+	_float_y = 0.0
+	if identity == "nyxara":
+		var nyx := _nyxara_layer(delta)
+		squash += nyx.x
+		rotation_now += side * nyx.y
+		extra_x = nyx.z
+		_float_y = nyx.w
+		wing = _nyx_wing
+	elif identity != "kaelen":
+		# Shoulder sway at rest, a weight-shifting rock in the pursuit stride.
+		rotation_now += side * 0.016 * sin(_time * TAU * rhythm.x * 0.5 + _phase0 * 1.7) * calm
+		if not _hovers:
+			var stride := sin(gait)
+			rotation_now += side * 0.035 * stride * pace
+			squash += 0.028 * absf(stride) * pace
 	var recoil_sq := 0.0
 	if hit_recoil > 0.0:
 		var kick := hit_recoil / RECOIL_TIME
@@ -611,25 +753,119 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 		hit_recoil = maxf(0.0, hit_recoil - delta)
 	squash = clampf(squash, -0.32, 0.32)
 	sprite.flip_h = side < 0
-	var deform := Vector2(1.0 + squash + wing, 1.0 / (1.0 + squash))
+	var deform := Vector2((1.0 + squash) * (1.0 + wing), (1.0 - 0.25 * wing) / (1.0 + squash))
 	deform *= Vector2(1.0 + recoil_sq, 1.0 / (1.0 + recoil_sq))
 	sprite.scale = deform * _rest_scale
 	sprite.rotation = rotation_now
 	sprite.position = Vector2(side * _off.x, _off.y + bob)
+	_float_x = side * extra_x
 	if identity == "kaelen" and _reg == "strike":
 		# The lean is painted. Extend, then settle around the same planted toe.
 		var planted := Vector2(side * (lerpf(21.0, 35.0, strike) + _off.x * 0.4), -4)
 		sprite.position = planted - (_lead_foot * Vector2(side, 1) * sprite.scale).rotated(sprite.rotation)
 	var air := 0.0
-	if not _hovers and _clip_name in ["run", "move", "dash"]:
+	if not _hovers and _clip_name in LOCO_CLIPS:
 		air = clampf(-_off.y, 0.0, 8.0) * 0.6
-	var lift := clampf(-(bob + minf(_off.y, 0.0)) / 24.0, 0.0, 1.0) if _hovers or identity == "nyxara" else air / 24.0
+	air += maxf(_air_now, 0.0)
+	var lift := 0.0
+	if _hovers:
+		lift = clampf(-(bob + minf(_off.y, 0.0)) / 24.0, 0.0, 1.0)
+	elif identity == "nyxara":
+		lift = clampf(-_float_y / 40.0, 0.0, 1.0)
+	else:
+		lift = air / 24.0
 	_ground_shadow(side, squash, lift, delta, air)
 	_update_head_socket(side)
 	_step_secondary(side, motion, delta)
 
 
-func _resolve_clip(motion: Vector2, winding: bool, stance: String) -> void:
+## Kaelen's per-subphase body layer (sq, rot, reach x, air): anticipation sinks
+## and coils back, the active smear stretches and lunges, the landing overshoots
+## into a squash, and the follow-through settles. hit3 leaves the floor.
+func _combo_layer() -> Vector4:
+	if not (_clip_name in ATTACK_CLIPS) or _subphase.is_empty():
+		return Vector4.ZERO
+	var heavy := 1.6 if _clip_name == "hit3" else (1.25 if _clip_name == "dash_strike" else 1.0)
+	var p := clampf(_sub_progress, 0.0, 1.0)
+	var e := p * p * (3.0 - 2.0 * p)
+	match _subphase:
+		"windup":
+			return Vector4(0.07 * e, -0.08 * e, -6.0 * e, 0.0) * heavy
+		"strike":
+			var out := 1.0 - (1.0 - p) * (1.0 - p)
+			var hop := 7.0 * sin(PI * p) if _clip_name == "hit3" else 0.0
+			return Vector4(-0.11 * (1.0 - 0.5 * out) * heavy, 0.09 * heavy, 9.0 * out * heavy, hop)
+		"recover":
+			var land := sin(PI * minf(p * 2.5, 1.0)) * (1.0 - p)
+			var lean := 0.05 * (1.0 - e) - 0.025 * sin(TAU * p) * (1.0 - p)
+			return Vector4(0.06 * land, lean, 9.0 * (1.0 - e), 0.0) * heavy
+	return Vector4.ZERO
+
+
+## Nyxara's live articulation, eased so stance swaps never pop.
+## Returns (squash, lean, forward x, float y); also sets the wing-beat breath.
+func _nyxara_layer(delta: float) -> Vector4:
+	var dt := maxf(delta, 0.0)
+	var beat_hz := 1.05 + 0.55 * pace + (0.45 if _clip_name == "windup" else 0.0)
+	_wing_phase = fmod(_wing_phase + dt * TAU * beat_hz, TAU * 64.0)
+	var beat := sin(_wing_phase + _phase0)
+	# Snappy downstroke, slower recovery stroke.
+	var stroke := signf(beat) * pow(absf(beat), 0.65)
+	var wing := 0.06 * stroke
+	# The body rises just after each downstroke and drifts on a slow swell.
+	var float_y := -9.0 - 5.0 * sin(_wing_phase + _phase0 - 0.9) - 2.0 * sin(_time * 0.83 + _phase0) - 3.0 * pace
+	var sq := -0.012 * stroke
+	# Lean into the target she is facing, harder while she closes distance.
+	var rot := 0.05 + 0.07 * pace
+	var fwd := 4.0 * pace
+	var t := _clip_time
+	match _clip_name:
+		"windup":
+			# Crouch compression and a whip-coil tilt back that deepen as the windup holds.
+			var coil := 1.0 - exp(-t * 2.6)
+			sq += 0.11 * coil
+			rot -= 0.21 * coil
+			fwd -= 12.0 * coil
+			float_y *= 1.0 - 0.45 * coil
+			wing *= 1.0 - 0.4 * coil
+			if coil > 0.7:
+				fwd += sin(_time * 61.0) * 1.1 * coil
+		"strike":
+			# Explosive lunge: spring past the mark, then settle.
+			var spring := 1.0 - exp(-t * 9.0) * cos(t * 16.0)
+			var launch := exp(-t * 7.0)
+			sq -= 0.12 * launch
+			rot += 0.20 * spring
+			fwd += 22.0 * spring
+			wing += 0.05 * launch
+		"recoil":
+			# Sharp knockback arc: thrown back and up, tipping away from the blow.
+			var k := clampf(t / 0.38, 0.0, 1.0)
+			fwd -= 18.0 * (1.0 - exp(-t * 7.0)) * (1.0 - 0.6 * k)
+			float_y -= 16.0 * sin(PI * k)
+			rot -= 0.24 * exp(-t * 6.0)
+			sq += 0.07 * exp(-t * 9.0)
+	var glide := 1.0 - exp(-22.0 * dt)
+	if not _pose_ready or _nyx_layer == Vector4.ZERO:
+		glide = 1.0
+	_nyx_layer = _nyx_layer.lerp(Vector4(sq, rot, fwd, float_y), glide)
+	_nyx_wing = lerpf(_nyx_wing, wing, minf(1.0, glide * 2.0))
+	return _nyx_layer
+
+
+func _watch_teleport(side: float) -> void:
+	var here := global_position
+	if _gp_valid and here.distance_squared_to(_last_gp) > TELEPORT_JUMP * TELEPORT_JUMP:
+		# Room change / respawn: never drag the cape or embers across the map.
+		_reset_cloth(side)
+		_ember_n = 0
+		_dust_n = 0
+		queue_redraw()
+	_last_gp = here
+	_gp_valid = true
+
+
+func _resolve_clip(motion: Vector2, winding: bool, stance: String, reach: float = 0.0) -> void:
 	var moving := motion.length() > 14.0
 	var loco := ("run" if identity == "kaelen" else "move") if moving else "idle"
 	var clip := loco
@@ -651,6 +887,8 @@ func _resolve_clip(motion: Vector2, winding: bool, stance: String) -> void:
 				clip = "strike"
 		_:
 			clip = stance
+			if identity == "kaelen" and stance in ATTACK_CLIPS:
+				sub = _derive_attack_phase(stance, winding, reach)
 	if identity == "kaelen" and _hurt_time > 0.0 and clip in ["idle", "run"]:
 		clip = "hitstun"
 	elif identity != "kaelen" and hit_recoil > 0.0 and clip in ["idle", "move"]:
@@ -660,6 +898,23 @@ func _resolve_clip(motion: Vector2, winding: bool, stance: String) -> void:
 		sub = ""
 	_want_clip = clip
 	_want_sub = sub
+
+
+## The multi-frame controller names the swing (hit1..dash_strike) and reports
+## winding + reach; derive the anticipation/active/recovery subphase from them so
+## the clip's segments stay locked to the real melee timers. Recovery progress
+## follows the controller's reach decay, so hit3 never finishes early.
+func _derive_attack_phase(clip: String, winding: bool, reach: float) -> String:
+	if clip != _clip_name or winding:
+		_reach_peak = 0.0 if winding else reach
+		_recover_progress = -1.0
+		return "windup" if winding else "strike"
+	_reach_peak = maxf(_reach_peak, reach)
+	if _subphase == "recover" or (_reach_peak > 0.3 and reach < _reach_peak - 0.01):
+		var decay := clampf((_reach_peak - reach) / maxf(_reach_peak * 0.8, 0.001), 0.0, 1.0)
+		_recover_progress = maxf(_recover_progress, decay)
+		return "recover"
+	return "strike"
 
 
 ## Kaelen's controller reports melee phases (windup/strike/recover); its state
@@ -679,22 +934,35 @@ func _host_attack_clip() -> String:
 func _advance_clip(delta: float, speed: float) -> void:
 	if not _clips.has(_want_clip):
 		return
+	var prior_sub := _subphase
 	if _want_clip != _clip_name:
 		_clip_name = _want_clip
 		_subphase = _want_sub
 		_clip_phase = 0.0
 		_seg_phase = 0.0
+		_clip_time = 0.0
 		_frame = -1
 	elif _want_sub != _subphase:
 		_subphase = _want_sub
 		_seg_phase = 0.0
+	_clip_time += maxf(delta, 0.0)
+	if _subphase != prior_sub and identity == "kaelen" and _clip_name in ATTACK_CLIPS:
+		# Cape whip: fling the hem back on the active smear, let it drift forward on the coil.
+		var heavy := 1.6 if _clip_name == "hit3" else 1.0
+		match _subphase:
+			"strike":
+				_whip_cloth(heavy)
+			"windup":
+				_whip_cloth(-0.35 * heavy)
+			"recover":
+				_whip_cloth(0.3 * heavy)
 	var clip: Dictionary = _clips[_clip_name] as Dictionary
 	var frames: Array = clip["frames"] as Array
 	var count := frames.size()
 	if count == 0:
 		return
 	var fps: float = clip["fps"]
-	if _clip_name in ["run", "move"]:
+	if _clip_name in STRIDE_CLIPS:
 		# Stride tracks ground speed so planted feet never skate.
 		fps *= clampf(0.55 + speed / 420.0, 0.7, 1.6)
 	_clip_phase += maxf(delta, 0.0) * fps
@@ -702,7 +970,8 @@ func _advance_clip(delta: float, speed: float) -> void:
 	var segs: Vector2i = clip["segs"]
 	var pos := 0.0
 	var last := count - 1
-	if segs.x >= 0 and _subphase in ["windup", "strike", "recover"]:
+	_sub_progress = 0.0
+	if segs.x >= 0 and _subphase in PHASES:
 		var s0 := 0
 		var s1 := segs.x
 		if _subphase == "strike":
@@ -713,12 +982,20 @@ func _advance_clip(delta: float, speed: float) -> void:
 			s1 = count
 		s0 = clampi(s0, 0, last)
 		s1 = clampi(maxi(s1, s0 + 1), 1, count)
-		pos = float(s0) + minf(_seg_phase, float(s1 - s0) - 0.001)
+		var span := float(s1 - s0)
+		if _subphase == "recover" and _recover_progress >= 0.0:
+			# Locked to the controller's recovery timer, not wall-clock fps.
+			_sub_progress = _recover_progress
+			pos = float(s0) + minf(_recover_progress * span, span - 0.001)
+		else:
+			_sub_progress = minf(_seg_phase / span, 1.0)
+			pos = float(s0) + minf(_seg_phase, span - 0.001)
 		last = s1 - 1
 	elif bool(clip["loop"]):
 		pos = fmod(_clip_phase, float(count))
 	else:
 		pos = minf(_clip_phase, float(count) - 0.001)
+		_sub_progress = pos / float(count)
 	var index := clampi(int(pos), 0, count - 1)
 	var partner := index + 1
 	if bool(clip["loop"]) and segs.x < 0:
@@ -731,13 +1008,15 @@ func _advance_clip(delta: float, speed: float) -> void:
 	var a: Dictionary = frames[index] as Dictionary
 	var b: Dictionary = frames[clampi(partner, 0, count - 1)] as Dictionary
 	var e := _frame_mix * _frame_mix * (3.0 - 2.0 * _frame_mix)
-	_key_now = {
-		"tex": a["tex"], "reg": a["reg"], "socket": a["socket"],
-		"sq": lerpf(float(a["sq"]), float(b["sq"]), e),
-		"rot": lerpf(float(a["rot"]), float(b["rot"]), e),
-		"off": (a["off"] as Vector2).lerp(b["off"] as Vector2, e),
-		"glint": a["glint"], "contact": a["contact"],
-	}
+	# Mutate the pre-built sample in place: no Dictionary is allocated per tick.
+	_key_now["tex"] = a["tex"]
+	_key_now["reg"] = a["reg"]
+	_key_now["socket"] = a["socket"]
+	_key_now["sq"] = lerpf(float(a["sq"]), float(b["sq"]), e)
+	_key_now["rot"] = lerpf(float(a["rot"]), float(b["rot"]), e)
+	_key_now["off"] = (a["off"] as Vector2).lerp(b["off"] as Vector2, e)
+	_key_now["glint"] = a["glint"]
+	_key_now["contact"] = a["contact"]
 	if entered and sprite != null:
 		if bool(a["glint"]):
 			_glint = 1.0
@@ -747,7 +1026,7 @@ func _advance_clip(delta: float, speed: float) -> void:
 
 func _sample_key() -> Dictionary:
 	if _key_now.is_empty():
-		return _key(rest_art, "rest", 0.0, 0.0, Vector2.ZERO)
+		_key_now = _key(rest_art, "rest", 0.0, 0.0, Vector2.ZERO)
 	return _key_now
 
 
@@ -775,6 +1054,9 @@ func _ground_shadow(side: float, squash: float, lift: float, delta: float, air: 
 		sprite.position.x -= contact_x
 		rear.x -= contact_x
 		lead.x -= contact_x
+	# Nyxara's flight (hover, lunge, knockback arc) rides on top of her planted,
+	# registered ground projection, so the shadow stays on the floor beneath.
+	sprite.position += Vector2(_float_x, _float_y)
 	rear.y = clampf(rear.y - sole_y, -10.0, 0.0)
 	lead.y = clampf(lead.y - sole_y, -10.0, 0.0)
 	var center := (rear + lead) * 0.5 + Vector2.DOWN * 2.0
@@ -824,23 +1106,12 @@ func _build_secondary_back() -> void:
 			line.gradient = shade
 		else:
 			line.default_color = tints[i]
+		# Pre-size the point buffers once; _sync_cloth_lines() only moves points.
+		for _j: int in (CLOTH_NODES - 1 if i == 2 else CLOTH_NODES):
+			line.add_point(Vector2.ZERO)
 		add_child(line)
 		_cloth_lines.append(line)
-	if hero:
-		# Shadow Dash afterimage ribbon.
-		_trail = Line2D.new()
-		_trail.name = "DashRibbon"
-		_trail.width = 34.0
-		var grow := Curve.new()
-		grow.add_point(Vector2(0.0, 0.15))
-		grow.add_point(Vector2(1.0, 1.0))
-		_trail.width_curve = grow
-		var fade := Gradient.new()
-		fade.colors = PackedColorArray([Color(0.62, 0.42, 1.0, 0.0), Color(0.74, 0.52, 1.0, 0.38)])
-		_trail.gradient = fade
-		_trail.joint_mode = Line2D.LINE_JOINT_ROUND
-		_trail.antialiased = true
-		add_child(_trail)
+	# The Shadow Dash afterimage/ribbon is owned by VfxManager (single unified trail).
 
 
 func _cloth_root(side: float) -> Vector2:
@@ -867,8 +1138,6 @@ func _reset_cloth(side: float) -> void:
 func _step_secondary(side: float, motion: Vector2, delta: float) -> void:
 	if not _cloth_lines.is_empty():
 		_step_cloth(side, motion, delta)
-	if _trail != null:
-		_step_trail(delta)
 	_step_particles(motion, delta)
 	if _glint > 0.0:
 		_glint = maxf(0.0, _glint - delta * 7.5)
@@ -926,37 +1195,28 @@ func _step_cloth(side: float, motion: Vector2, delta: float) -> void:
 
 
 func _sync_cloth_lines() -> void:
-	var local := PackedVector2Array()
-	for p: Vector2 in _cloth_pts:
-		local.append(to_local(p))
-	for i: int in _cloth_lines.size():
-		var line := _cloth_lines[i]
-		if i == 2:
-			# Highlight fold rides the upper edge of the ribbon.
-			var fold := PackedVector2Array()
-			for j: int in range(0, local.size() - 1):
-				fold.append(local[j] + Vector2(0.0, -1.6))
-			line.points = fold
-		else:
-			line.points = local
+	# In-place point moves on pre-sized Line2D buffers: zero per-frame allocation.
+	var lines := _cloth_lines.size()
+	for j: int in _cloth_pts.size():
+		var p := to_local(_cloth_pts[j])
+		for i: int in lines:
+			var line := _cloth_lines[i]
+			if i == 2:
+				# Highlight fold rides the upper edge of the ribbon.
+				if j < line.get_point_count():
+					line.set_point_position(j, p + Vector2(0.0, -1.6))
+			elif j < line.get_point_count():
+				line.set_point_position(j, p)
 
 
-func _step_trail(delta: float) -> void:
-	var dashing := _clip_name == "dash" or _clip_name == "dash_strike"
-	var torso := global_position + Vector2(0.0, -height * 0.48)
-	if dashing and delta > 0.0:
-		if _trail_pts.is_empty() or _trail_pts[_trail_pts.size() - 1].distance_to(torso) > 4.0:
-			_trail_pts.append(torso)
-		while _trail_pts.size() > 10:
-			_trail_pts.remove_at(0)
-	elif not _trail_pts.is_empty() and delta > 0.0:
-		_trail_pts.remove_at(0)
-		if _trail_pts.size() == 1:
-			_trail_pts.clear()
-	var local := PackedVector2Array()
-	for p: Vector2 in _trail_pts:
-		local.append(to_local(p))
-	_trail.points = local if local.size() >= 2 else PackedVector2Array()
+func _whip_cloth(power: float) -> void:
+	if _cloth_pts.size() != CLOTH_NODES:
+		return
+	var side: float = -1.0 if facing.x < 0.0 else 1.0
+	for i: int in range(1, CLOTH_NODES):
+		var w := float(i) / float(CLOTH_NODES - 1)
+		# Verlet velocity is (pos - prev): offset prev to inject a back-and-up fling.
+		_cloth_prev[i] = _cloth_pts[i] + Vector2(side * 7.0, 3.5) * power * w
 
 
 func _emit_foot_dust(lead_foot: bool = true) -> void:
@@ -964,39 +1224,67 @@ func _emit_foot_dust(lead_foot: bool = true) -> void:
 		return
 	var side: float = -1.0 if facing.x < 0.0 else 1.0
 	var foot := to_global(Vector2(side * (9.0 if lead_foot else -9.0) * stature, -1.0))
-	for i: int in 3:
-		var spray := Vector2(-side * _rng.randf_range(18.0, 52.0), _rng.randf_range(-26.0, -8.0))
-		_dust.append({"p": foot + Vector2(_rng.randf_range(-5.0, 5.0), 0.0), "v": spray, "life": 0.0, "max": _rng.randf_range(0.28, 0.42), "r": _rng.randf_range(3.0, 5.5) * stature})
+	for _i: int in 3:
+		if _dust_n >= DUST_CAP:
+			break
+		var k := _dust_n
+		_dust_p[k] = foot + Vector2(_rng.randf_range(-5.0, 5.0), 0.0)
+		_dust_v[k] = Vector2(-side * _rng.randf_range(18.0, 52.0), _rng.randf_range(-26.0, -8.0))
+		_dust_t[k] = 0.0
+		_dust_max[k] = _rng.randf_range(0.28, 0.42)
+		_dust_r[k] = _rng.randf_range(3.0, 5.5) * stature
+		_dust_n += 1
 
 
 func _step_particles(motion: Vector2, delta: float) -> void:
+	var had := _ember_n > 0 or _dust_n > 0
 	if identity == "kaelen" and delta > 0.0 and not _cloth_pts.is_empty():
-		var fast := _clip_name in ["dash", "dash_strike"] or _last_speed > 380.0
+		var fast := _clip_name == "dash" or _clip_name == "dash_strike" or _last_speed > 380.0
 		if fast:
-			_ember_clock -= delta * (34.0 if _clip_name in ["dash", "dash_strike"] else 9.0)
+			_ember_clock -= delta * (34.0 if _clip_name == "dash" or _clip_name == "dash_strike" else 9.0)
 			while _ember_clock <= 0.0:
 				_ember_clock += 1.0
-				var tip := _cloth_pts[CLOTH_NODES - 1]
-				var drift := -motion * 0.12 + Vector2(_rng.randf_range(-20.0, 20.0), _rng.randf_range(-60.0, -24.0))
-				_embers.append({"p": tip, "v": drift, "life": 0.0, "max": _rng.randf_range(0.3, 0.6)})
-		while _embers.size() > 40:
-			_embers.remove_at(0)
-	var alive := not _embers.is_empty() or not _dust.is_empty()
-	for i: int in range(_embers.size() - 1, -1, -1):
-		var e: Dictionary = _embers[i]
-		e["life"] = float(e["life"]) + delta
-		e["v"] = (e["v"] as Vector2) * (1.0 - 1.8 * delta) + Vector2(0.0, -30.0) * delta
-		e["p"] = (e["p"] as Vector2) + (e["v"] as Vector2) * delta
-		if float(e["life"]) >= float(e["max"]):
-			_embers.remove_at(i)
-	for i: int in range(_dust.size() - 1, -1, -1):
-		var d: Dictionary = _dust[i]
-		d["life"] = float(d["life"]) + delta
-		d["v"] = (d["v"] as Vector2) * (1.0 - 4.0 * delta)
-		d["p"] = (d["p"] as Vector2) + (d["v"] as Vector2) * delta
-		if float(d["life"]) >= float(d["max"]):
-			_dust.remove_at(i)
-	if alive or not _embers.is_empty() or not _dust.is_empty():
+				if _ember_n >= EMBER_CAP:
+					continue
+				var k := _ember_n
+				_ember_p[k] = _cloth_pts[CLOTH_NODES - 1]
+				_ember_v[k] = -motion * 0.12 + Vector2(_rng.randf_range(-20.0, 20.0), _rng.randf_range(-60.0, -24.0))
+				_ember_t[k] = 0.0
+				_ember_max[k] = _rng.randf_range(0.3, 0.6)
+				_ember_n += 1
+	var i := _ember_n - 1
+	while i >= 0:
+		var life := _ember_t[i] + delta
+		if life >= _ember_max[i]:
+			# Swap-remove: the tail slot was already advanced this tick.
+			_ember_n -= 1
+			_ember_p[i] = _ember_p[_ember_n]
+			_ember_v[i] = _ember_v[_ember_n]
+			_ember_t[i] = _ember_t[_ember_n]
+			_ember_max[i] = _ember_max[_ember_n]
+		else:
+			_ember_t[i] = life
+			var v := _ember_v[i] * (1.0 - 1.8 * delta) + Vector2(0.0, -30.0) * delta
+			_ember_v[i] = v
+			_ember_p[i] = _ember_p[i] + v * delta
+		i -= 1
+	i = _dust_n - 1
+	while i >= 0:
+		var life := _dust_t[i] + delta
+		if life >= _dust_max[i]:
+			_dust_n -= 1
+			_dust_p[i] = _dust_p[_dust_n]
+			_dust_v[i] = _dust_v[_dust_n]
+			_dust_t[i] = _dust_t[_dust_n]
+			_dust_max[i] = _dust_max[_dust_n]
+			_dust_r[i] = _dust_r[_dust_n]
+		else:
+			_dust_t[i] = life
+			var v := _dust_v[i] * (1.0 - 4.0 * delta)
+			_dust_v[i] = v
+			_dust_p[i] = _dust_p[i] + v * delta
+		i -= 1
+	if had or _ember_n > 0 or _dust_n > 0:
 		queue_redraw()
 
 
@@ -1006,21 +1294,29 @@ func _draw_front() -> void:
 	var a := _glint * _glint
 	var size := 3.0 + 9.0 * _glint
 	var c := Color(1.0, 0.97, 0.86, a)
-	_front.draw_colored_polygon(PackedVector2Array([_glint_local + Vector2(-size, 0), _glint_local + Vector2(0, -1.4), _glint_local + Vector2(size, 0), _glint_local + Vector2(0, 1.4)]), c)
-	_front.draw_colored_polygon(PackedVector2Array([_glint_local + Vector2(0, -size * 0.7), _glint_local + Vector2(1.2, 0), _glint_local + Vector2(0, size * 0.7), _glint_local + Vector2(-1.2, 0)]), c)
+	_glint_poly_a[0] = _glint_local + Vector2(-size, 0)
+	_glint_poly_a[1] = _glint_local + Vector2(0, -1.4)
+	_glint_poly_a[2] = _glint_local + Vector2(size, 0)
+	_glint_poly_a[3] = _glint_local + Vector2(0, 1.4)
+	_front.draw_colored_polygon(_glint_poly_a, c)
+	_glint_poly_b[0] = _glint_local + Vector2(0, -size * 0.7)
+	_glint_poly_b[1] = _glint_local + Vector2(1.2, 0)
+	_glint_poly_b[2] = _glint_local + Vector2(0, size * 0.7)
+	_glint_poly_b[3] = _glint_local + Vector2(-1.2, 0)
+	_front.draw_colored_polygon(_glint_poly_b, c)
 	_front.draw_circle(_glint_local, 1.8 + 1.6 * _glint, Color(1.0, 0.86, 0.55, a * 0.85))
 
 
 func _draw_particles() -> void:
-	for d: Dictionary in _dust:
-		var t := float(d["life"]) / float(d["max"])
-		var radius := float(d["r"]) * (1.0 + 1.6 * t)
-		draw_circle(to_local(d["p"] as Vector2), radius, Color(0.72, 0.64, 0.56, 0.30 * (1.0 - t) * (1.0 - t)))
-	for e: Dictionary in _embers:
-		var t := float(e["life"]) / float(e["max"])
+	for i: int in _dust_n:
+		var t := _dust_t[i] / _dust_max[i]
+		var radius := _dust_r[i] * (1.0 + 1.6 * t)
+		draw_circle(to_local(_dust_p[i]), radius, Color(0.72, 0.64, 0.56, 0.30 * (1.0 - t) * (1.0 - t)))
+	for i: int in _ember_n:
+		var t := _ember_t[i] / _ember_max[i]
 		var tint := Color(1.0, 0.78, 0.36).lerp(Color(0.86, 0.16, 0.12), t)
 		tint.a = 1.0 - t
-		draw_circle(to_local(e["p"] as Vector2), 1.1 + 1.3 * (1.0 - t), tint)
+		draw_circle(to_local(_ember_p[i]), 1.1 + 1.3 * (1.0 - t), tint)
 
 
 # ------------------------------------------------------------ hit feedback
@@ -1050,7 +1346,7 @@ func _set_flash(amount: float) -> void:
 			z_as_relative = not boost
 			z_index = HIT_FLASH_Z if boost else 0
 	if sprite != null:
-		sprite.set_instance_shader_parameter("flash_amount", flash)
+		sprite.set_instance_shader_parameter(&"flash_amount", flash)
 	else:
 		queue_redraw()
 
@@ -1067,7 +1363,7 @@ func banish(duration: float = 0.32) -> void:
 func _set_dissolve(amount: float) -> void:
 	_dissolve = amount
 	if sprite != null:
-		sprite.set_instance_shader_parameter("dissolve_amount", amount)
+		sprite.set_instance_shader_parameter(&"dissolve_amount", amount)
 
 
 # ------------------------------------------------------- compatibility API
@@ -1081,7 +1377,12 @@ func get_current_texture() -> Texture2D:
 
 
 func get_current_region() -> Rect2:
-	return sprite.region_rect if sprite != null else Rect2()
+	if sprite == null:
+		return Rect2()
+	if sprite.region_enabled:
+		return sprite.region_rect
+	var art := sprite.texture
+	return Rect2(Vector2.ZERO, art.get_size()) if art != null else Rect2()
 
 
 func get_facing_flip() -> bool:
@@ -1112,6 +1413,9 @@ func get_animation_telemetry() -> Dictionary:
 		"clip_frame_count": frames.size(),
 		"total_clips": _clips.size(),
 		"subphase": _subphase,
+		"subphase_progress": _sub_progress,
+		"uses_atlas_cell": sprite != null and sprite.texture is AtlasTexture,
+		"region_cropped": sprite != null and sprite.region_enabled,
 		"uses_sheet": bool(clip.get("sheet", false)),
 		"has_secondary_cloth": _cloth_pts.size() == CLOTH_NODES,
 		"cloth_tip_offset": tip_offset,
