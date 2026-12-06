@@ -128,13 +128,28 @@ func _elysian_gate() -> void:
 		draw_texture_rect(door_art, Rect2(-39,-158,96,164), false)
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 	var pediment := PackedVector2Array([Vector2(-74,-156),Vector2(0,-201),Vector2(74,-156)])
-	draw_colored_polygon(pediment, Color("#d8d5bc"))
-	draw_polyline(pediment, gold, 3.2, true)
-	draw_line(pediment[0], pediment[2], Color("#95a990"), 6, true)
-	draw_arc(Vector2(0,-163), 13, PI, TAU, 22, gold, 3, true)
-	for j: int in 7:
-		var r := Vector2.from_angle(PI + (j + 0.5)*PI/7.0)
-		draw_line(Vector2(0,-163)+r*16, Vector2(0,-163)+r*22, gold, 2, true)
+	var ivory := Color("#f0e2be")
+	var sage := Color("#879c8f")
+	draw_polygon(pediment, PackedColorArray([sage, Color("#d7cba7"), ivory]))
+	var recess := PackedVector2Array([Vector2(-53,-161), Vector2(0,-193), Vector2(53,-161)])
+	draw_polygon(recess, PackedColorArray([Color("#9aa58f"), Color("#a5aa90"), Color("#d5c59d")]))
+	draw_polyline(recess, sage.darkened(0.23), 2.4, true)
+	draw_polyline(pediment, ivory, 6.0, true)
+	draw_polyline(pediment, gold, 1.8, true)
+	draw_rect(Rect2(-77, -157, 154, 10), Color("#788a7b"))
+	for x: int in range(-70, 71, 10):
+		draw_rect(Rect2(x, -155, 6, 5), ivory)
+	draw_rect(Rect2(-79, -160, 158, 4), ivory)
+	draw_line(Vector2(-76, -147), Vector2(76, -147), gold, 2.4, true)
+	# A carved palmette fills the tympanum above the reward sigil.
+	var root := Vector2(0, -162)
+	for j: int in range(-3, 4):
+		var axis := Vector2.UP.rotated(j * 0.36)
+		var side := axis.orthogonal() * 2.7
+		var tip := root + axis * (25 - absi(j) * 2)
+		var middle := root.lerp(tip, 0.59)
+		draw_colored_polygon(PackedVector2Array([root, middle - side, tip, middle + side]), gold.darkened(0.26))
+		draw_colored_polygon(PackedVector2Array([root, tip, middle + side]), ivory)
 
 
 func _gate(factor: float = 1.0) -> void:

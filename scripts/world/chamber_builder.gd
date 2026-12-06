@@ -9,6 +9,7 @@ var index: int
 var biome_id: String
 var rows: Array
 var actors: Node2D
+var warning_layer: CanvasGroup
 var arrival: Vector2
 var portals: Array[Vector2] = []
 var doors: Array[ChamberInteractable] = []
@@ -27,6 +28,13 @@ func build(room_index: int) -> void:
 	grid.region = Rect2i(0, 0, 11, 11)
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
 	grid.update()
+	# Blend the clipped warnings together before applying a single opacity ceiling.
+	warning_layer = CanvasGroup.new()
+	warning_layer.name = "FloorWarnings"
+	warning_layer.z_as_relative = false
+	warning_layer.z_index = 2
+	warning_layer.self_modulate.a = StyxAttackWarning.MAX_OPACITY
+	add_child(warning_layer)
 	actors = Node2D.new()
 	actors.name = "Actors"
 	actors.z_index = 10

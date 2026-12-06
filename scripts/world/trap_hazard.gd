@@ -10,6 +10,7 @@ var ceremonial: bool = false
 var state: String = "idle"
 var clock: float = 0.0
 var hits: Dictionary = {}
+var _warning: StyxAttackWarning
 
 
 func _ready() -> void:
@@ -29,6 +30,17 @@ func arm() -> void:
 		return
 	state = "arming"
 	clock = anticipation
+	var room := get_parent().get_parent() as ChamberBuilder
+	var footprint := StyxChamberData.HALF * 0.78
+	var shape := StyxAttackWarning.Shape.PLATE
+	if kind == "dart":
+		shape = StyxAttackWarning.Shape.LANE
+		footprint = Vector2(520, 17)
+		var ray := PhysicsRayQueryParameters2D.create(global_position, global_position + direction * footprint.x, 1)
+		var hit := get_world_2d().direct_space_state.intersect_ray(ray)
+		if not hit.is_empty():
+			footprint.x = maxf(3.0, global_position.distance_to(hit.position))
+	_warning = StyxAttackWarning.paint(self, room, global_position, direction, shape, footprint.x, footprint.y, 0.0, Color("#ef854e"))
 	EventBus.sfx_requested.emit("enemy_telegraph", global_position, 0.02)
 
 
@@ -40,7 +52,10 @@ func _physics_process(dt: float) -> void:
 			if frenzy or has_overlapping_bodies():
 				arm()
 		"arming":
+			_warning.charge(1.0 - clock / maxf(anticipation, 0.001))
 			if clock <= 0.0:
+				_warning.impact()
+				_warning = null
 				state = "live"
 				clock = 0.24
 				hits.clear()
@@ -66,25 +81,17 @@ func _physics_process(dt: float) -> void:
 		"cooldown":
 			if clock <= 0.0:
 				state = "idle"
-	if state != previous or state == "arming":
+	if state != previous:
 		queue_redraw()
 
 
 func _draw() -> void:
-	if state != "arming" and state != "live":
+	if state != "live" or kind == "dart":
 		return
-	var tint := Color("#ff6779").lerp(Color("#fff0be"), 0.5 + 0.5 * cos(clock * 32))
-	var rim := ChamberBuilder.diamond(Vector2.ZERO, 0.78)
-	draw_colored_polygon(rim, Color(tint, 0.26))
-	rim.append(rim[0])
-	draw_polyline(rim, tint, 2.4, true)
-	if kind == "dart":
-		draw_line(direction * 18, direction * 520, Color(tint, 0.7), 2, true)
-	elif state == "live":
-		for j: int in 8:
-			var p := Vector2.from_angle(TAU*j/8.0) * Vector2(41, 20)
-			draw_colored_polygon(PackedVector2Array([p+Vector2(-5, 0), p+Vector2(2, -40), p+Vector2(6, 0)]), Color("#e8aca9"))
-			draw_line(p+Vector2(2, -40), p+Vector2(-3, 0), Color.WHITE, 1.6, true)
+	for j: int in 8:
+		var p := Vector2.from_angle(TAU*j/8.0) * Vector2(41, 20)
+		draw_colored_polygon(PackedVector2Array([p+Vector2(-5, 0), p+Vector2(2, -40), p+Vector2(6, 0)]), Color("#e8aca9"))
+		draw_line(p+Vector2(2, -40), p+Vector2(-3, 0), Color.WHITE, 1.6, true)
 
 
 func paint_plate(canvas: Node2D, center: Vector2) -> void:

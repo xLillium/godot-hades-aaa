@@ -2,6 +2,7 @@ class_name StyxPillar
 extends StaticBody2D
 
 const BRAZIER_FOOT := Vector2(43, 16)
+const LIGHT_RADIUS := 260.0
 
 var brazier: bool = true
 var burning: bool = false
@@ -16,6 +17,7 @@ var cover_alpha := 1.0
 var beam_dir: Vector2
 var beam_clock: float = 0.0
 var beam_live: bool = false
+var _beam_warning: StyxAttackWarning
 var stone_art: Texture2D
 var bronze_art: Texture2D
 
@@ -144,9 +146,16 @@ func _physics_process(dt: float) -> void:
 		beam_live = not beam_live
 		beam_clock = 0.28 if beam_live else 4.9
 		if beam_live:
+			if is_instance_valid(_beam_warning):
+				_beam_warning.impact()
+				_beam_warning = null
 			EventBus.sfx_requested.emit("trap_spike", global_position, 0.04)
 	elif not beam_live and beam_clock < 0.72 and beam_clock + dt >= 0.72:
+		var room := get_parent().get_parent() as ChamberBuilder
+		_beam_warning = StyxAttackWarning.paint(self, room, global_position, beam_dir, StyxAttackWarning.Shape.LANE, 205, 22, 0, Color("#ed5189"))
 		EventBus.sfx_requested.emit("enemy_telegraph", global_position, 0.04)
+	if is_instance_valid(_beam_warning):
+		_beam_warning.charge(1.0 - beam_clock / 0.72)
 	if beam_live:
 		var hero: PlayerController = get_tree().get_first_node_in_group("player") as PlayerController
 		if is_instance_valid(hero):
@@ -173,10 +182,9 @@ func _block(y: float, w: float, h: float, top: Color) -> void:
 
 func _draw() -> void:
 	var jade: Color = Color("#fd638f") if burning else Color("#81de91")
-	if burning and (beam_live or beam_clock < 0.72):
-		draw_line(Vector2.ZERO, beam_dir*205, Color("#ff518269") if not beam_live else Color("#f92b97"), 2 if not beam_live else 12, true)
-		if beam_live:
-			draw_line(Vector2.ZERO, beam_dir*205, Color("#fff0cf"), 3, true)
+	if burning and beam_live:
+		draw_line(Vector2.ZERO, beam_dir*205, Color("#f92b97"), 12, true)
+		draw_line(Vector2.ZERO, beam_dir*205, Color("#fff0cf"), 3, true)
 	if stone != null:
 		return
 	_block(-4, 54, 10, Color("#626869"))

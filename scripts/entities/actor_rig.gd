@@ -26,7 +26,7 @@ var stature: float = 1.0
 var height: float = 112.0
 var _rest_scale: float = 1.0
 var _rest_rim := 0.45
-var _rest_outline := 0.0
+var _dash_lift := 0.0
 var _hub_lighting := false
 var _hovers: bool
 var _side_margin := 4
@@ -36,14 +36,14 @@ var _rear_foot: Vector2
 var _lead_foot: Vector2
 # Boot positions on the source canvases, including the flying figures' ground projection.
 const FOOTPRINTS := {
-	"kaelen": Vector4(70, 244, 167, 224),
+	"kaelen": Vector4(91, 244, 197, 230),
 	"cinder_skull": Vector4(77, 249, 167, 249),
 	"stygian_brute": Vector4(106, 215, 191, 244),
 	"aegis_hoplite": Vector4(108, 199, 193, 244),
 	"ashen_bombardier": Vector4(76, 244, 181, 222),
 	"wraith_weaver": Vector4(98, 249, 151, 249),
 	"shade_stalker": Vector4(77, 196, 209, 246),
-	"nyxara": Vector4(175, 372, 227, 372),
+	"nyxara": Vector4(185, 315, 229, 373),
 }
 var rest_art: Texture2D
 var strike_art: Texture2D
@@ -55,8 +55,8 @@ var hit_recoil: float = 0.0
 
 # Rear and leading sole contacts in the action paintings' original pixel coordinates.
 const ATTACK_FEET := {
-	"kaelen": Vector4(25, 244, 140, 233),
-	"nyxara": Vector4(184, 371, 228, 371),
+	"kaelen": Vector4(25, 245, 124, 234),
+	"nyxara": Vector4(186, 373, 214, 329),
 	"stygian_brute": Vector4(93, 244, 201, 227),
 	"aegis_hoplite": Vector4(48, 243, 139, 227),
 	"shade_stalker": Vector4(30, 244, 144, 203),
@@ -70,18 +70,16 @@ func _ready() -> void:
 	height = 142.0
 	match identity:
 		"kaelen":
-			height = 180.0
+			height = 152.0
 			_rest_rim = 0.88
-			_rest_outline = 0.20
-			_rim_color = Color("#fff8eb")
+			_rim_color = Color("#ffcf96")
 			windup_art = AssetRegistry.get_texture("sprites/hero_kaelen_windup.png")
 			strike_art = AssetRegistry.get_texture("sprites/hero_kaelen_lunge.png")
 			recover_art = AssetRegistry.get_texture("sprites/hero_kaelen_recover.png")
 			dash_art = AssetRegistry.get_texture("sprites/hero_kaelen_dash.png")
 		"nyxara":
-			height = 248.0
+			height = 285.0
 			_rest_rim = 0.60
-			_rest_outline = 0.21
 			_rim_color = Color("#df75ff")
 			strike_art = AssetRegistry.get_texture("sprites/boss_nyxara_attack.png")
 			windup_art = AssetRegistry.get_texture("sprites/boss_nyxara_whip_windup.png")
@@ -105,7 +103,7 @@ func _ready() -> void:
 	if identity in ["stygian_brute", "shade_stalker", "wraith_weaver", "aegis_hoplite"]:
 		strike_art = AssetRegistry.get_texture("sprites/enemy_%s_attack.png" % identity)
 	var radius := 44.0 if identity == "nyxara" else (30.0 if identity == "kaelen" else 24.0 * stature)
-	_shadow = StyxContactShadow.new(radius)
+	_shadow = StyxContactShadow.new(radius, identity == "nyxara")
 	add_child(_shadow)
 	var prefix: String = "hero" if identity == "kaelen" else ("boss" if identity == "nyxara" else "enemy")
 	rest_art = AssetRegistry.get_texture("sprites/%s_%s.png" % [prefix, identity])
@@ -117,8 +115,10 @@ func _ready() -> void:
 		sprite.material = _ink
 		sprite.set_instance_shader_parameter("rim_strength", _rest_rim)
 		sprite.set_instance_shader_parameter("rim_color", _rim_color)
-		sprite.set_instance_shader_parameter("outline_amount", _rest_outline)
-		sprite.modulate = Color(1.24, 1.20, 1.16) if identity == "kaelen" else Color.WHITE
+		match identity:
+			"kaelen": sprite.modulate = Color(1.24, 1.20, 1.16)
+			"stygian_brute": sprite.modulate = Color(1.22, 1.18, 1.14)
+			"nyxara": sprite.modulate = Color(1.16, 1.12, 1.22)
 		_set_art(rest_art)
 		add_child(sprite)
 		_ground_shadow(1.0)
@@ -131,46 +131,38 @@ func set_biome(biome: String) -> void:
 	if identity in ["stygian_brute", "shade_stalker"] and biome == "asphodel":
 		_rim_color = Color("#ffbe64")
 		_rest_rim = 0.91
-		sprite.modulate = Color(1.16, 1.13, 1.10)
+		if identity == "shade_stalker":
+			sprite.modulate = Color(1.16, 1.13, 1.10)
 		sprite.set_instance_shader_parameter("rim_color", _rim_color)
 	_update_rim()
 
 
 func _update_rim() -> void:
 	var strength := 0.95 if anticipation else _rest_rim
-	var outline := 0.38 if anticipation else _rest_outline
 	sprite.set_instance_shader_parameter("rim_strength", 0.14 if _hub_lighting else strength)
-	sprite.set_instance_shader_parameter("outline_amount", 0.0 if _hub_lighting else outline)
 
 
 func _set_art(art: Texture2D) -> void:
 	if art == null or art == sprite.texture:
 		return
 	sprite.texture = art
-	# All exported canvases have a ten-pixel foot margin. The idle paintings
-	# have extra transparent headroom; scaling by the canvas would shrink them.
+	# All four Master Kaelen canvases use the same registration and scale.
 	var headroom := 10.0
 	var pose_height := height
 	var boots: Vector4 = FOOTPRINTS.get(identity, Vector4(104, 246, 147, 246))
-	if art == rest_art and identity == "kaelen":
-		headroom = 68.0
-	elif art == rest_art and identity == "nyxara":
+	if art == rest_art and identity == "nyxara":
 		headroom = 21.0
 	elif art == windup_art:
-		headroom = 29.0 if identity == "kaelen" else 21.0
-		pose_height *= 0.96
-		boots = Vector4(83, 244, 218, 214) if identity == "kaelen" else Vector4(162, 304, 325, 372)
-	elif art == recover_art:
-		boots = Vector4(70, 207, 208, 244)
-	elif art == dash_art:
-		pose_height *= 0.83
-		boots = Vector4(68, 244, 150, 232)
+		boots = Vector4(55, 245, 211, 231)
+		if identity == "nyxara":
+			headroom = 21.0
+			pose_height *= 0.96
+			boots = Vector4(162, 304, 325, 372)
+	elif art == dash_art or art == recover_art:
+		boots = Vector4(60, 245, 130, 225)
 	elif art == strike_art:
 		boots = ATTACK_FEET[identity]
 		match identity:
-			"kaelen":
-				headroom = 76.0
-				pose_height *= 0.86
 			"aegis_hoplite":
 				headroom = 70.0
 				pose_height *= 0.82
@@ -188,7 +180,7 @@ func _set_art(art: Texture2D) -> void:
 	var foot_origin := Vector2(art.get_width() * 0.5, art.get_height() - 10.0)
 	_rear_foot = Vector2(boots.x, boots.y) - foot_origin
 	_lead_foot = Vector2(boots.z, boots.w) - foot_origin
-	sprite.set_instance_shader_parameter("rim_px", clampf(2.0 / _rest_scale, 0.5, 6.0))
+	sprite.set_instance_shader_parameter("rim_px", clampf(3.0 / _rest_scale, 0.5, 6.0))
 
 
 func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: float, stance: String = "") -> void:
@@ -217,9 +209,12 @@ func pose(motion: Vector2, look: Vector2, reach: float, winding: bool, delta: fl
 		elif stance == "strike" and strike_art != null:
 			art = strike_art
 		_set_art(art)
-		var compression := 0.075 if winding else 0.045 * strike
+		var dashing := stance == "dash" or (identity == "nyxara" and stance == "strike" and motion.length_squared() > 90000.0)
+		_dash_lift = move_toward(_dash_lift, 1.0 if dashing else 0.0, delta * 14.0)
+		var anticipation_squash := winding and identity != "kaelen"
+		var compression := 0.075 if anticipation_squash else 0.045 * strike
 		sprite.flip_h = side < 0
-		sprite.scale = Vector2(1.09 if winding else 1.0, 1.0 - compression + 0.022 * pace * sin(gait)) * _rest_scale
+		sprite.scale = Vector2(1.09 if anticipation_squash else 1.0, 1.0 - compression + 0.022 * pace * sin(gait)) * _rest_scale
 		sprite.rotation = -side * 0.10 if winding else clampf(motion.x * 0.00009 + side * strike * 0.07, -0.15, 0.15)
 		sprite.position = Vector2(side * (-9.0 if winding else 10.0 * strike), sin(gait) * (1.0 + pace * 2.0))
 		if identity == "kaelen" and art == strike_art:
@@ -257,13 +252,21 @@ func _ground_shadow(side: float) -> void:
 		lead.x = lerpf(lead.x, rear.x, support)
 	else:
 		rear.x = lerpf(rear.x, lead.x, support)
+	# Enemy paintings can lean far off-center. Register their supporting feet
+	# to the attack origin so the luminous first beat always starts under them.
+	if identity != "kaelen":
+		var contact_x := (rear.x + lead.x) * 0.5
+		sprite.position.x -= contact_x
+		rear.x -= contact_x
+		lead.x -= contact_x
 	rear.y = clampf(rear.y - sole_y, -10.0, 0.0)
 	lead.y = clampf(lead.y - sole_y, -10.0, 0.0)
 	_shadow.position = (rear + lead) * 0.5 + Vector2.DOWN * 2.0
 	var axis := lead - rear
 	_shadow.rotation = axis.angle()
-	var width := (axis.length() + 16.0 * stature) * 1.15
-	_shadow.scale = Vector2(width, clampf(width * 0.29, 13.0, 30.0)) / 64.0
+	var width := maxf(axis.length() + 18.0 * stature, 44.0 * stature) * 1.25
+	_shadow.scale = Vector2(width, clampf(width * 0.34, 18.0, 42.0)) * (1.0 - 0.15 * _dash_lift) / 64.0
+	_shadow.modulate.a = 1.0 - 0.24 * _dash_lift
 
 
 func hit_flash() -> void:
