@@ -26,7 +26,9 @@ const POM_PREFIX_W: float = 168.0
 const EXCHANGE_FILL: Color = Color(0.11, 0.07, 0.025, 1.0)
 const EXCHANGE_RIM: Color = Color(1.0, 0.72, 0.28, 1.0)
 const EXCHANGE_TEXT: Color = Color(1.0, 0.86, 0.55, 1.0)
-const EXCHANGE_FS: int = 17
+const EXCHANGE_FS: int = 18
+const EXCHANGE_H: float = 34.0
+const EXCHANGE_PAD: float = 48.0
 const CORE_SLOTS: Array[String] = ["attack", "special", "dash", "cast", "call"]
 ## DUO BOON pill: deep obsidian fill, prismatic cyan-gold rim, crisp bright text.
 const DUO_FILL: Color = Color(0.043, 0.055, 0.086, 1.0) # #0b0e16
@@ -45,6 +47,7 @@ var _phase: float = 0.0
 var _flash: float = 0.0
 var _icon: Texture2D = null
 var _slot_icon: bool = false
+var _duo: bool = false
 var _exchange_name: String = ""
 var _name_w: float = 0.0
 var _accent: Color = UnderworldTheme.GOLD
@@ -92,9 +95,14 @@ func setup(card_index: int, offer: Dictionary, card_mode: String) -> void:
 	rarity = String(offer.get("rarity", "Common"))
 	level = int(offer.get("level", 1))
 	_accent = BoonPresenter.accent(boon)
-	if BoonPresenter.is_duo(boon):
+	_duo = BoonPresenter.is_duo(boon)
+	if _duo:
 		rarity = "Duo"
 	_rarity_col = UnderworldTheme.rarity_color(rarity)
+	if _duo:
+		# Softened emerald-slate Duo palette (no neon-green wash next to a gold portrait).
+		_accent = UnderworldTheme.DUO_SOFT_ACCENT
+		_rarity_col = UnderworldTheme.DUO_SOFT_RIM
 	_icon = null
 	_slot_icon = false
 	if BoonPresenter.is_duo(boon):
@@ -102,8 +110,12 @@ func setup(card_index: int, offer: Dictionary, card_mode: String) -> void:
 		if _icon == null:
 			_icon = UnderworldTheme.crest_texture("duo")
 	else:
-		# Distinct silhouette per slot so no two god boons share the same crest on screen.
-		_icon = UnderworldTheme.slot_icon_texture(BoonPresenter.slot(boon))
+		# Distinct silhouette per slot so no two god boons share the same crest on screen; passives
+		# use one of three crests (gauntlet / owl / scales), de-duplicated per offer by BoonModal.
+		var slot_id: String = BoonPresenter.slot(boon)
+		if slot_id == "passive":
+			slot_id = String(offer.get("passive_icon", BoonPresenter.passive_icon_id(boon)))
+		_icon = UnderworldTheme.slot_icon_texture(slot_id)
 		_slot_icon = _icon != null
 		if _icon == null:
 			_icon = BoonPresenter.icon_texture(boon)
@@ -194,9 +206,15 @@ func _draw() -> void:
 		UnderworldTheme.draw_radial_glow(self, Vector2(110.0, r.size.y * 0.5), 210.0, UnderworldTheme.with_alpha(_rarity_col, 0.55 * hot), 8)
 	var fill: Color = UnderworldTheme.OBSIDIAN.lerp(Color(0.13, 0.085, 0.075, 1.0), hot)
 	var trim: Color = UnderworldTheme.GOLD_DIM.lerp(UnderworldTheme.GOLD_BRIGHT, hot)
+	var wash_a: float = 0.13 + 0.12 * hot
+	if _duo:
+		# Deep emerald-slate obsidian slab, teal-gold filigree trim, gentler wash.
+		fill = UnderworldTheme.DUO_SLATE.lerp(Color(0.07, 0.11, 0.1, 1.0), hot)
+		trim = UnderworldTheme.GOLD_DIM.lerp(UnderworldTheme.DUO_SOFT_RIM, 0.35).lerp(UnderworldTheme.GOLD_BRIGHT, hot)
+		wash_a = 0.085 + 0.08 * hot
 	UnderworldTheme.draw_ornate_frame(self, r, UnderworldTheme.with_alpha(fill, 0.97), trim, 18.0, 2.5 + hot, true)
 	# God-tinted wash from the icon side.
-	UnderworldTheme.draw_quad_hgradient(self, Rect2(8.0, 8.0, r.size.x * 0.55, r.size.y - 16.0), UnderworldTheme.with_alpha(_accent, 0.13 + 0.12 * hot), UnderworldTheme.with_alpha(_accent, 0.0))
+	UnderworldTheme.draw_quad_hgradient(self, Rect2(8.0, 8.0, r.size.x * 0.55, r.size.y - 16.0), UnderworldTheme.with_alpha(_accent, wash_a), UnderworldTheme.with_alpha(_accent, 0.0))
 	# Greek-key trim strip along the bottom edge.
 	UnderworldTheme.draw_greek_key(self, Rect2(208.0, r.size.y - 20.0, r.size.x - 248.0, 11.0), UnderworldTheme.with_alpha(trim, 0.35 + 0.25 * hot), 1.3)
 	# Icon diamond with rarity frame.
@@ -240,7 +258,7 @@ func _draw() -> void:
 		draw_string(body, Vector2(pill.position.x + 13.0, pill.position.y + 21.0), slot_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 17, UnderworldTheme.IVORY)
 		tags_left = pill.position.x
 	if not _exchange_name.is_empty():
-		_draw_exchange_badge(body, 208.0 + _name_w + 18.0, tags_left - 14.0)
+		_draw_exchange_badge(body, 208.0 + _name_w + 22.0, tags_left - 18.0)
 	# Stat comparison row.
 	_draw_stat_row(Vector2(208.0, r.size.y - 34.0))
 	# Shimmer + selection flash.
@@ -263,26 +281,27 @@ func _draw_exchange_badge(font: Font, x0: float, x_max: float) -> void:
 	var fs: int = EXCHANGE_FS
 	var label: String = "EXCHANGES: %s" % name_text
 	var tw: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
-	while fs > 14 and tw + 40.0 > room:
+	while fs > 15 and tw + EXCHANGE_PAD > room:
 		fs -= 1
 		tw = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
-	while tw + 40.0 > room and name_text.length() > 4:
+	while tw + EXCHANGE_PAD > room and name_text.length() > 4:
 		name_text = name_text.left(name_text.length() - 1)
 		label = "EXCHANGES: %s…" % name_text.strip_edges()
 		tw = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs).x
-	if tw + 40.0 > room:
+	if tw + EXCHANGE_PAD > room:
 		return
-	var badge: Rect2 = Rect2(x0, 25.0, tw + 40.0, 28.0)
+	# Roomy pill vertically centred on the 34px title line (same band as the slot/rarity tags).
+	var badge: Rect2 = Rect2(x0, 22.0, tw + EXCHANGE_PAD, EXCHANGE_H)
 	var pts: PackedVector2Array = UnderworldTheme.chamfer_points(badge, 8.0)
 	draw_colored_polygon(UnderworldTheme.chamfer_points(badge.grow(2.5), 9.5), UnderworldTheme.INK)
 	draw_colored_polygon(pts, EXCHANGE_FILL)
 	UnderworldTheme.draw_quad_gradient(self, Rect2(badge.position + Vector2(6.0, 3.0), Vector2(badge.size.x - 12.0, badge.size.y * 0.45)), UnderworldTheme.with_alpha(EXCHANGE_RIM, 0.16), UnderworldTheme.with_alpha(EXCHANGE_RIM, 0.0))
 	draw_polyline(UnderworldTheme.closed(pts), EXCHANGE_RIM, 1.6, true)
 	# Twin swap chevrons as the badge glyph.
-	var gc: Vector2 = Vector2(badge.position.x + 15.0, badge.get_center().y)
+	var gc: Vector2 = Vector2(badge.position.x + 17.0, badge.get_center().y)
 	draw_colored_polygon(PackedVector2Array([gc + Vector2(-6.0, -6.0), gc + Vector2(5.0, -6.0), gc + Vector2(5.0, -9.0), gc + Vector2(9.0, -4.0), gc + Vector2(5.0, 1.0), gc + Vector2(5.0, -2.0), gc + Vector2(-6.0, -2.0)]), EXCHANGE_RIM)
 	draw_colored_polygon(PackedVector2Array([gc + Vector2(6.0, 2.0), gc + Vector2(-5.0, 2.0), gc + Vector2(-5.0, -1.0), gc + Vector2(-9.0, 4.0), gc + Vector2(-5.0, 9.0), gc + Vector2(-5.0, 6.0), gc + Vector2(6.0, 6.0)]), EXCHANGE_RIM)
-	var base: Vector2 = Vector2(badge.position.x + 29.0, badge.get_center().y + float(fs) * 0.36)
+	var base: Vector2 = Vector2(badge.position.x + 34.0, badge.get_center().y + float(fs) * 0.36)
 	draw_string_outline(font, base, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 3, UnderworldTheme.INK)
 	draw_string(font, base, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, EXCHANGE_TEXT)
 

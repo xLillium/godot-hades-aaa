@@ -21,6 +21,13 @@ extends Control
 ##   or "WALL SLAM!" + "75" can never overlap, even when the safe-band clamp squeezed a lane.
 ## * Big hits (CRIT!/DOOM!/WALL SLAM!/BACKSTAB!) spawn BIG_LIFT px higher so they frame the impact
 ##   instead of sitting dead-centre on a bright explosion core.
+## * Head anchoring: a hit on any enemy / boss re-anchors strictly above that target's head
+##   (rig height + HEAD_CLEAR px), and only upward lanes are used, never over its face.
+## * Hero keep-out: no popup ever sits within HERO_CLEAR px of Kaelen's head/torso; one that
+##   would is pushed away from him (upward / toward the struck enemy's far side), at spawn and
+##   every frame while it lives.
+## * Fold tiny ticks: a non-crit tick under FOLD_MAX_AMOUNT landing within FOLD_RADIUS px of a
+##   live CRIT! / BACKSTAB! popup is folded into that popup's total, so ONE number reads per target.
 ## * Lifetime hygiene: everything is cleared on boss phase changes and chamber entry (and by
 ##   UiRoot whenever a modal or conversation opens), so stale numbers never linger.
 ## * Layering: this node lives inside UiRoot (CanvasLayer 20), strictly above every world pillar
@@ -44,14 +51,26 @@ const REPEL_MIN_X: float = 84.0
 const REPEL_SPEED: float = 1100.0 # px/sec the younger popup slides while fanning out
 const BIG_LIFT: float = 30.0
 const BIG_KINDS: Array[String] = ["crit", "doom", "wall_slam", "backstab"]
-const OUTLINE_PX: int = 7 # ~3px crisp black ink each side of the glyph
+const OUTLINE_PX: int = 13 # ~6.5px crisp black ink each side of the number glyphs
+const TAG_OUTLINE_PX: int = 12 # ~6px each side of the CRIT! / BACKSTAB! tag glyphs
 const TAG_FS: int = 24
-const INK_BLACK: Color = Color(0.0, 0.0, 0.0, 1.0)
+const INK_BLACK: Color = Color(0.031, 0.024, 0.047, 1.0) # #08060c
+## Head anchor: popups sit this far above the struck target's sprite top.
+const HEAD_CLEAR: float = 18.0
+const HEAD_MATCH_X: float = 110.0
+## Hero keep-out: radius around Kaelen's head (player + HERO_HEAD) and torso (player + HERO_TORSO).
+const HERO_CLEAR: float = 82.0
+const HERO_HEAD: Vector2 = Vector2(0.0, -65.0)
+const HERO_TORSO: Vector2 = Vector2(0.0, -28.0)
+## Small non-crit ticks fold into a nearby live CRIT!/BACKSTAB! instead of stacking.
+const FOLD_MAX_AMOUNT: int = 50
+const FOLD_RADIUS: float = 110.0
+const FOLD_KINDS: Array[String] = ["crit", "backstab"]
 
 const KIND_STYLE: Dictionary = {
 	"normal": {"color": Color(1.0, 0.97, 0.9, 1.0), "size": 40, "tag": ""},
 	"crit": {"color": Color(1.0, 0.82, 0.2, 1.0), "size": 56, "tag": "CRIT!"},
-	"backstab": {"color": Color(0.957, 0.816, 1.0, 1.0), "size": 50, "tag": "BACKSTAB!"}, # #f4d0ff
+	"backstab": {"color": Color(1.0, 0.902, 0.58, 1.0), "size": 50, "tag": "BACKSTAB!"}, # #ffe694 warm gold-ivory
 	"wall_slam": {"color": Color(1.0, 0.58, 0.2, 1.0), "size": 52, "tag": "WALL SLAM!"},
 	"doom": {"color": Color(1.0, 0.32, 0.42, 1.0), "size": 54, "tag": "DOOM!"},
 	"deflect": {"color": Color(0.5, 0.92, 1.0, 1.0), "size": 40, "tag": "DEFLECTED!"},
@@ -88,6 +107,7 @@ var _tag_font: Font = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _lanes: Array[Vector2] = []
 var _tall_flip: float = 1.0
+var _hero_screen: Vector2 = Vector2.INF
 
 
 func _ready() -> void:
@@ -152,17 +172,37 @@ func _on_damage_number(world_pos: Vector2, amount: int, kind: String, tint: Colo
 
 
 func spawn_world(world_pos: Vector2, amount: int, kind: String, tint: Color = Color(0.0, 0.0, 0.0, 0.0)) -> void:
-	var head: Vector2 = _tall_target_head(world_pos)
-	var tall: bool = head.is_finite()
-	var screen: Vector2 = get_viewport().get_canvas_transform() * (head if tall else world_pos)
-	screen = get_global_transform_with_canvas().affine_inverse() * screen
-	spawn_screen(screen, amount, kind, tint, tall)
+	var k: String = _normalize_kind(kind)
+	var head: Vector3 = Vector3.INF
+	if k != "player_hit" and k != "heal":
+		head = _target_head(world_pos)
+	var anchored: bool = head.is_finite()
+	var tall: bool = anchored and head.z >= TALL_TARGET_H
+	var screen: Vector2 = _to_screen(Vector2(head.x, head.y) if anchored else world_pos)
+	spawn_screen(screen, amount, k, tint, tall, anchored)
 
 
-func _tall_target_head(world_pos: Vector2) -> Vector2:
-	## World point just above the head of the boss / tall enemy this hit belongs to, or INF.
+func _to_screen(world_pos: Vector2) -> Vector2:
+	var screen: Vector2 = get_viewport().get_canvas_transform() * world_pos
+	return get_global_transform_with_canvas().affine_inverse() * screen
+
+
+func _update_hero_screen() -> void:
+	_hero_screen = Vector2.INF
 	if not is_inside_tree():
-		return Vector2.INF
+		return
+	var hero: Node2D = get_tree().get_first_node_in_group("player") as Node2D
+	if hero != null and hero.is_visible_in_tree():
+		_hero_screen = _to_screen(hero.global_position)
+
+
+func _target_head(world_pos: Vector2) -> Vector3:
+	## (x, y) = world point HEAD_CLEAR px above the head of the enemy / boss this hit belongs to,
+	## z = that target's rig height; Vector3.INF when no target matches.
+	if not is_inside_tree():
+		return Vector3.INF
+	var best: Vector3 = Vector3.INF
+	var best_dx: float = INF
 	for group: StringName in [&"boss", &"enemies"]:
 		for n: Node in get_tree().get_nodes_in_group(group):
 			var body: Node2D = n as Node2D
@@ -175,12 +215,13 @@ func _tall_target_head(world_pos: Vector2) -> Vector2:
 			if hv == null:
 				continue
 			var h: float = float(hv)
-			if h < TALL_TARGET_H:
-				continue
 			var d: Vector2 = world_pos - body.global_position
-			if absf(d.x) <= TALL_MATCH_X and d.y <= 30.0 and d.y >= -h - 60.0:
-				return body.global_position + Vector2(0.0, -h - 14.0)
-	return Vector2.INF
+			var match_x: float = maxf(HEAD_MATCH_X, TALL_MATCH_X)
+			if absf(d.x) <= match_x and d.y <= 30.0 and d.y >= -h - 60.0 and absf(d.x) < best_dx:
+				best_dx = absf(d.x)
+				var top: Vector2 = body.global_position + Vector2(0.0, -h - HEAD_CLEAR)
+				best = Vector3(top.x, top.y, h)
+	return best
 
 
 static func _rise(age: float) -> float:
@@ -197,12 +238,23 @@ func _normalize_kind(kind: String) -> String:
 	return k
 
 
-func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = Color(0.0, 0.0, 0.0, 0.0), tall: bool = false) -> void:
+func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = Color(0.0, 0.0, 0.0, 0.0), tall: bool = false, head_anchored: bool = false) -> void:
 	var k: String = _normalize_kind(kind)
 	var style: Dictionary = KIND_STYLE[k] as Dictionary
 	var col: Color = style["color"] as Color
 	if tint.a > 0.01 and k == "normal":
 		col = tint
+	_update_hero_screen()
+	# 0) Fold tiny non-crit ticks into a live CRIT!/BACKSTAB! on the same target (one number).
+	if k == "normal" and amount > 0 and amount < FOLD_MAX_AMOUNT:
+		var f: int = _find_fold_target(screen_pos)
+		if f >= 0:
+			_amount[f] += amount
+			_text[f] = str(_amount[f])
+			_bump[f] = maxf(_bump[f], 0.6)
+			_measure(f)
+			_queue()
+			return
 	# 1) Coalesce rapid same-kind ticks into one punchier running total.
 	if k in COALESCE_KINDS and amount > 0:
 		var j: int = _find_coalesce(screen_pos, k)
@@ -233,7 +285,7 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 	_measure(i)
 	# 2) Resolve a lane that stays clear of every live popup for both lifetimes. Candidates are
 	#    tested AFTER the safe-band / screen clamp, so a clamp can never squeeze two into one spot.
-	var anchor: Vector2 = screen_pos + Vector2(_rng.randf_range(-6.0, 6.0), -18.0)
+	var anchor: Vector2 = screen_pos + Vector2(_rng.randf_range(-6.0, 6.0), 0.0 if head_anchored else -18.0)
 	if k in BIG_KINDS:
 		anchor.y -= BIG_LIFT
 	var side: float = 0.0
@@ -244,9 +296,9 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 	var placed: Vector2 = _clamp_spawn(anchor, i, tall, side)
 	var best_hits: int = 1 << 30
 	for off: Vector2 in _lanes:
-		if tall and off.y > 0.0:
-			continue # never drop back onto a tall target's face / torso
-		var cand: Vector2 = _clamp_spawn(anchor + off, i, tall, side)
+		if (tall or head_anchored) and off.y > 0.0:
+			continue # never drop back onto the struck target's face / torso
+		var cand: Vector2 = _hero_clear(_clamp_spawn(anchor + off, i, tall, side), i, anchor)
 		var hits: int = _lane_conflicts(cand, i)
 		if hits == 0:
 			placed = cand
@@ -255,9 +307,65 @@ func spawn_screen(screen_pos: Vector2, amount: int, kind: String, tint: Color = 
 		if hits < best_hits:
 			best_hits = hits
 			placed = cand
-	_base[i] = placed
+	_base[i] = _hero_clear(placed, i, anchor)
 	_age[i] = 0.0
 	_queue()
+
+
+func _find_fold_target(p: Vector2) -> int:
+	var best: int = -1
+	var best_d: float = FOLD_RADIUS * FOLD_RADIUS
+	for j: int in range(POOL_SIZE):
+		if _age[j] > LIFETIME * 0.8 or not (_kind[j] in FOLD_KINDS):
+			continue
+		var d: float = minf(_anchor[j].distance_squared_to(p), (_base[j] + _push[j]).distance_squared_to(p))
+		if d <= best_d:
+			best_d = d
+			best = j
+	return best
+
+
+func _hero_push(c: Vector2, away_hint: Vector2) -> Vector2:
+	## Displacement that moves glyph-centre `c` out of Kaelen's head/torso keep-out (ZERO if clear).
+	if not _hero_screen.is_finite():
+		return Vector2.ZERO
+	var a: Vector2 = _hero_screen + HERO_HEAD
+	var b: Vector2 = _hero_screen + HERO_TORSO
+	var t: float = clampf((c - a).dot(b - a) / maxf((b - a).length_squared(), 0.001), 0.0, 1.0)
+	var nearest: Vector2 = a.lerp(b, t)
+	var d: Vector2 = c - nearest
+	var dist: float = d.length()
+	if dist >= HERO_CLEAR:
+		return Vector2.ZERO
+	# Away from the hero, biased upward and toward the struck enemy's far side.
+	var dir: Vector2 = d / dist if dist > 0.5 else Vector2.ZERO
+	var hint: Vector2 = away_hint - _hero_screen
+	if absf(hint.x) > 4.0:
+		dir.x += signf(hint.x) * 0.6
+	dir.y -= 0.8
+	dir = dir.normalized() if dir.length_squared() > 0.0001 else Vector2.UP
+	# Step along dir until the centre clears the keep-out (analytic enough for a capsule).
+	var step: float = HERO_CLEAR - dist
+	for _n: int in range(6):
+		var probe: Vector2 = c + dir * step
+		var tp: float = clampf((probe - a).dot(b - a) / maxf((b - a).length_squared(), 0.001), 0.0, 1.0)
+		if probe.distance_to(a.lerp(b, tp)) >= HERO_CLEAR:
+			break
+		step += 18.0
+	return dir * step
+
+
+func _glyph_centre(i: int, base: Vector2) -> Vector2:
+	return base - Vector2(0.0, _up[i] * 0.5)
+
+
+func _hero_clear(base: Vector2, i: int, away_hint: Vector2) -> Vector2:
+	## `base` moved so popup `i` (at its spawn pose, and while it rises) clears the hero keep-out.
+	var out: Vector2 = base + _hero_push(_glyph_centre(i, base), away_hint)
+	var min_y: float = _min_base_y(i)
+	out.x = clampf(out.x, _half_w[i] + 8.0, maxf(_half_w[i] + 8.0, size.x - _half_w[i] - 8.0))
+	out.y = clampf(out.y, min_y, maxf(min_y, size.y - 12.0))
+	return out
 
 
 func _min_base_y(i: int) -> float:
@@ -354,7 +462,30 @@ func _process(delta: float) -> void:
 	_alive = any
 	if any > 1:
 		_repel(delta)
+	_keep_off_hero(delta)
 	queue_redraw()
+
+
+func _keep_off_hero(delta: float) -> void:
+	## Every frame: slide any live popup that drifted into Kaelen's keep-out back out of it.
+	_update_hero_screen()
+	if not _hero_screen.is_finite():
+		return
+	var max_step: float = REPEL_SPEED * delta
+	for i: int in range(POOL_SIZE):
+		if _age[i] > LIFETIME:
+			continue
+		var mv: Vector2 = _hero_push(_glyph_centre(i, _pos(i)), _anchor[i])
+		if mv == Vector2.ZERO:
+			continue
+		_push[i] += mv.limit_length(max_step)
+		var by: float = _base[i].y + _push[i].y
+		var min_y: float = _min_base_y(i)
+		if by < min_y:
+			_push[i].y += min_y - by
+		var bx: float = _base[i].x + _push[i].x
+		var lo: float = _half_w[i] + 8.0
+		_push[i].x += clampf(bx, lo, maxf(lo, size.x - _half_w[i] - 8.0)) - bx
 
 
 func _pos(i: int) -> Vector2:
@@ -472,6 +603,6 @@ func _draw_popup(i: int, age: float, outline_pass: bool) -> void:
 		var ty: float = -float(fs) * 0.85 if not text.is_empty() else 0.0
 		var tpos: Vector2 = origin + Vector2(-tw * 0.5, ty)
 		if outline_pass:
-			draw_string_outline(_tag_font, tpos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS, OUTLINE_PX - 1, ink)
+			draw_string_outline(_tag_font, tpos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS, TAG_OUTLINE_PX, ink)
 		else:
 			draw_string(_tag_font, tpos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1.0, TAG_FS, col.lightened(0.2))
