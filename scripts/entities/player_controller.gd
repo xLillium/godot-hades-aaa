@@ -55,6 +55,7 @@ const ACTIONS: Array[String] = ["dash", "attack", "special", "cast", "call_wrath
 
 func _ready() -> void:
 	add_to_group("player")
+	CombatProjectile.prewarm_orbs()
 	if config == null:
 		config = CombatConfig.new()
 	collision_layer = 4
@@ -185,7 +186,9 @@ func _process(delta: float) -> void:
 		remaining -= step
 		if not can_process():
 			break
-	rig.pose(velocity, _swing_dir if _is_melee() else aim, 0.9 if _is_melee() and _step_time >= _windup else 0.0, false, delta)
+	var stance := "strike" if _is_melee() else state
+	var look := _swing_dir if _is_melee() else (_dash_dir if state == "dash" else aim)
+	rig.pose(velocity, look, 0.9 if _is_melee() and _step_time >= _windup else 0.0, false, delta, stance)
 	queue_redraw()
 
 
@@ -219,7 +222,8 @@ func _tick(dt: float) -> void:
 		_ghost_time -= dt
 		if _ghost_time <= 0.0:
 			_ghost_time = config.dash_ghost_interval
-			_ghosts.append({"at": global_position, "life": 0.18, "left": rig.facing.x < 0.0})
+			var ghost_art := rig.strike_art if state == "dash_strike" else rig.dash_art
+			_ghosts.append({"at": global_position, "life": 0.18, "left": _dash_dir.x < 0.0, "art": ghost_art})
 			EventBus.vfx_requested.emit("dash_ghost", global_position, _dash_dir, Color("#ae7bfa"), 1.0)
 		if grants_deflect("dash"):
 			_deflect_near(90.0, _dash_dir)
@@ -565,10 +569,11 @@ func get_state_snapshot() -> Dictionary:
 func _draw() -> void:
 	for ghost: Dictionary in _ghosts:
 		var foot: Vector2 = to_local(ghost.at)
-		if rig.sprite != null:
-			var size_px: Vector2 = rig.sprite.texture.get_size() * rig.sprite.scale
+		var art: Texture2D = ghost.art
+		if art != null:
+			var size_px := art.get_size() * (rig.height * (0.96 if art == rig.strike_art else 0.83) / (art.get_height() - 20))
 			draw_set_transform(foot, 0, Vector2(-1 if bool(ghost.left) else 1, 1))
-			draw_texture_rect(rig.sprite.texture, Rect2(-size_px*Vector2(0.5, 0.96), size_px), false, Color(0.79, 0.48, 1.0, float(ghost.life)*3.2))
+			draw_texture_rect(art, Rect2(-size_px*Vector2(0.5, 0.96), size_px), false, Color(0.79, 0.48, 1.0, float(ghost.life)*3.2))
 			continue
 		draw_set_transform(foot, 0.0, Vector2(0.43, 1.0))
 		var tint: Color = Color(0.54, 0.32, 0.86, float(ghost.life) * 2.0)

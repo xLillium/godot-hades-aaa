@@ -61,3 +61,12 @@ static func is_volcanic(index: int) -> bool:
 
 static func is_sanctum(index: int) -> bool:
 	return index == 6 or index == 9
+
+
+static func biome(index: int) -> String:
+	match index:
+		0: return "hub"
+		3, 5: return "asphodel"
+		6: return "sanctum"
+		9: return "fury"
+		_: return "tartarus"

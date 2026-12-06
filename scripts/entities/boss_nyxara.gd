@@ -29,11 +29,18 @@ func _minimum_health() -> int:
 	return ceili(max_hp * 0.5) if phase == 1 else 0
 
 
+func _art_stance() -> String:
+	var casting := mode in ["windup", "lunge", "spiral", "nova", "transition"]
+	var whip_follow_through := mode == "recover" and pattern == "fan" and clock > 0.62
+	return "strike" if casting or whip_follow_through else ""
+
+
 func _health_changed() -> void:
 	if phase == 1 and hp <= max_hp / 2.0:
 		hp = maxi(hp, ceili(max_hp * 0.5))
 		phase = 2
 		mode = "transition"
+		_cancel_warning()
 		invulnerable = true
 		clock = transition_duration
 		_pattern_index = 0
@@ -82,13 +89,13 @@ func _choose_attack() -> void:
 	_chain_left = 3 if next == "triple_dash" else 1
 	if next == "nova":
 		_nova_center = _floor_point(global_position)
-	_telegraph(next, 0.8 if next in ["summon", "nova"] else 0.56)
+	_telegraph(next, 0.8 if next in ["summon", "nova"] else 0.56, nova_radius if next == "nova" else 0.0)
 
 
 func _execute_attack() -> void:
 	match pattern:
 		"fury_dash", "triple_dash":
-			_lunge(1220, 0.35)
+			_lunge()
 		"fan":
 			_fan(5, 1.12, 550)
 			_recover(0.82)
@@ -126,9 +133,7 @@ func get_state_snapshot() -> Dictionary:
 
 func _draw() -> void:
 	super._draw()
-	if mode == "windup" and pattern == "nova":
-		_ground_ring(to_local(_nova_center), nova_radius, Color("#c878ef95"), 2)
-	elif mode == "transition":
+	if mode == "transition":
 		draw_circle(Vector2(0, -64), 94, Color("#b46eff42"), true, -1, true)
 		draw_arc(Vector2(0, -64), 94, elapsed*3, elapsed*3+TAU-0.18, 64, Color("#edb6ff"), 4, true)
 	elif mode == "nova":

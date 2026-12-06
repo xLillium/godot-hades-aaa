@@ -4,7 +4,7 @@ extends StaticBody2D
 var brazier: bool = true
 var burning: bool = false
 var clock: float
-var room_index: int
+var biome_id := "tartarus"
 var pool: Sprite2D
 var stone: Sprite2D
 var bronze: Sprite2D
@@ -20,8 +20,15 @@ var bronze_art: Texture2D
 
 
 func _ready() -> void:
-	stone_art = AssetRegistry.get_texture("sprites/prop_pillar_tartarus.png")
-	if stone_art != null and DisplayServer.get_name() != "headless":
+	match biome_id:
+		"asphodel":
+			stone_art = AssetRegistry.get_texture("sprites/prop_pillar_asphodel.png")
+		"hub", "sanctum":
+			stone_art = AssetRegistry.get_texture("sprites/prop_pillar_sanctum.png")
+		_:
+			stone_art = AssetRegistry.get_texture("sprites/prop_pillar_tartarus.png")
+	var variation := fposmod(position.x * 0.013 + position.y * 0.007, 1.0)
+	if biome_id in ["tartarus", "fury"] and variation < 0.68 and stone_art != null and DisplayServer.get_name() != "headless":
 		if _weathered_stone == null:
 			var pigment := stone_art.get_image()
 			if pigment != null and (not pigment.is_compressed() or pigment.decompress() == OK):
@@ -37,29 +44,19 @@ func _ready() -> void:
 	collider.polygon = PackedVector2Array([Vector2(-45, 0), Vector2(0, -24), Vector2(45, 0), Vector2(0, 24)])
 	add_child(collider)
 	clock = position.x * 0.01
-	stone_tint = Color(0.82, 0.90, 0.84)
-	if StyxChamberData.is_volcanic(room_index):
-		stone_tint = Color(1.0, 0.78, 0.65)
-	elif StyxChamberData.is_sanctum(room_index):
-		stone_tint = Color(0.88, 0.84, 0.96)
+	stone_tint = Color("#d5e0dc") if biome_id in ["tartarus", "fury"] else Color("#fff1df")
 	if stone_art != null:
-		stone = _art_sprite(stone_art, Vector2(150, 214), Vector2(0, 22))
-		var variation := lerpf(0.94, 1.05, fposmod(position.x * 0.013 + position.y * 0.007, 1.0))
-		stone.scale *= variation
+		var extent := Vector2(150, 214)
+		if biome_id == "asphodel":
+			extent = Vector2(141, 212)
+		elif biome_id in ["hub", "sanctum"]:
+			extent = Vector2(163, 244)
+		stone = _art_sprite(stone_art, extent, Vector2(0, 22))
+		stone.scale *= lerpf(0.94, 1.06, variation)
 		stone.flip_h = sin(position.x + position.y) < 0
 		stone.self_modulate = stone_tint
-	if brazier:
-		if bronze_art != null:
-			bronze = _art_sprite(bronze_art, Vector2(40, 55), Vector2(43, 16))
-		pool = Sprite2D.new()
-		pool.texture = _light_texture()
-		pool.material = FxMaterials.additive_material()
-		pool.z_as_relative = false
-		pool.z_index = 1
-		pool.position = Vector2(40, 9)
-		pool.scale = Vector2(2.0, 0.98)
-		pool.modulate = Color("#ffad6c42")
-		add_child(pool)
+	if brazier and biome_id in ["tartarus", "fury"] and bronze_art != null:
+		bronze = _art_sprite(bronze_art, Vector2(40, 55), Vector2(43, 16))
 	set_physics_process(false)
 
 
@@ -93,8 +90,15 @@ func ignite() -> void:
 	beam_dir = position.direction_to(Vector2.ZERO)
 	beam_clock = 1.0 + fposmod(position.y*0.013, 3.8)
 	set_physics_process(true)
-	if pool != null:
+	if pool == null:
+		pool = Sprite2D.new()
+		pool.texture = _light_texture()
+		pool.material = FxMaterials.additive_material()
+		pool.z_as_relative = false
+		pool.z_index = 1
+		pool.scale = Vector2(2.0, 0.98)
 		pool.modulate = Color("#ff547744")
+		add_child(pool)
 	if stone != null:
 		stone.self_modulate = stone_tint.lerp(Color("#ecadc8"), 0.45)
 

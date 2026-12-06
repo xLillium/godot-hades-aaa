@@ -88,16 +88,19 @@ func _draw() -> void:
 
 
 func paint_plate(canvas: Node2D, center: Vector2) -> void:
-	var tint := Color("#f0afc4") if ceremonial else Color("#bc9266")
+	var tint := Color("#ff9abc") if ceremonial else Color("#bc9266")
 	canvas.draw_set_transform(center, 0, Vector2.ONE)
 	var rim: PackedVector2Array = ChamberBuilder.diamond(Vector2.ZERO, 0.82)
 	canvas.draw_colored_polygon(rim, Color("#181722"))
 	canvas.draw_colored_polygon(ChamberBuilder.diamond(Vector2.ZERO, 0.77), tint.darkened(0.25))
-	canvas.draw_colored_polygon(ChamberBuilder.diamond(Vector2.ZERO, 0.66), Color("#60505b") if ceremonial else Color("#58463f"))
+	canvas.draw_colored_polygon(ChamberBuilder.diamond(Vector2.ZERO, 0.66), Color("#62324c") if ceremonial else Color("#58463f"))
 	if ceremonial:
 		var trim := ChamberBuilder.diamond(Vector2.ZERO, 0.72)
 		trim.append(trim[0])
 		canvas.draw_polyline(trim, Color("#efcb87"), 1.8, true)
+		for i: int in 4:
+			var corner := rim[i]*0.89
+			canvas.draw_circle(corner, 2.5, Color("#ffe1a1"), true, -1, true)
 	if kind == "dart":
 		canvas.draw_set_transform(center, direction.angle(), Vector2.ONE)
 		canvas.draw_colored_polygon(PackedVector2Array([Vector2(-26, -13), Vector2(4, -17), Vector2(18, -8), Vector2(18, 9), Vector2(3, 14), Vector2(-26, 12)]), Color("#94806a"))
@@ -114,4 +117,6 @@ func paint_plate(canvas: Node2D, center: Vector2) -> void:
 	for j: int in 8:
 		var angle: float = TAU*j/8
 		var p: Vector2 = Vector2(cos(angle)*41, sin(angle)*20)
+		if ceremonial:
+			canvas.draw_arc(p, 5.2, 0, PI, 12, Color("#d88a9e"), 1.5, true)
 		canvas.draw_circle(p, 4, Color("#1a1721"), true, -1, true)
