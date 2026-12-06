@@ -8,14 +8,14 @@ if (!fs.existsSync(latestPath)) {
   process.exit(1);
 }
 
-const meta = JSON.parse(fs.readFileSync(latestPath, "utf8"));
+const meta = JSON.parse(fs.readFileSync(latestPath, "utf8").replace(/^\uFEFF/, ""));
 const telemetryPath = path.join(root, meta.telemetryPath);
 if (!fs.existsSync(telemetryPath)) {
   console.error(`Missing telemetry: ${telemetryPath}`);
   process.exit(1);
 }
 
-const t = JSON.parse(fs.readFileSync(telemetryPath, "utf8"));
+const t = JSON.parse(fs.readFileSync(telemetryPath, "utf8").replace(/^\uFEFF/, ""));
 const errors = [];
 const avgFps = Number(t.avg_fps || 0);
 const p99Ms = Number(t.p99_frame_ms || 999);
