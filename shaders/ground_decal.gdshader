@@ -2,8 +2,10 @@ shader_type canvas_item;
 render_mode blend_mix;
 
 // STYXBORN interactive ground decals, painted procedurally on a square quad.
-// kind 0 = scorch mark, 1 = dash trail (+X streak), 2 = floor crack, 3 = bloodstone spatter.
-// Decals are deliberately low-contrast and darker than any actor so characters always pop.
+// kind 0 = scorch (star-fracture cracks + translucent charcoal ash flecks),
+// kind 1 = dash trail (+X ash streak), kind 2 = floor crack (inked star fracture),
+// kind 3 = bloodstone (dark-crimson ink spatter flecks).
+// Decals are deliberately sparse and never form opaque discs: telegraphs and actors always read.
 
 uniform int kind : hint_range(0, 3) = 0;
 uniform vec4 tint : source_color = vec4(1.0, 0.45, 0.1, 1.0);
@@ -11,10 +13,19 @@ uniform float fade : hint_range(0.0, 1.0) = 1.0;
 uniform float seed : hint_range(0.0, 64.0) = 1.0;
 uniform float glow : hint_range(0.0, 1.0) = 0.6;
 
+const float TAU_C = 6.2831853;
+
 float hash21(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
 	p3 += dot(p3, p3.yzx + 33.33);
 	return fract((p3.x + p3.y) * p3.z);
+}
+
+float hash11(float p) {
+	float q = fract(p * 0.1031);
+	q *= q + 33.33;
+	q *= q + q;
+	return fract(q);
 }
 
 vec2 hash22(vec2 p) {
@@ -34,80 +45,112 @@ float vnoise(vec2 p) {
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-// returns vec2(F1, F2) distances of a jittered voronoi grid
-vec2 voronoi(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	float f1 = 8.0;
-	float f2 = 8.0;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			vec2 g = vec2(float(x), float(y));
-			vec2 o = hash22(i + g + vec2(seed));
-			float d = length(g + o - f);
-			if (d < f1) {
-				f2 = f1;
-				f1 = d;
-			} else if (d < f2) {
-				f2 = d;
-			}
+// Crisp inked star fracture: `rays` jagged cracks radiating from the centre, tapering to nothing.
+// Returns the line mask; `core` receives a thinner hairline mask for the hot ember seam.
+float star_cracks(vec2 p, float rays, float reach, float width, out float core) {
+	float line = 0.0;
+	core = 0.0;
+	for (int i = 0; i < 9; i++) {
+		float fi = float(i);
+		if (fi >= rays) {
+			break;
 		}
+		float h = hash11(fi * 3.17 + seed * 1.91);
+		float ang = (fi + (h - 0.5) * 0.7) / rays * TAU_C;
+		vec2 d = vec2(cos(ang), sin(ang));
+		vec2 n = vec2(-d.y, d.x);
+		float along = dot(p, d);
+		float len = reach * mix(0.55, 1.0, hash11(fi * 5.3 + seed));
+		float jitter = (vnoise(vec2(along * 7.0 + fi * 11.0, seed + fi)) - 0.5) * 0.07;
+		float perp = abs(dot(p, n) + jitter);
+		float taper = clamp(1.0 - along / len, 0.0, 1.0);
+		float wd = width * (0.35 + 0.65 * taper);
+		float on = step(0.0, along) * step(along, len);
+		float l = (1.0 - smoothstep(wd, wd + 0.012, perp)) * on;
+		line = max(line, l);
+		core = max(core, (1.0 - smoothstep(wd * 0.35, wd * 0.35 + 0.008, perp)) * on * taper);
 	}
-	return vec2(f1, f2);
+	return line;
+}
+
+// Elongated radial ink flecks (spatter): returns coverage.
+float spatter(vec2 p, float count, float reach, float size) {
+	float cover = 0.0;
+	for (int i = 0; i < 14; i++) {
+		float fi = float(i);
+		if (fi >= count) {
+			break;
+		}
+		float h1 = hash11(fi * 2.31 + seed * 1.37);
+		float h2 = hash11(fi * 4.77 + seed * 2.11);
+		float h3 = hash11(fi * 7.13 + seed * 0.73);
+		float ang = (fi / count + h1 * 0.18) * TAU_C;
+		vec2 d = vec2(cos(ang), sin(ang));
+		float dist = reach * (0.2 + 0.8 * h2);
+		vec2 q = p - d * dist;
+		float along = dot(q, d);
+		float perp = dot(q, vec2(-d.y, d.x));
+		float s = size * mix(0.35, 1.0, h3) * (1.0 - 0.45 * dist / reach);
+		float e = length(vec2(along / (s * 2.2), perp / s));
+		cover = max(cover, 1.0 - smoothstep(0.85, 1.0, e));
+	}
+	return cover;
 }
 
 void fragment() {
 	vec4 m = COLOR;
 	vec2 p = (UV - vec2(0.5)) * 2.0;
 	float r = length(p);
-	vec2 dir = p / max(r, 0.0001);
 	vec3 col = vec3(0.0);
 	float a = 0.0;
+	float edge_mask = 1.0 - smoothstep(0.82, 0.98, r);
 
 	if (kind == 0) {
-		float n = vnoise(dir * 1.6 + vec2(seed)) * 0.5 + vnoise(dir * 4.5 + vec2(seed * 1.3)) * 0.25;
-		float edge = 0.62 + n * 0.32;
-		float body = 1.0 - smoothstep(edge - 0.05, edge, r);
-		float ember = (1.0 - smoothstep(0.0, 0.07, abs(r - edge + 0.03))) * glow;
-		float soot = (1.0 - smoothstep(0.0, 1.0, r)) * 0.4;
-		vec3 dark = vec3(0.02, 0.012, 0.016);
-		col = mix(dark, tint.rgb * 1.25, ember * 0.55);
-		a = clamp(body * 0.82 + soot * 0.35 + ember * 0.4, 0.0, 0.9);
+		// star-fracture + translucent charcoal ash flecks; the centre is faintly smudged, never a disc
+		float core = 0.0;
+		float cr = star_cracks(p, 7.0, 0.88, 0.016, core);
+		float ash = spatter(p, 14.0, 0.7, 0.07);
+		float smudge = (1.0 - smoothstep(0.0, 0.5, r)) * (0.5 + 0.5 * vnoise(p * 3.5 + vec2(seed))) * 0.16;
+		vec3 ink = vec3(0.02, 0.012, 0.02);
+		vec3 ash_col = vec3(0.08, 0.075, 0.085);
+		vec3 base = mix(ash_col, ink, cr);
+		float a_ash = clamp(ash * 0.42 + smudge, 0.0, 0.42);
+		float a_crack = cr * 0.85;
+		a = clamp(max(a_ash, a_crack), 0.0, 0.9) * edge_mask;
+		col = mix(base, tint.rgb * 1.3, core * glow * 0.8);
+		a = max(a, core * glow * 0.55 * edge_mask);
 	} else if (kind == 1) {
-		// elongated streak along +X, tapering at both ends
+		// elongated charcoal streak along +X, tapering at both ends, dotted with ink flecks
 		float lx = p.x;
 		float env = pow(clamp(1.0 - abs(lx), 0.0, 1.0), 0.7);
-		float wob = (vnoise(vec2(lx * 6.0 + seed, seed)) - 0.5) * 0.18;
-		float band = 1.0 - smoothstep(0.0, 0.08 + 0.2 * env, abs(p.y - wob) / max(env, 0.05) * 0.5);
+		float wob = (vnoise(vec2(lx * 6.0 + seed, seed)) - 0.5) * 0.14;
+		float band = 1.0 - smoothstep(0.0, 0.07 + 0.16 * env, abs(p.y - wob) / max(env, 0.05) * 0.5);
 		float wisps = smoothstep(0.35, 0.85, vnoise(vec2(lx * 14.0 + seed, p.y * 9.0)));
-		float core = 1.0 - smoothstep(0.0, 0.05, abs(p.y - wob) * 0.8);
-		vec3 dark = vec3(0.03, 0.02, 0.05);
-		col = mix(dark, tint.rgb * 1.1, core * 0.5 * glow + wisps * 0.15);
-		a = clamp(band * (0.55 + wisps * 0.3) * env, 0.0, 0.75);
+		float line = (1.0 - smoothstep(0.0, 0.012, abs(p.y - wob))) * env;
+		vec3 ash_col = vec3(0.07, 0.065, 0.08);
+		col = mix(ash_col, tint.rgb * 1.1, line * 0.45 * glow);
+		a = clamp(band * (0.18 + wisps * 0.16) * env + line * 0.4, 0.0, 0.4);
 	} else if (kind == 2) {
-		vec2 vv = voronoi(p * 2.4);
-		float line = 1.0 - smoothstep(0.0, 0.07, vv.y - vv.x);
-		float mask = 1.0 - smoothstep(0.55, 0.98, r + (vnoise(p * 5.0 + vec2(seed)) - 0.5) * 0.3);
-		float hot = (1.0 - smoothstep(0.0, 0.025, vv.y - vv.x)) * glow;
-		vec3 dark = vec3(0.015, 0.01, 0.015);
-		col = mix(dark, tint.rgb * 1.2, hot * 0.7);
-		a = clamp(line * mask * 0.85, 0.0, 0.9);
+		// inked star-fracture cracks with a delicate hairline web; ember seam only at the core
+		float core = 0.0;
+		float cr = star_cracks(p, 8.0, 0.92, 0.02, core);
+		float core2 = 0.0;
+		float cr2 = star_cracks(p * 1.9 + vec2(0.13, -0.07), 5.0, 0.9, 0.009, core2) * (1.0 - smoothstep(0.1, 0.55, r)) * 0.7;
+		vec3 ink = vec3(0.015, 0.01, 0.015);
+		col = mix(ink, tint.rgb * 1.25, core * glow * 0.6);
+		a = clamp(max(cr * 0.9, cr2), 0.0, 0.92) * edge_mask;
 	} else {
-		// bloodstone: central pool + radial droplets, with a cel highlight
-		float pool = 1.0 - smoothstep(0.16, 0.2 + 0.05 * vnoise(dir * 2.0 + vec2(seed)), r);
-		float drops = 0.0;
-		vec2 gp = p * 5.0;
-		vec2 gi = floor(gp);
-		vec2 gf = fract(gp) - vec2(0.5);
-		vec2 o = (hash22(gi + vec2(seed)) - vec2(0.5)) * 0.5;
-		float rnd = hash21(gi + vec2(seed * 2.0));
-		float rad = mix(0.05, 0.19, rnd) * (1.0 - smoothstep(0.35, 1.0, r));
-		drops = (1.0 - smoothstep(rad * 0.8, rad, length(gf - o))) * step(0.3, rnd);
-		float m_all = clamp(pool + drops, 0.0, 1.0);
-		float spec = (1.0 - smoothstep(0.0, 0.05, length(p - vec2(-0.05, -0.05)))) * pool;
-		vec3 blood = mix(vec3(0.34, 0.0, 0.03), tint.rgb * 0.9, glow * 0.4);
-		col = mix(blood, vec3(1.0, 0.7, 0.65), spec * 0.6);
-		a = m_all * 0.88;
+		// bloodstone: small ink pool + radial dark-crimson spatter flecks with a thin ink rim
+		float pool = 1.0 - smoothstep(0.07, 0.1 + 0.04 * vnoise(p * 6.0 + vec2(seed)), r);
+		float flecks = spatter(p, 14.0, 0.8, 0.055);
+		float m_all = max(pool, flecks);
+		float rim = clamp(m_all, 0.0, 1.0);
+		float spec = (1.0 - smoothstep(0.0, 0.03, length(p - vec2(-0.025, -0.025)))) * pool;
+		vec3 blood = mix(vec3(0.3, 0.0, 0.035), tint.rgb * 0.8, glow * 0.25);
+		vec3 ink = vec3(0.06, 0.0, 0.015);
+		col = mix(ink, blood, smoothstep(0.35, 0.85, rim));
+		col = mix(col, vec3(1.0, 0.62, 0.58), spec * 0.5);
+		a = m_all * 0.85 * edge_mask;
 	}
 	COLOR = vec4(max(col, vec3(0.0)), clamp(a * fade, 0.0, 1.0) * m.a);
 }

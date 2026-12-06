@@ -33,7 +33,9 @@ func _ready() -> void:
 
 func set_hp_ratio(ratio: float) -> void:
 	if _material != null:
-		_material.set_shader_parameter("hp_ratio", clampf(ratio, 0.0, 1.0))
+		var hp: float = clampf(ratio, 0.0, 1.0)
+		_material.set_shader_parameter("hp_ratio", hp)
+		_material.set_shader_parameter("danger_ratio", clampf(1.0 - hp / 0.4, 0.0, 1.0))
 
 
 func _on_player_health_changed(current_hp: int, max_hp: int, _delayed_hp: float) -> void:

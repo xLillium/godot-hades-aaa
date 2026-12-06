@@ -11,6 +11,26 @@ static var _ghost_tex: ImageTexture = null
 static var _additive: CanvasItemMaterial = null
 static var _spark_ramp: Gradient = null
 static var _spark_curve: Curve = null
+static var _banish_pool: Array[ShaderMaterial] = []
+static var _banish_cursor: int = 0
+const BANISH_POOL_SIZE: int = 16
+
+
+## Builds every shared texture / curve / gradient and the pooled banish materials up front, so gameplay
+## never allocates them. VfxManager calls this once from _ready().
+static func prewarm() -> void:
+	white_texture()
+	soft_dot_texture()
+	streak_texture()
+	ghost_texture()
+	additive_material()
+	spark_ramp()
+	spark_curve()
+	if _banish_pool.is_empty():
+		for i: int in range(BANISH_POOL_SIZE):
+			var m: ShaderMaterial = AssetRegistry.make_shader_material("banish_dissolve")
+			if m != null:
+				_banish_pool.append(m)
 
 
 static func white_texture() -> ImageTexture:
@@ -123,7 +143,14 @@ static func flash(item: CanvasItem, duration: float = 0.09, color: Color = Color
 static func banish(item: CanvasItem, duration: float = 0.55, edge: Color = Color(0.35, 1.0, 0.7), free_when_done: bool = true) -> void:
 	if item == null or not is_instance_valid(item):
 		return
-	var mat: ShaderMaterial = AssetRegistry.make_shader_material("banish_dissolve")
+	if _banish_pool.is_empty():
+		prewarm()
+	var mat: ShaderMaterial = null
+	if not _banish_pool.is_empty():
+		mat = _banish_pool[_banish_cursor % _banish_pool.size()]
+		_banish_cursor += 1
+	else:
+		mat = AssetRegistry.make_shader_material("banish_dissolve")
 	if mat == null:
 		return
 	mat.set_shader_parameter("edge_color", edge)

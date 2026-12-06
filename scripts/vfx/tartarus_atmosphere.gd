@@ -2,16 +2,16 @@ class_name TartarusAtmosphere
 extends Node2D
 
 ## Drifting Tartarus air: warm embers, grey ash flecks and slow emerald Styx wisps.
-## Three CPU particle layers (<= 130 particles total) re-centred on the camera every frame, so the
+## Three CPU particle layers (<= 85 particles total) re-centred on the camera every frame, so the
 ## whole chamber always feels alive without costing frame time. Embers are tiny and ash is dim so
 ## the protagonist, telegraphs and projectiles keep priority.
 
 const AREA_SIZE: Vector2 = Vector2(2800.0, 1700.0)
 
 @export var follow_camera: bool = true
-@export var ember_amount: int = 56
-@export var ash_amount: int = 44
-@export var wisp_amount: int = 18
+@export var ember_amount: int = 40
+@export var ash_amount: int = 30
+@export var wisp_amount: int = 12
 @export var wisp_tint: Color = Color(0.25, 1.0, 0.62, 1.0)
 @export var ember_tint: Color = Color(1.0, 0.52, 0.14, 1.0)
 @export var wisp_z_index: int = -35
